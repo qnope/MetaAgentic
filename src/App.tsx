@@ -1,5 +1,5 @@
-// The window of the app: the title bar and the four columns of the prototype (sidebar, chat, graph, panel),
-// with the selection they share. Everything is loaded again on the event `workflow-changed`.
+// The window of the app: the title bar (in a plain browser) and the four columns of the prototype (sidebar, chat,
+// graph, panel), with the selection they share. Everything is loaded again on the event `workflow-changed`.
 import { useEffect, useRef, useState } from 'react';
 import { callTool, modelSuggestions, onWorkflowChanged } from './api';
 import Chat from './components/Chat';
@@ -25,6 +25,12 @@ function ancestorsOf(states: State[], id: string): string[] {
   for (let parent = parentOf(states, id); parent; parent = parentOf(states, parent.id)) ids.push(parent.id);
   return ids;
 }
+
+/**
+ * Whether the app runs in the window of Tauri, whose native frame already shows the title "MetaAgentic" and the
+ * window buttons: the title bar of the prototype stands for that frame and is drawn only in a plain browser.
+ */
+const inNativeWindow = () => '__TAURI_INTERNALS__' in window;
 
 /** The state whose boxes must be drawn expanded: the selected state, or the source of the selected transition. */
 const selectedStateId = (selection: Selection) =>
@@ -129,12 +135,14 @@ export default function App() {
 
   return (
     <div className="app">
-      <div className="titlebar">
-        <span className="dot" style={{ background: '#ff5f57' }} />
-        <span className="dot" style={{ background: '#febc2e' }} />
-        <span className="dot" style={{ background: '#28c840' }} />
-        <div className="t">MetaAgentic</div>
-      </div>
+      {!inNativeWindow() && (
+        <div className="titlebar">
+          <span className="dot" style={{ background: '#ff5f57' }} />
+          <span className="dot" style={{ background: '#febc2e' }} />
+          <span className="dot" style={{ background: '#28c840' }} />
+          <div className="t">MetaAgentic</div>
+        </div>
+      )}
       <div className="cols">
         <Sidebar
           workspaces={workspaces}
@@ -175,7 +183,7 @@ export default function App() {
           {view === 'dependencies' ? (
             <DependencyGraph graph={graph} open={open} onOpen={openWorkflow} />
           ) : (
-            <div className="graph">
+            <div className="graph-view">
               {graphBanner && <div className="banner">{graphBanner}</div>}
               {shown ? (
                 <WorkflowGraph
@@ -188,7 +196,9 @@ export default function App() {
                   expanded={expanded}
                 />
               ) : (
-                <div className="empty-g">No workflow open.</div>
+                <div className="graph">
+                  <div className="empty-g">No workflow open.</div>
+                </div>
               )}
             </div>
           )}

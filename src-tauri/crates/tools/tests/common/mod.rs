@@ -69,7 +69,7 @@ fn rect(state: &State) -> (f64, f64, f64, f64) {
 }
 
 /// The space between two rectangles along x and along y; negative when they overlap along that axis.
-fn gaps(first: &State, second: &State) -> (f64, f64) {
+pub fn gaps(first: &State, second: &State) -> (f64, f64) {
     let (x1, y1, w1, h1) = rect(first);
     let (x2, y2, w2, h2) = rect(second);
     (

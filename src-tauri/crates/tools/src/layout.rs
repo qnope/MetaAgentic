@@ -1,7 +1,8 @@
 //! The places of the states in the graph of the UI (`src/graphLayout.ts`): a state that enters a level without a
-//! position gets a free spot with room for a readable arrow to its neighbors, a box that grows over its siblings
-//! pushes them aside, and the Initial step of a level sits left of its first step, so that no state hides
-//! another one or an arrow.
+//! position gets a free spot with room for a readable arrow to its neighbors, near the top-left corner so that
+//! it shows without scrolling; a box that grows over its siblings pushes them aside, just next to it, and pulls
+//! them back when it shrinks again; the Initial step of a level sits left of its first step. So no state hides
+//! another one or an arrow, and the graph stays compact.
 
 use model::{Position, State, StateKind, Workflow};
 
@@ -21,7 +22,11 @@ const SPACING_Y: f64 = 60.0;
 /// The distance between two free spots tried in a row, and between two rows.
 const COLUMN_STEP: f64 = NODE_WIDTH + SPACING_X;
 const ROW_STEP: f64 = NODE_HEIGHT + SPACING_Y;
-const COLUMNS: u32 = 4;
+/// The spots of a row: the first ones tried fit in a graph view of 800 px, the width of the graph column of the
+/// UI in a small window.
+const COLUMNS: u32 = 3;
+/// How far from the spacing a state can be and still count as placed right next to a box.
+const NEXT_TO: f64 = 0.5;
 /// The length of the arrow from an Initial step to its first step.
 const INITIAL_ARROW: f64 = 30.0;
 /// The space kept between an Initial step, or its arrow, and the other states.
@@ -72,6 +77,35 @@ impl Rect {
     /// Whether the two rectangles are too close for a readable arrow between them.
     fn crowds(&self, other: &Rect) -> bool {
         self.overlaps(other, SPACING_X, SPACING_Y)
+    }
+
+    fn right(&self) -> f64 {
+        self.x + self.width
+    }
+
+    fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+
+    /// Whether this rectangle lies right of `other`, at the spacing, in the band where it would crowd it.
+    fn is_right_next_to(&self, other: &Rect) -> bool {
+        (self.x - (other.right() + SPACING_X)).abs() < NEXT_TO
+            && self.y < other.bottom() + SPACING_Y
+            && other.y - SPACING_Y < self.bottom()
+    }
+
+    /// Whether this rectangle lies under `other`, at the spacing, in the band where it would crowd it.
+    fn is_under(&self, other: &Rect) -> bool {
+        (self.y - (other.bottom() + SPACING_Y)).abs() < NEXT_TO
+            && self.x < other.right() + SPACING_X
+            && other.x - SPACING_X < self.right()
+    }
+
+    /// The length of the shortest line between the two rectangles; 0 when they overlap.
+    fn distance_to(&self, other: &Rect) -> f64 {
+        let dx = (other.x - self.right()).max(self.x - other.right()).max(0.0);
+        let dy = (other.y - self.bottom()).max(self.y - other.bottom()).max(0.0);
+        dx.hypot(dy)
     }
 
     /// The smallest rectangle that holds both.
@@ -137,25 +171,65 @@ pub(crate) fn free_spot<'a>(
         .expect("an endless list of spots has a free one")
 }
 
-/// After the box `id` changed, pushes aside the siblings it now covers, then does the same for every box that
-/// holds it, up to the top level.
-pub(crate) fn make_room(workflow: &mut Workflow, id: &str) {
+/// The rectangles of a box and of every box that holds it, from the inside out, taken before a change of its
+/// content, so that the change makes room around the boxes that grow and gives it back around those that shrink.
+pub(crate) struct Boxes(Vec<(String, Rect)>);
+
+/// The rectangles of the box `id` and of every box that holds it, as they are now.
+pub(crate) fn boxes_around(workflow: &Workflow, id: &str) -> Boxes {
+    let mut boxes = Vec::new();
     let mut current = Some(id.to_string());
     while let Some(box_id) = current {
-        let parent = parent_of(&workflow.states, &box_id).flatten();
-        let Some(rect) = find(&workflow.states, &box_id).map(Rect::of) else {
+        let Some(state) = find(&workflow.states, &box_id) else {
+            break;
+        };
+        boxes.push((box_id.clone(), Rect::of(state)));
+        current = parent_of(&workflow.states, &box_id).flatten();
+    }
+    Boxes(boxes)
+}
+
+/// After a change of the content of the boxes `before`, from the inside out: pushes aside the siblings that a
+/// box now crowds, and pulls back next to a box that shrank the siblings it had pushed aside; then puts the
+/// Initial step of the level back left of its first step if a state moved or the box covers it.
+pub(crate) fn make_room(workflow: &mut Workflow, before: &Boxes) {
+    for (box_id, old) in &before.0 {
+        let parent = parent_of(&workflow.states, box_id).flatten();
+        let Some(new) = find(&workflow.states, box_id).map(Rect::of) else {
             return;
         };
-        if let Some(level) = level_mut(workflow, parent.as_deref()) {
-            push_aside(level, &box_id, rect, parent.is_none());
+        let top_level = parent.is_none();
+        let Some(level) = level_mut(workflow, parent.as_deref()) else {
+            return;
+        };
+        let pushed = push_aside(level, box_id, new, top_level);
+        let pulled = pull_back(level, box_id, *old, new);
+        let initial_covered = level.iter().any(|state| {
+            state.kind == StateKind::Initial && new.overlaps(&Rect::of(state), 0.0, 0.0)
+        });
+        if pushed || pulled || initial_covered {
+            place_initial(level, top_level);
         }
-        current = parent;
     }
 }
 
-/// Moves every state of `level` too close to the rectangle of `box_id` to a free spot of the level, then puts
-/// the Initial step back left of its first step if one of them moved.
-fn push_aside(level: &mut [State], box_id: &str, rect: Rect, top_level: bool) {
+/// The rectangles of the states of `level` that the state at `index` must not crowd: every other one but the
+/// Initial step, which is placed again after the others.
+fn obstacles(level: &[State], index: usize) -> impl Iterator<Item = Rect> + '_ {
+    level
+        .iter()
+        .enumerate()
+        .filter(move |(other, state)| *other != index && state.kind != StateKind::Initial)
+        .map(|(_, state)| Rect::of(state))
+}
+
+fn distance(a: Position, b: Position) -> f64 {
+    (a.x - b.x).hypot(a.y - b.y)
+}
+
+/// Moves every state of `level` too close to the rectangle `rect` of `box_id` just next to it, right of it or
+/// under it, whichever free spot is nearer, else to a free spot of the level. Returns whether a state moved.
+fn push_aside(level: &mut [State], box_id: &str, rect: Rect, top_level: bool) -> bool {
     let mut moved = false;
     for index in 0..level.len() {
         let state = &level[index];
@@ -163,20 +237,85 @@ fn push_aside(level: &mut [State], box_id: &str, rect: Rect, top_level: bool) {
         {
             continue;
         }
-        let spot = free_spot(
-            level.iter().filter(|other| other.id != state.id),
-            state,
-            top_level,
-        );
+        let from = state.position;
+        let next_to_box = [
+            Position {
+                x: rect.right() + SPACING_X,
+                y: from.y,
+            },
+            Position {
+                x: from.x,
+                y: rect.bottom() + SPACING_Y,
+            },
+        ];
+        let spot = next_to_box
+            .into_iter()
+            .filter(|spot| {
+                let place = Rect::at(*spot, size(state));
+                obstacles(level, index).all(|other| !place.crowds(&other))
+            })
+            .min_by(|a, b| distance(from, *a).total_cmp(&distance(from, *b)))
+            .unwrap_or_else(|| {
+                free_spot(
+                    level.iter().filter(|other| other.id != state.id),
+                    state,
+                    top_level,
+                )
+            });
         level[index].position = spot;
         moved = true;
     }
-    let initial_covered = level
-        .iter()
-        .any(|state| state.kind == StateKind::Initial && rect.overlaps(&Rect::of(state), 0.0, 0.0));
-    if moved || initial_covered {
-        place_initial(level, top_level);
+    moved
+}
+
+/// Pulls back the states of `level` that the box `box_id`, which shrank from `old` to `new`, had pushed aside,
+/// the nearest to the box first: each one right next to `old` slides left, and each one under it slides up,
+/// until it comes next to another state or to `new` (up to the top of `new`). Returns whether a state moved.
+fn pull_back(level: &mut [State], box_id: &str, old: Rect, new: Rect) -> bool {
+    let shrank_x = new.right() < old.right();
+    let shrank_y = new.bottom() < old.bottom();
+    if !shrank_x && !shrank_y {
+        return false;
     }
+    let mut order: Vec<usize> = (0..level.len())
+        .filter(|&index| level[index].id != box_id && level[index].kind != StateKind::Initial)
+        .collect();
+    order.sort_by(|&a, &b| {
+        new.distance_to(&Rect::of(&level[a]))
+            .total_cmp(&new.distance_to(&Rect::of(&level[b])))
+    });
+    let mut moved = false;
+    for index in order {
+        let rect = Rect::of(&level[index]);
+        let spot = if shrank_x && rect.is_right_next_to(&old) {
+            let x = obstacles(level, index)
+                .filter(|other| {
+                    other.right() <= rect.x
+                        && other.y - SPACING_Y < rect.bottom()
+                        && rect.y < other.bottom() + SPACING_Y
+                })
+                .map(|other| other.right() + SPACING_X)
+                .fold(new.right() + SPACING_X, f64::max);
+            Position { x, y: rect.y }
+        } else if shrank_y && rect.is_under(&old) {
+            let y = obstacles(level, index)
+                .filter(|other| {
+                    other.bottom() <= rect.y
+                        && other.x - SPACING_X < rect.right()
+                        && rect.x < other.right() + SPACING_X
+                })
+                .map(|other| other.bottom() + SPACING_Y)
+                .fold(new.y, f64::max);
+            Position { x: rect.x, y }
+        } else {
+            continue;
+        };
+        if spot.x < rect.x || spot.y < rect.y {
+            level[index].position = spot;
+            moved = true;
+        }
+    }
+    moved
 }
 
 /// Puts the Initial step of `level` on a free spot left of its first step, level with its middle, so that

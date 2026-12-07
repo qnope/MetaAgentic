@@ -417,3 +417,62 @@ fn a_state_moved_out_of_a_box_is_placed_apart_from_the_states_of_its_new_level()
         Vec::<(String, String)>::new()
     );
 }
+
+/// Developer (80,40), Validation (330,40) and End (580,40) side by side at the top level, "Write test" under
+/// them; returns the ids of Developer, Validation and Write test.
+fn row_of_three(fixture: &Fixture) -> (String, String, String) {
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let validation = fixture.added(StateKind::Human, "Validation", None);
+    let write_test = fixture.added(StateKind::Agent, "Write test", None);
+    fixture.edit(|workflow| {
+        top_level_mut(workflow, &developer).position = Position { x: 80.0, y: 40.0 };
+        top_level_mut(workflow, &validation).position = Position { x: 330.0, y: 40.0 };
+        top_level_mut(workflow, "end").position = Position { x: 580.0, y: 40.0 };
+        top_level_mut(workflow, &write_test).position = Position { x: 80.0, y: 300.0 };
+    });
+    (developer, validation, write_test)
+}
+
+#[test]
+fn a_box_that_grows_pushes_its_siblings_only_next_to_it() {
+    let fixture = Fixture::new();
+    let (developer, validation, write_test) = row_of_three(&fixture);
+
+    fixture.move_to(&write_test, Some(&developer)).unwrap();
+
+    let developer = fixture.state(&developer);
+    for pushed in [fixture.state(&validation), fixture.state("end")] {
+        let (gap_x, gap_y) = common::gaps(&developer, &pushed);
+        assert!(
+            gap_x == 100.0 || gap_y == 60.0,
+            "{} at {:?} is pushed farther than next to the box: gaps {gap_x} and {gap_y}",
+            pushed.name,
+            pushed.position
+        );
+    }
+    assert_eq!(
+        common::too_close(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
+}
+
+#[test]
+fn a_box_that_shrinks_again_pulls_back_the_states_it_pushed_aside() {
+    let fixture = Fixture::new();
+    let (developer, validation, write_test) = row_of_three(&fixture);
+    fixture.move_to(&write_test, Some(&developer)).unwrap();
+    assert_ne!(fixture.state("end").position, Position { x: 580.0, y: 40.0 });
+
+    fixture.move_to(&write_test, None).unwrap();
+
+    assert_eq!(fixture.state(&developer).children, vec![]);
+    assert_eq!(
+        fixture.state(&validation).position,
+        Position { x: 330.0, y: 40.0 }
+    );
+    assert_eq!(fixture.state("end").position, Position { x: 580.0, y: 40.0 });
+    assert_eq!(
+        common::overlapping(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
+}

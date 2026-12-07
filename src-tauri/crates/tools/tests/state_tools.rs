@@ -720,3 +720,52 @@ fn add_state_of_the_first_child_of_a_box_at_a_position_places_its_initial_step_l
         Vec::<(String, String)>::new()
     );
 }
+
+#[test]
+fn deleting_the_child_that_grew_a_box_pulls_back_the_states_it_pushed_aside() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let validation = fixture.added(StateKind::Human, "Validation", None);
+    fixture.edit(|workflow| {
+        top_level_mut(workflow, &developer).position = Position { x: 80.0, y: 40.0 };
+        top_level_mut(workflow, &validation).position = Position { x: 330.0, y: 40.0 };
+        top_level_mut(workflow, "end").position = Position { x: 580.0, y: 40.0 };
+    });
+    let write_test = fixture.added(StateKind::Agent, "Write test", Some(&developer));
+    assert_ne!(fixture.state("end").position, Position { x: 580.0, y: 40.0 });
+
+    fixture.delete(&write_test).unwrap();
+
+    assert_eq!(
+        fixture.state(&validation).position,
+        Position { x: 330.0, y: 40.0 }
+    );
+    assert_eq!(fixture.state("end").position, Position { x: 580.0, y: 40.0 });
+}
+
+/// The width of the graph view of the UI in a small window: the new states must show there without scrolling.
+const VISIBLE_WIDTH: f64 = 800.0;
+
+#[test]
+fn add_state_without_a_position_keeps_the_new_states_within_the_visible_width_of_the_graph() {
+    let fixture = Fixture::new();
+
+    let added: Vec<String> = ["Planner", "Developer", "Reviewer", "Writer", "Tester"]
+        .into_iter()
+        .map(|name| fixture.added(StateKind::Agent, name, None))
+        .collect();
+
+    for id in added {
+        let state = fixture.state(&id);
+        assert!(
+            state.position.x + 150.0 <= VISIBLE_WIDTH,
+            "{} at {:?} is placed out of the visible width",
+            state.name,
+            state.position
+        );
+    }
+    assert_eq!(
+        common::too_close(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
+}

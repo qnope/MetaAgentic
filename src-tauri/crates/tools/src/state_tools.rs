@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::dependencies::check_cycle;
-use crate::layout::make_room;
+use crate::layout::{boxes_around, make_room};
 use crate::levels::{
     self, NEED_FINAL, NO_STATE, ONE_INITIAL, UNPLACED, add_to_level, can_contain, cannot_contain,
     changeable, check_first_step, free_id, is_last_final, remove_from_level,
@@ -104,6 +104,10 @@ pub fn update_state(
         load_workflow(store, &target.workspace, &target.workflow)?;
     }
 
+    let boxes = parent
+        .as_deref()
+        .filter(|_| changes.position.is_some())
+        .map(|parent_id| boxes_around(&workflow, parent_id));
     let state = levels::find_mut(&mut workflow.states, state_id).ok_or(NO_STATE)?;
     state.name = name;
     state.kind = kind;
@@ -111,8 +115,8 @@ pub fn update_state(
         state.transitions.clear();
     }
     apply_settings(state, changes);
-    if let Some(parent_id) = parent.as_deref().filter(|_| changes.position.is_some()) {
-        make_room(&mut workflow, parent_id);
+    if let Some(boxes) = &boxes {
+        make_room(&mut workflow, boxes);
     }
     let state = levels::find(&workflow.states, state_id).ok_or(NO_STATE)?;
     check_cycle(store, workspace_id, &workflow, state)?;
@@ -136,7 +140,13 @@ pub fn delete_state(
         return Err(NEED_FINAL.to_string());
     }
     check_first_step(level, parent.is_some(), state_id)?;
+    let boxes = parent
+        .as_deref()
+        .map(|parent_id| boxes_around(&workflow, parent_id));
     remove_from_level(&mut workflow, parent.as_deref(), state_id)?;
+    if let Some(boxes) = &boxes {
+        make_room(&mut workflow, boxes);
+    }
     save(store, workspace_id, workflow)?;
     Ok(json!({"deleted": state_id}))
 }

@@ -322,12 +322,17 @@ describe('WorkflowGraph arrows', () => {
     return found;
   }
 
+  /** The text of the label of an arrow, drawn in the layer of the labels of its level. */
+  function label(container: Element, from: string, idx: number): string | null {
+    return container.querySelector(`.edge-label[data-from="${from}"][data-idx="${idx}"] text`)?.textContent ?? null;
+  }
+
   it('draws one arrow per transition, labeled with the event and the condition', () => {
     const { container } = draw(level);
     expect(container.querySelectorAll('.edge')).toHaveLength(4);
-    expect(edge(container, 'a', 0).querySelector('text')!.textContent).toBe('go');
-    expect(edge(container, 'b', 0).querySelector('text')!.textContent).toBe('back [exit_code != 0]');
-    expect(edge(container, 'b', 1).querySelector('text')!.textContent).toBe('ok');
+    expect(label(container, 'a', 0)).toBe('go');
+    expect(label(container, 'b', 0)).toBe('back [exit_code != 0]');
+    expect(label(container, 'b', 1)).toBe('ok');
     expect(edge(container, 'a', 0).querySelector('path.line')!.getAttribute('marker-end')).toBe('url(#arr)');
   });
 
@@ -346,15 +351,109 @@ describe('WorkflowGraph arrows', () => {
     const initial = edge(container, 'init', 0);
     expect(initial.querySelector('path.line')).not.toBeNull();
     expect(initial.querySelector('text')).toBeNull();
+    expect(container.querySelector('.edge-label[data-from="init"]')).toBeNull();
   });
 
   it('draws the arrows of the level inside a box, in the box', () => {
     const { container } = draw(developerWorkflow());
     const writeCode = element(container, 'write-code');
-    expect(writeCode.querySelector('.edge[data-from="lint"][data-idx="0"] text')!.textContent).toBe('lint.ok');
+    expect(label(writeCode, 'lint', 0)).toBe('lint.ok');
     expect(writeCode.querySelector('.edge[data-from="init-3"]')).not.toBeNull();
     const developer = element(container, 'developer');
-    expect(developer.querySelector('.edge[data-from="write-test"] text')!.textContent).toBe('test.written');
-    expect(container.querySelector('.edge[data-from="developer"] text')!.textContent).toBe('done');
+    expect(label(developer, 'write-test', 0)).toBe('test.written');
+    expect(label(container, 'developer', 0)).toBe('done');
+  });
+});
+
+// B48, the remark: Developer collapsed right of Planner, End and Reviewer under Planner, Developer ⇄ Reviewer.
+function remarkLevel(): State[] {
+  return [
+    state('init', 'initial', 30, 57, { transitions: [to('planner')] }),
+    state('planner', 'agent', 80, 40, { name: 'Planner', transitions: [to('developer', 'plan.ready')] }),
+    state('developer', 'agent', 330, 40, {
+      name: 'Developer',
+      collapsed: true,
+      transitions: [to('reviewer', 'code.done', 'tests pass')],
+      children: [
+        state('d-init', 'initial', 20, 61, { transitions: [to('write-test')] }),
+        state('write-test', 'agent', 70, 44, { name: 'Write test' }),
+        state('d-end', 'final', 320, 44, { name: 'End' }),
+      ],
+    }),
+    state('end', 'final', 80, 154, { name: 'End' }),
+    state('reviewer', 'human', 80, 268, { name: 'Reviewer', transitions: [to('end', 'approved'), to('developer', 'changes')] }),
+  ];
+}
+
+describe('WorkflowGraph labels (B48)', () => {
+  it('draws every label above the nodes, on a background, so that no node covers it', () => {
+    const { container } = draw(remarkLevel());
+
+    const labels = [...container.querySelectorAll('.edge-label')];
+    expect(labels.map((label) => label.textContent).sort()).toEqual(
+      ['approved', 'changes', 'code.done [tests pass]', 'plan.ready'].sort(),
+    );
+    for (const label of labels) {
+      const background = label.querySelector('rect.bg')!;
+      const text = label.querySelector('text')!;
+      const [x, y] = ['x', 'y'].map((name) => Number(text.getAttribute(name)));
+      const [left, top, width, height] = ['x', 'y', 'width', 'height'].map((name) => Number(background.getAttribute(name)));
+      expect(x).toBeGreaterThan(left);
+      expect(x).toBeLessThan(left + width);
+      expect(y).toBeGreaterThan(top);
+      expect(y).toBeLessThanOrEqual(top + height);
+      for (const node of container.querySelectorAll('.node')) {
+        expect(node.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      }
+    }
+  });
+
+  it('selects the transition of a clicked label', () => {
+    const onSelect = vi.fn();
+    const { container } = render(<WorkflowGraph workspace="dev" workflow={workflow(remarkLevel())} onSelect={onSelect} />);
+    fireEvent.click(container.querySelector('.edge-label[data-from="reviewer"][data-idx="1"]')!);
+    expect(onSelect).toHaveBeenCalledWith({ type: 'transition', from: 'reviewer', idx: 1 });
+  });
+});
+
+describe('WorkflowGraph scrolling', () => {
+  const scrollIntoView = vi.fn();
+  const scrolled = () => scrollIntoView.mock.contexts as Element[];
+  const level = [
+    state('init', 'initial', 30, 57, { transitions: [to('a')] }),
+    state('a', 'agent', 80, 40, { transitions: [to('end', 'done')] }),
+    state('end', 'final', 1200, 700, { name: 'End' }),
+  ];
+
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+
+  it('scrolls the graph to the selected state', () => {
+    const shown = workflow(level);
+    const { container, rerender } = render(<WorkflowGraph workspace="dev" workflow={shown} />);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    rerender(<WorkflowGraph workspace="dev" workflow={shown} selection={{ type: 'state', id: 'end' }} />);
+
+    expect(scrolled()).toEqual([element(container, 'end')]);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
+  });
+
+  it('scrolls the graph to a state just added to the workflow, e.g. by the chat', () => {
+    const { container, rerender } = render(<WorkflowGraph workspace="dev" workflow={workflow(level)} />);
+
+    rerender(<WorkflowGraph workspace="dev" workflow={workflow([...level, state('added', 'agent', 900, 600)])} />);
+
+    expect(scrolled()).toEqual([element(container, 'added')]);
+  });
+
+  it('does not scroll when the workflow is reloaded with the same states', () => {
+    const { rerender } = render(<WorkflowGraph workspace="dev" workflow={workflow(level)} />);
+
+    rerender(<WorkflowGraph workspace="dev" workflow={workflow(level)} />);
+
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });

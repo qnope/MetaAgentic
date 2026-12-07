@@ -70,8 +70,13 @@ body { margin: 0; background: #0b0d12; font: 13px/1.45 -apple-system, BlinkMacSy
 .edge path.hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
 .edge:hover path.line { stroke: #7d8aa8; }
 .edge.sel path.line { stroke: #5b7cfa; stroke-width: 2.4; }
-.edge text { fill: #9aa2b4; font-size: 11px; paint-order: stroke; stroke: #12151c; stroke-width: 4px; cursor: pointer; }
-.edge.sel text { fill: #b9c6ff; }
+/* The label of an arrow, over the states of its level, on a background that hides the lines under it. */
+.edge-label { cursor: pointer; }
+.edge-label rect.bg { fill: #12151c; fill-opacity: .92; }
+.edge-label text { fill: #9aa2b4; font-size: 11px; }
+.edge-label:hover text { fill: #c3cad8; }
+.edge-label.sel rect.bg { stroke: #5b7cfa; stroke-width: 1; }
+.edge-label.sel text { fill: #b9c6ff; }
 
 .panel { height: 310px; flex: none; border-top: 1px solid #2a303d; display: flex; flex-direction: column; background: #0f1218; }
 .panel-h { display: flex; align-items: center; gap: 2px; padding: 0 10px; border-bottom: 1px solid #222733; height: 38px; flex: none; }
@@ -123,7 +128,9 @@ pre.scxml .tag { color: #7aa2ff; } pre.scxml .attr { color: #e0b45a; } pre.scxml
 
 /* Banners: the tool errors of the sidebar, the graph and the panel. */
 .side .banner { margin: 0 8px 8px; font-size: 12px; }
-.graph > .banner { position: absolute; top: 10px; left: 12px; right: 12px; z-index: 1; margin: 0; }
+/* Out of the scrolling graph, so that it stays in view whatever the scroll. */
+.graph-view { flex: 1; position: relative; min-height: 0; display: flex; flex-direction: column; }
+.graph-view > .banner { position: absolute; top: 10px; left: 12px; right: 12px; z-index: 1; margin: 0; }
 .err:empty { display: none; }
 input.bad, select.bad, textarea.bad { border-color: #ff6b6b; background: #2a1719; }
 

@@ -246,3 +246,55 @@ describe('levelEdges between a node and a box (B48)', () => {
     expect(Math.hypot(start.x - 10, start.y - 10)).toBeCloseTo(INITIAL_SIZE / 2 + 1, 0);
   });
 });
+
+/** The point of a path `M x0,y0 Q cx,cy x2,y2` in the middle of the curve. */
+function midpoint(d: string): { x: number; y: number } {
+  const { start, control, end } = quadratic(d);
+  return { x: 0.25 * start.x + 0.5 * control.x + 0.25 * end.x, y: 0.25 * start.y + 0.5 * control.y + 0.25 * end.y };
+}
+
+describe('levelEdges labels of a pair of reverse transitions (B48)', () => {
+  // The remark: Developer collapsed right of Planner, End and Reviewer under Planner, Developer ⇄ Reviewer.
+  const developer = {
+    ...state('developer', 'agent', 330, 40, [to('reviewer', 'code.done', 'tests pass')], [
+      state('d-init', 'initial', 20, 61, [to('write-test')]),
+      state('write-test', 'agent', 70, 44),
+      state('d-end', 'final', 320, 44),
+    ]),
+    collapsed: true,
+  };
+  const level = [
+    state('planner', 'agent', 80, 40, [to('developer', 'plan.ready')]),
+    developer,
+    state('end', 'final', 80, 154),
+    state('reviewer', 'human', 80, 268, [to('end', 'approved'), to('developer', 'changes')]),
+  ];
+  const edges = levelEdges(level);
+  const codeDone = edges.find((edge) => edge.from === 'developer')!;
+  const changes = edges.find((edge) => edge.from === 'reviewer' && edge.idx === 1)!;
+  const labelBox = (edge: typeof codeDone) => ({ x: edge.lx - edge.lw / 2, y: edge.ly - edge.lh / 2, width: edge.lw, height: edge.lh });
+
+  it('sizes the label to its text', () => {
+    expect(codeDone.lw).toBeGreaterThan(changes.lw);
+    expect(codeDone.lh).toBeGreaterThan(10);
+  });
+
+  it('puts each label on its own curve, at its middle, clear of the reverse curve', () => {
+    for (const [edge, other] of [
+      [codeDone, changes],
+      [changes, codeDone],
+    ]) {
+      const box = labelBox(edge);
+      const middle = midpoint(edge.d);
+      expect(toBorder(middle, box)).toBe(0);
+      for (const point of along(other.d)) expect(inside(point, box)).toBe(false);
+    }
+  });
+
+  it('centers the label of a lone arrow on the middle of its line', () => {
+    const approved = edges.find((edge) => edge.from === 'reviewer' && edge.idx === 0)!;
+    const middle = midpoint(approved.d);
+    expect(approved.lx).toBeCloseTo(middle.x);
+    expect(approved.ly).toBeCloseTo(middle.y);
+  });
+});

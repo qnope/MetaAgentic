@@ -64,31 +64,47 @@ function arrowMarker(edge: Edge, selected: boolean): string {
   return selected ? 'url(#arrS)' : 'url(#arr)';
 }
 
+/** Whether the arrow is the one of the selected transition. */
+function isSelectedEdge(edge: Edge, { selection }: GraphContext): boolean {
+  return selection?.type === 'transition' && selection.from === edge.from && selection.idx === edge.idx;
+}
+
+/** The attributes of the line and of the label of an arrow: they select its transition. */
+function edgeProps(base: string, edge: Edge, context: GraphContext) {
+  return {
+    className: isSelectedEdge(edge, context) ? `${base} sel` : base,
+    'data-from': edge.from,
+    'data-idx': edge.idx,
+    onClick: (event: MouseEvent) => {
+      event.stopPropagation();
+      context.onSelect({ type: 'transition', from: edge.from, idx: edge.idx });
+    },
+  };
+}
+
+/** The line of an arrow, drawn under the states of its level. */
 function Arrow({ edge, context }: { edge: Edge; context: GraphContext }) {
-  const { selection } = context;
-  const selected = selection?.type === 'transition' && selection.from === edge.from && selection.idx === edge.idx;
   return (
-    <g
-      className={selected ? 'edge sel' : 'edge'}
-      data-from={edge.from}
-      data-idx={edge.idx}
-      onClick={(event) => {
-        event.stopPropagation();
-        context.onSelect({ type: 'transition', from: edge.from, idx: edge.idx });
-      }}
-    >
+    <g {...edgeProps('edge', edge, context)}>
       <path
         className="line"
         d={edge.d}
-        markerEnd={arrowMarker(edge, selected)}
+        markerEnd={arrowMarker(edge, isSelectedEdge(edge, context))}
         style={edge.initial ? { stroke: INITIAL_FILL } : undefined}
       />
       <path className="hit" d={edge.d} />
-      {!edge.initial && (
-        <text x={edge.lx} y={edge.ly + 4} textAnchor="middle">
-          {edge.label}
-        </text>
-      )}
+    </g>
+  );
+}
+
+/** The label of an arrow on its background, drawn over the states of its level so that none covers it. */
+function Label({ edge, context }: { edge: Edge; context: GraphContext }) {
+  return (
+    <g {...edgeProps('edge-label', edge, context)}>
+      <rect className="bg" x={edge.lx - edge.lw / 2} y={edge.ly - edge.lh / 2} width={edge.lw} height={edge.lh} rx={4} />
+      <text x={edge.lx} y={edge.ly + 4} textAnchor="middle">
+        {edge.label}
+      </text>
     </g>
   );
 }
@@ -202,17 +218,23 @@ function withOffset(states: State[], offset: DragOffset | null): State[] {
   );
 }
 
-/** A level: the arrows of its transitions under its states. */
+/** A level: the lines of its arrows under its states, and their labels over them. */
 export function Level({ states, context }: { states: State[]; context: GraphContext }) {
   const shown = withOffset(states, context.offset);
+  const edges = levelEdges(shown);
   return (
     <>
-      {levelEdges(shown).map((edge) => (
+      {edges.map((edge) => (
         <Arrow key={`${edge.from}#${edge.idx}`} edge={edge} context={context} />
       ))}
       {shown.map((state) => (
         <StateBox key={state.id} state={state} context={context} />
       ))}
+      {edges
+        .filter((edge) => !edge.initial)
+        .map((edge) => (
+          <Label key={`${edge.from}#${edge.idx}`} edge={edge} context={context} />
+        ))}
     </>
   );
 }

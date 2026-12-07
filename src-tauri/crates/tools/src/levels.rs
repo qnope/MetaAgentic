@@ -3,7 +3,7 @@
 
 use model::{Position, State, StateKind, Store, Transition, Workflow};
 
-use crate::layout::{free_spot, make_room, place_initial};
+use crate::layout::{boxes_around, free_spot, make_room, place_initial};
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, to_json, unique_slug};
 
@@ -171,6 +171,7 @@ pub(crate) fn add_to_level(
     position: Option<Position>,
 ) -> Result<(), String> {
     let opens_level = level(workflow, parent).ok_or(NO_STATE)?.is_empty() && parent.is_some();
+    let boxes = parent.map(|parent_id| boxes_around(workflow, parent_id));
     let steps = opens_level.then(|| {
         let mut reserved = subtree_ids(&state);
         let initial_id = free_id(workflow, "Initial", &reserved);
@@ -198,8 +199,8 @@ pub(crate) fn add_to_level(
         }
         None => place(level, state, position, top_level),
     }
-    if let Some(parent_id) = parent {
-        make_room(workflow, parent_id);
+    if let Some(boxes) = &boxes {
+        make_room(workflow, boxes);
     }
     Ok(())
 }
@@ -249,7 +250,14 @@ pub fn move_state(
     }
     check_first_step(former_level, former_parent.is_some(), state_id)?;
 
+    let former_boxes = former_parent
+        .as_deref()
+        .map(|parent_id| boxes_around(&workflow, parent_id));
     let state = detach(&mut workflow, former_parent.as_deref(), state_id)?;
+    // The room the state leaves is given back first, so that the state is then placed near the others.
+    if let Some(boxes) = &former_boxes {
+        make_room(&mut workflow, boxes);
+    }
     add_to_level(&mut workflow, parent, state, None)?;
     let result = to_json(find(&workflow.states, state_id).ok_or(NO_STATE)?)?;
     save(store, workspace_id, workflow)?;

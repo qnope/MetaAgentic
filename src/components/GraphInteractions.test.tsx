@@ -221,6 +221,18 @@ describe('WorkflowGraph drop into another box (B51)', () => {
     expect(element(container, 'developer').getAttribute('transform')).toBe('translate(200,40)');
   });
 
+  it('B51: shows the banner out of the scrolling graph, so that it stays in view when the graph is scrolled', async () => {
+    vi.mocked(callTool).mockRejectedValue(new Error('A Final state cannot contain states.'));
+    const { container } = draw(developerWorkflow());
+    drag(header(container, 'developer'), [210, 50], [1210, 110]);
+
+    const banner = await screen.findByRole('alert');
+
+    const scroller = container.querySelector('.graph');
+    expect(scroller).toContainElement(container.querySelector('svg.workflow-graph') as HTMLElement);
+    expect(scroller).not.toContainElement(banner);
+  });
+
   it('B61: clears the banner of a failed drop once the workflow is reloaded after a successful change', async () => {
     vi.mocked(callTool).mockRejectedValue(new Error('A Final state cannot contain states.'));
     const { container, rerender } = draw(developerWorkflow());

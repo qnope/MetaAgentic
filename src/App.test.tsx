@@ -205,6 +205,38 @@ describe('App', () => {
     expect(container.querySelector('.graph svg.workflow-graph')).not.toBeNull();
   });
 
+  it('B66: draws no title bar of its own in the native window of Tauri, which already has one', async () => {
+    const tauriWindow = window as unknown as Record<string, unknown>;
+    tauriWindow.__TAURI_INTERNALS__ = {};
+    try {
+      const { container } = render(<App />);
+      await screen.findByText('Main flow');
+
+      expect(container.querySelector('.titlebar')).toBeNull();
+      expect(container.querySelector('.dot')).toBeNull();
+      expect(screen.queryByText('MetaAgentic')).toBeNull();
+    } finally {
+      delete tauriWindow.__TAURI_INTERNALS__;
+    }
+  });
+
+  it('scrolls the graph to the state added with "+ Agent", placed out of view', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const { user, container } = await openMain();
+    const added = state('new-agent', 'New agent', 'agent', { position: { x: 900, y: 600 } });
+    const answer = callToolMock.getMockImplementation()!;
+    callToolMock.mockImplementation((name: string, args: Record<string, unknown>) => {
+      if (name === 'add_state') return Promise.resolve(added);
+      if (name === 'get_workflow') return Promise.resolve({ ...mainWorkflow(), states: [...mainWorkflow().states, added] });
+      return answer(name, args);
+    });
+
+    await user.click(screen.getByRole('button', { name: '+ Agent' }));
+
+    await waitFor(() => expect(scrollIntoView.mock.contexts).toContain(container.querySelector('.graph [data-id="new-agent"]')));
+  });
+
   it('B61: clears the banner of a failed "+ Agent" once the workflow is reloaded after a successful change', async () => {
     const { user, container } = await openMain();
     await waitFor(() => expect(onWorkflowChangedMock).toHaveBeenCalled());
@@ -213,10 +245,10 @@ describe('App', () => {
       name === 'add_state' ? Promise.reject(new Error('A state named "New agent" already exists.')) : answer(name, args),
     );
     await user.click(screen.getByRole('button', { name: '+ Agent' }));
-    await waitFor(() => expect(container.querySelector('.graph > .banner')).toHaveTextContent('already exists'));
+    await waitFor(() => expect(container.querySelector('.graph-view > .banner')).toHaveTextContent('already exists'));
 
     await act(async () => emitChanged({ workspace: 'ws', workflow: 'main' }));
 
-    await waitFor(() => expect(container.querySelector('.graph > .banner')).toBeNull());
+    await waitFor(() => expect(container.querySelector('.graph-view > .banner')).toBeNull());
   });
 });

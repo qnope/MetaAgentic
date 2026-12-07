@@ -1,5 +1,5 @@
 // The SVG graph of a workflow: the top level, and the boxes of the states with children at every depth.
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { BOX_HEADER, stateRect, type Size } from '../graphLayout';
 import { parentOf } from '../tree';
 import { callTool } from '../api';
@@ -63,6 +63,46 @@ function canvasSize(states: State[]): Size {
   };
 }
 
+/** The ids of the states at every depth. */
+function allIds(states: State[]): string[] {
+  return states.flatMap((state) => [state.id, ...allIds(state.children)]);
+}
+
+/** Scrolls the graph, as little as needed, to show the drawn element of the state `id`; false when it is not drawn. */
+function scrollTo(svgRef: RefObject<SVGSVGElement | null>, id: string): boolean {
+  const element = [...(svgRef.current?.querySelectorAll('[data-id]') ?? [])].find(
+    (candidate) => candidate.getAttribute('data-id') === id,
+  );
+  element?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  return element !== undefined;
+}
+
+/**
+ * Keeps in view the selected state, once per selection, and the last state added to the workflow (e.g. by the
+ * chat), so that a state placed out of the visible part of the graph is not missed.
+ */
+function useScrollToStates(svgRef: RefObject<SVGSVGElement | null>, workflow: Workflow, selection: Selection) {
+  const selectedId = selection?.type === 'state' ? selection.id : null;
+  const shownSelection = useRef<string | null>(null);
+  const known = useRef<{ workflow: string; ids: Set<string> } | null>(null);
+
+  useEffect(() => {
+    const ids = allIds(workflow.states);
+    const before = known.current;
+    known.current = { workflow: workflow.id, ids: new Set(ids) };
+    if (before?.workflow !== workflow.id) return;
+    const added = ids.filter((id) => !before.ids.has(id));
+    added.reverse().some((id) => scrollTo(svgRef, id));
+  }, [svgRef, workflow]);
+
+  useEffect(() => {
+    if (selectedId === shownSelection.current) return;
+    if (!selectedId) shownSelection.current = null;
+    // A state just added is drawn once the workflow is reloaded: it is shown then.
+    else if (scrollTo(svgRef, selectedId)) shownSelection.current = selectedId;
+  }, [svgRef, workflow, selectedId]);
+}
+
 const MARKERS: [id: string, color: string][] = [
   ['arr', '#4a5266'],
   ['arrS', '#5b7cfa'],
@@ -84,6 +124,7 @@ export function WorkflowGraph({
   const [placed, setPlaced] = useState<Placed | null>(null);
   const [banner, setBanner] = useWorkflowError(workflow);
   const svgRef = useRef<SVGSVGElement>(null);
+  useScrollToStates(svgRef, workflow, selection);
 
   /** Saves a released drag: a new position in the level, or a new parent; puts the state back on a tool error. */
   const onDrop = ({ state, dx, dy, parent }: Drop) => {
@@ -140,23 +181,25 @@ export function WorkflowGraph({
           {banner}
         </div>
       )}
-      <svg
-        className="workflow-graph"
-        ref={svgRef}
-        width={canvas.width}
-        height={canvas.height}
-        onMouseDown={drag.press}
-        onClick={() => select(null)}
-      >
-      <defs>
-        {MARKERS.map(([id, color]) => (
-          <marker key={id} id={id} viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto">
-            <path d="M0,0L10,5L0,10z" fill={color} />
-          </marker>
-        ))}
-      </defs>
-      <Level states={states} context={context} />
-      </svg>
+      <div className="graph">
+        <svg
+          className="workflow-graph"
+          ref={svgRef}
+          width={canvas.width}
+          height={canvas.height}
+          onMouseDown={drag.press}
+          onClick={() => select(null)}
+        >
+          <defs>
+            {MARKERS.map(([id, color]) => (
+              <marker key={id} id={id} viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto">
+                <path d="M0,0L10,5L0,10z" fill={color} />
+              </marker>
+            ))}
+          </defs>
+          <Level states={states} context={context} />
+        </svg>
+      </div>
     </>
   );
 }

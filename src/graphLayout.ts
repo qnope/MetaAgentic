@@ -33,9 +33,11 @@ export interface Edge {
   idx: number;
   /** The SVG path of the arrow. */
   d: string;
-  /** The place of the label. */
+  /** The center and the size of the label, with its background: on the middle of the curve. */
   lx: number;
   ly: number;
+  lw: number;
+  lh: number;
   /** Empty for the arrow of an Initial step. */
   label: string;
   initial: boolean;
@@ -82,6 +84,17 @@ export function innerCount(state: State): number {
   return state.children.filter((child) => child.kind !== 'initial' && child.kind !== 'final').length;
 }
 
+/** The height of the label of an arrow, and the space around its text. */
+const LABEL_HEIGHT = 16;
+const LABEL_PADDING = 4;
+/** How far the middle of a curve lies inside the border of the label put beside it. */
+const LABEL_INSET = 4;
+
+/** The size of the label of an arrow with its background. */
+function labelSize(label: string): Size {
+  return { width: label.length * SMALL_CHAR_WIDTH + 2 * LABEL_PADDING, height: LABEL_HEIGHT };
+}
+
 /** `<event>` or `<event> [<cond>]`. */
 function transitionLabel(transition: Transition): string {
   return transition.cond ? `${transition.event} [${transition.cond}]` : transition.event;
@@ -107,11 +120,32 @@ function clip(shape: Shape, dx: number, dy: number, pad: number): Point {
 }
 
 /**
- * The curve from `a` to `b`, bent by `bend` px to the left of its direction, and the place of its label. Its
- * control point is the middle of the straight line between the two borders, moved by `bend`: it lies between
- * the two shapes whatever their sizes, so that the curve leaves `a` and enters `b` through their borders.
+ * The center of a label of `size` on the middle `middle` of a curve bent towards `normal` (a unit vector). On a
+ * straight line, the label is centered on it. On a curve, the label lies on the outer side, its border just past
+ * the middle of the curve: moved sideways or up or down, whichever keeps it farther from the reverse curve.
  */
-export function edgeGeom(a: Shape, b: Shape, bend: number): { d: string; lx: number; ly: number } {
+function labelCenter(middle: Point, normal: Point, bent: boolean, size: Size): Point {
+  if (!bent) return middle;
+  const across = { x: Math.abs(normal.x), y: Math.abs(normal.y) };
+  const sideways = LABEL_INSET * across.x + (size.height / 2) * across.y;
+  const upOrDown = LABEL_INSET * across.y + (size.width / 2) * across.x;
+  return sideways <= upOrDown
+    ? { x: middle.x + Math.sign(normal.x) * (size.width / 2 - LABEL_INSET), y: middle.y }
+    : { x: middle.x, y: middle.y + Math.sign(normal.y) * (size.height / 2 - LABEL_INSET) };
+}
+
+/**
+ * The curve from `a` to `b`, bent by `bend` px to the left of its direction, and the center of its label of
+ * `label` size. Its control point is the middle of the straight line between the two borders, moved by `bend`:
+ * it lies between the two shapes whatever their sizes, so that the curve leaves `a` and enters `b` through their
+ * borders.
+ */
+export function edgeGeom(
+  a: Shape,
+  b: Shape,
+  bend: number,
+  label: Size = { width: 0, height: 0 },
+): { d: string; lx: number; ly: number } {
   const ca = centerOf(a);
   const cb = centerOf(b);
   const dx = cb.x - ca.x;
@@ -123,11 +157,10 @@ export function edgeGeom(a: Shape, b: Shape, bend: number): { d: string; lx: num
   const cy = (leave.y + enter.y) / 2 + (dx / length) * bend;
   const p0 = clip(a, cx - ca.x, cy - ca.y, 1);
   const p2 = clip(b, cx - cb.x, cy - cb.y, 5);
-  return {
-    d: `M${p0.x},${p0.y} Q${cx},${cy} ${p2.x},${p2.y}`,
-    lx: 0.25 * p0.x + 0.5 * cx + 0.25 * p2.x,
-    ly: 0.25 * p0.y + 0.5 * cy + 0.25 * p2.y,
-  };
+  const middle = { x: 0.25 * p0.x + 0.5 * cx + 0.25 * p2.x, y: 0.25 * p0.y + 0.5 * cy + 0.25 * p2.y };
+  const normal = { x: (-dy / length) * Math.sign(bend), y: (dx / length) * Math.sign(bend) };
+  const center = labelCenter(middle, normal, bend !== 0, label);
+  return { d: `M${p0.x},${p0.y} Q${cx},${cy} ${p2.x},${p2.y}`, lx: center.x, ly: center.y };
 }
 
 /** The shape of the element of a state: the circle of an Initial step, else its rectangle. */
@@ -144,12 +177,16 @@ export function levelEdges(level: State[]): Edge[] {
       if (!target) return [];
       const reverse = target.transitions.some((back) => back.target === source.id);
       const initial = source.kind === 'initial';
+      const label = initial ? '' : transitionLabel(transition);
+      const size = labelSize(label);
       return [
         {
           from: source.id,
           idx,
-          ...edgeGeom(stateShape(source), stateShape(target), reverse ? REVERSE_BEND : 0),
-          label: initial ? '' : transitionLabel(transition),
+          ...edgeGeom(stateShape(source), stateShape(target), reverse ? REVERSE_BEND : 0, size),
+          lw: size.width,
+          lh: size.height,
+          label,
           initial,
         },
       ];
