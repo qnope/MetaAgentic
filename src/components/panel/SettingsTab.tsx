@@ -4,7 +4,9 @@ import { useRef, useState } from 'react';
 import { callTool } from '../../api';
 import { findState } from '../../tree';
 import type { Selection, Workflow } from '../../types';
+import { InitialSettings } from './InitialSettings';
 import { StateSettings } from './StateSettings';
+import { TransitionSettings } from './TransitionSettings';
 import { WorkflowSettings } from './WorkflowSettings';
 
 /** A workflow a sub-workflow state can reference, listed by workspace. */
@@ -69,12 +71,22 @@ function SettingsForm({ workspace, workflow, selection, onSelect, workspaces, mo
       return <WorkflowSettings workflow={workflow} models={models} tools={tools} />;
     }
     if (selection.type === 'transition') {
-      return null; // T17: the settings of a transition (B59).
+      const source = findState(workflow.states, selection.from);
+      if (source?.transitions[selection.idx] === undefined) return null;
+      return (
+        <TransitionSettings
+          workflow={workflow}
+          source={source}
+          index={selection.idx}
+          onSelect={onSelect}
+          tools={tools}
+        />
+      );
     }
     const state = findState(workflow.states, selection.id);
     if (state === null) return null;
     if (state.kind === 'initial') {
-      return null; // T17: the "First step" select of an Initial step (B58).
+      return <InitialSettings workflow={workflow} state={state} tools={tools} />;
     }
     return (
       <StateSettings
