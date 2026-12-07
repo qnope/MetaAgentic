@@ -4,6 +4,7 @@
 
 pub mod dependencies;
 pub mod levels;
+pub mod registry;
 pub mod state_tools;
 pub mod transition_tools;
 pub mod workflow_tools;
