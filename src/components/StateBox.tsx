@@ -1,7 +1,9 @@
 // The SVG of one level of a workflow graph: its arrows, its nodes, and its boxes with their own level inside.
+import type { MouseEvent } from 'react';
 import { BOX_HEADER, INITIAL_SIZE, NH, NW, innerCount, isBox, levelEdges, shortName, stateSize, type Edge } from '../graphLayout';
 import { KINDS } from '../kinds';
-import type { State, WorkflowRef } from '../types';
+import type { Selection, State, WorkflowRef } from '../types';
+import type { DragOffset } from './useGraphDrag';
 
 /** What every level of the graph needs, passed down to the boxes at every depth. */
 export interface GraphContext {
@@ -9,6 +11,16 @@ export interface GraphContext {
   workflowLabel: (ref: WorkflowRef) => string;
   /** Called by the ▾ and ▸ toggles of a state with children. */
   onToggle: (state: State, collapsed: boolean) => void;
+  /** The selected state or transition, drawn highlighted. */
+  selection: Selection;
+  /** Called by a click on a node, a box header or an arrow. */
+  onSelect: (selection: Selection) => void;
+  /** Called by a double click on a sub-workflow node, with its reference. */
+  onOpen: (ref: WorkflowRef) => void;
+  /** Called by a mouse down on a node or a box header. */
+  onDragStart: (state: State, event: MouseEvent) => void;
+  /** The live move of the dragged state, if any. */
+  offset: DragOffset | null;
 }
 
 const FINAL_BORDER = '#6cc28b';
@@ -26,13 +38,44 @@ function translate(state: State): string {
   return `translate(${state.position.x},${state.position.y})`;
 }
 
-function Arrow({ edge }: { edge: Edge }) {
+/** The class of the element of a state, with `sel` when it is selected. */
+function stateClass(base: string, state: State, { selection }: GraphContext): string {
+  return selection?.type === 'state' && selection.id === state.id ? `${base} sel` : base;
+}
+
+/** The mouse handlers that select and drag a state. */
+function stateHandlers(state: State, context: GraphContext) {
+  return {
+    onClick: (event: MouseEvent) => {
+      event.stopPropagation();
+      context.onSelect({ type: 'state', id: state.id });
+    },
+    onMouseDown: (event: MouseEvent) => context.onDragStart(state, event),
+  };
+}
+
+function arrowMarker(edge: Edge, selected: boolean): string {
+  if (edge.initial) return 'url(#arrI)';
+  return selected ? 'url(#arrS)' : 'url(#arr)';
+}
+
+function Arrow({ edge, context }: { edge: Edge; context: GraphContext }) {
+  const { selection } = context;
+  const selected = selection?.type === 'transition' && selection.from === edge.from && selection.idx === edge.idx;
   return (
-    <g className="edge" data-from={edge.from} data-idx={edge.idx}>
+    <g
+      className={selected ? 'edge sel' : 'edge'}
+      data-from={edge.from}
+      data-idx={edge.idx}
+      onClick={(event) => {
+        event.stopPropagation();
+        context.onSelect({ type: 'transition', from: edge.from, idx: edge.idx });
+      }}
+    >
       <path
         className="line"
         d={edge.d}
-        markerEnd={edge.initial ? 'url(#arrI)' : 'url(#arr)'}
+        markerEnd={arrowMarker(edge, selected)}
         style={edge.initial ? { stroke: INITIAL_FILL } : undefined}
       />
       <path className="hit" d={edge.d} />
@@ -45,10 +88,15 @@ function Arrow({ edge }: { edge: Edge }) {
   );
 }
 
-function InitialStep({ state }: { state: State }) {
+function InitialStep({ state, context }: { state: State; context: GraphContext }) {
   const radius = INITIAL_SIZE / 2;
   return (
-    <g className="node initial" data-id={state.id} transform={translate(state)}>
+    <g
+      className={stateClass('node initial', state, context)}
+      data-id={state.id}
+      transform={translate(state)}
+      {...stateHandlers(state, context)}
+    >
       <circle cx={radius} cy={radius} r={radius} fill={INITIAL_FILL} />
     </g>
   );
@@ -59,7 +107,13 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
   const kind = KINDS[state.kind];
   const collapsed = state.children.length > 0;
   return (
-    <g className="node" data-id={state.id} transform={translate(state)}>
+    <g
+      className={stateClass('node', state, context)}
+      data-id={state.id}
+      transform={translate(state)}
+      {...stateHandlers(state, context)}
+      onDoubleClick={() => state.subworkflow && context.onOpen(state.subworkflow)}
+    >
       <rect className="body" width={NW} height={NH} rx={10} />
       {state.kind === 'final' && (
         <rect x={4} y={4} width={NW - 8} height={NH - 8} rx={7} fill="none" stroke={FINAL_BORDER} strokeWidth={1.2} />
@@ -90,9 +144,9 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
   const kind = KINDS[state.kind];
   const { width, height } = stateSize(state);
   return (
-    <g className="box" data-id={state.id} transform={translate(state)}>
+    <g className={stateClass('box', state, context)} data-id={state.id} transform={translate(state)}>
       <rect className="frame" width={width} height={height} rx={12} fill={`${kind.color}0f`} stroke={kind.color} strokeWidth={1.5} />
-      <g className="box-h">
+      <g className="box-h" {...stateHandlers(state, context)}>
         <rect className="head" width={width} height={BOX_HEADER} rx={12} fill={`${kind.color}22`} />
         <text className="toggle" x={10} y={22} fill="#9aa2b4" cursor="pointer" onClick={() => context.onToggle(state, true)}>
           ▾
@@ -111,19 +165,30 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
 
 /** One state of a level, drawn as its kind and its children ask. */
 export function StateBox({ state, context }: { state: State; context: GraphContext }) {
-  if (state.kind === 'initial') return <InitialStep state={state} />;
+  if (state.kind === 'initial') return <InitialStep state={state} context={context} />;
   if (isBox(state)) return <Box state={state} context={context} />;
   return <Node state={state} context={context} />;
 }
 
+/** The states of a level, with the dragged one drawn at its live place. */
+function withOffset(states: State[], offset: DragOffset | null): State[] {
+  if (!offset) return states;
+  return states.map((state) =>
+    state.id === offset.id
+      ? { ...state, position: { x: state.position.x + offset.dx, y: state.position.y + offset.dy } }
+      : state,
+  );
+}
+
 /** A level: the arrows of its transitions under its states. */
 export function Level({ states, context }: { states: State[]; context: GraphContext }) {
+  const shown = withOffset(states, context.offset);
   return (
     <>
-      {levelEdges(states).map((edge) => (
-        <Arrow key={`${edge.from}#${edge.idx}`} edge={edge} />
+      {levelEdges(shown).map((edge) => (
+        <Arrow key={`${edge.from}#${edge.idx}`} edge={edge} context={context} />
       ))}
-      {states.map((state) => (
+      {shown.map((state) => (
         <StateBox key={state.id} state={state} context={context} />
       ))}
     </>

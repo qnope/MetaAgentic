@@ -1,8 +1,9 @@
 // The SVG graph of a workflow: the top level, and the boxes of the states with children at every depth.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { callTool } from '../api';
-import type { State, Workflow, WorkflowRef } from '../types';
+import type { Selection, State, Workflow, WorkflowRef } from '../types';
 import { Level, type GraphContext } from './StateBox';
+import { useGraphDrag, type DragOffset, type Drop } from './useGraphDrag';
 
 export interface WorkflowGraphProps {
   /** The id of the workspace of the workflow. */
@@ -10,6 +11,12 @@ export interface WorkflowGraphProps {
   workflow: Workflow;
   /** The "Workspace / Workflow" text of a reference; the ids by default. */
   workflowLabel?: (ref: WorkflowRef) => string;
+  /** The selected state or transition, drawn highlighted. */
+  selection?: Selection;
+  /** Called with the clicked state or transition, or null for a click on the empty canvas. */
+  onSelect?: (selection: Selection) => void;
+  /** Called with the reference of a double-clicked sub-workflow node. */
+  onOpen?: (ref: WorkflowRef) => void;
 }
 
 /** The collapsed flags toggled in the graph, kept until the workflow is reloaded. */
@@ -19,6 +26,16 @@ interface Toggled {
 }
 
 const idsLabel = (ref: WorkflowRef) => `${ref.workspace} / ${ref.workflow}`;
+
+/** The offset of a dropped state, kept until the workflow is reloaded or the tool fails. */
+interface Placed {
+  workflow: Workflow;
+  offset: DragOffset;
+}
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const ignore = () => {};
 
 /** The states with the toggled collapsed flags applied, at every depth. */
 function withToggled(states: State[], collapsed: Record<string, boolean>): State[] {
@@ -35,9 +52,41 @@ const MARKERS: [id: string, color: string][] = [
   ['arrI', '#d7dbe4'],
 ];
 
-export function WorkflowGraph({ workspace, workflow, workflowLabel = idsLabel }: WorkflowGraphProps) {
+export function WorkflowGraph({
+  workspace,
+  workflow,
+  workflowLabel = idsLabel,
+  selection = null,
+  onSelect = ignore,
+  onOpen = ignore,
+}: WorkflowGraphProps) {
   const [toggled, setToggled] = useState<Toggled>({ workflow, collapsed: {} });
   const collapsed = toggled.workflow === workflow ? toggled.collapsed : {};
+  const states = withToggled(workflow.states, collapsed);
+  const [placed, setPlaced] = useState<Placed | null>(null);
+  const [banner, setBanner] = useState('');
+  const svgRef = useRef<SVGSVGElement>(null);
+
+  /** Saves a released drag: a new position in the level, or a new parent; puts the state back on a tool error. */
+  const onDrop = ({ state, dx, dy, parent }: Drop) => {
+    const offset = { id: state.id, dx, dy };
+    setBanner('');
+    setPlaced({ workflow, offset });
+    const target = { workspace, workflow: workflow.id, state: state.id };
+    const saved =
+      parent === undefined
+        ? callTool('update_state', { ...target, position: { x: state.position.x + dx, y: state.position.y + dy } })
+        : callTool('move_state', { ...target, parent });
+    saved.catch((error: unknown) => {
+      setPlaced((current) => (current?.offset === offset ? null : current));
+      setBanner(errorText(error));
+    });
+  };
+
+  const drag = useGraphDrag(states, svgRef, onDrop);
+  const select = (selected: Selection) => {
+    if (!drag.wasDragged()) onSelect(selected);
+  };
 
   const setCollapsed = (id: string, value: boolean | undefined) =>
     setToggled((current) => {
@@ -55,10 +104,21 @@ export function WorkflowGraph({ workspace, workflow, workflowLabel = idsLabel }:
         setCollapsed(state.id, undefined),
       );
     },
+    selection,
+    onSelect: select,
+    onOpen,
+    onDragStart: drag.start,
+    offset: drag.offset ?? (placed?.workflow === workflow ? placed.offset : null),
   };
 
   return (
-    <svg className="workflow-graph">
+    <>
+      {banner && (
+        <div className="banner" role="alert">
+          {banner}
+        </div>
+      )}
+      <svg className="workflow-graph" ref={svgRef} onMouseDown={drag.press} onClick={() => select(null)}>
       <defs>
         {MARKERS.map(([id, color]) => (
           <marker key={id} id={id} viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto">
@@ -66,7 +126,8 @@ export function WorkflowGraph({ workspace, workflow, workflowLabel = idsLabel }:
           </marker>
         ))}
       </defs>
-      <Level states={withToggled(workflow.states, collapsed)} context={context} />
-    </svg>
+      <Level states={states} context={context} />
+      </svg>
+    </>
   );
 }
