@@ -1,15 +1,18 @@
 //! The rules of levels: a level (the top level of a workflow, or the children of a state) holds exactly one
 //! Initial step, whose transition targets the first step of the level, and at least one Final step.
 
-use model::{Position, State, StateKind, Transition, Workflow};
+use model::{Position, State, StateKind, Store, Transition, Workflow};
 
-use crate::unique_slug;
+use crate::workflow_tools::{load_workflow, save};
+use crate::{ToolResult, to_json, unique_slug};
 
 pub(crate) const NO_STATE: &str = "This state does not exist.";
 pub(crate) const ONE_INITIAL: &str = "A level has exactly one Initial step.";
 pub(crate) const NEED_FINAL: &str = "A level needs at least one Final step.";
 pub(crate) const FIRST_STEP: &str =
     "This is the first step of its level. Point the Initial step to another step first.";
+
+pub(crate) const INSIDE_ITSELF: &str = "A state cannot be moved inside itself.";
 
 const END_NAME: &str = "End";
 
@@ -135,8 +138,10 @@ pub(crate) fn add_to_level(
 ) -> Result<(), String> {
     let opens_level = level(workflow, parent).ok_or(NO_STATE)?.is_empty() && parent.is_some();
     let steps = opens_level.then(|| {
-        let initial_id = free_id(workflow, "Initial", &[&state.id]);
-        let end_id = free_id(workflow, END_NAME, &[&state.id, &initial_id]);
+        let mut reserved = subtree_ids(&state);
+        let initial_id = free_id(workflow, "Initial", &reserved);
+        reserved.push(&initial_id);
+        let end_id = free_id(workflow, END_NAME, &reserved);
         let initial = State {
             transitions: vec![Transition {
                 event: String::new(),
@@ -168,6 +173,78 @@ pub(crate) fn add_to_level(
     Ok(())
 }
 
+/// The ids of `state` and of every state under it.
+fn subtree_ids(state: &State) -> Vec<&str> {
+    all_states(std::slice::from_ref(state))
+        .into_iter()
+        .map(|(state, _)| state.id.as_str())
+        .collect()
+}
+
+/// The state `state_id` and its subtree moved under `parent` (the top level for `None`), without its
+/// transitions to and from its former siblings. The levels it leaves and enters get or lose their Initial and
+/// Final steps; nothing is saved on an error.
+pub fn move_state(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+    state_id: &str,
+    parent: Option<&str>,
+) -> ToolResult {
+    let mut workflow = load_workflow(store, workspace_id, workflow_id)?;
+    let former_parent = parent_of(&workflow.states, state_id).ok_or(NO_STATE)?;
+    let moved = find(&workflow.states, state_id).ok_or(NO_STATE)?;
+    if former_parent.as_deref() == parent {
+        return to_json(moved);
+    }
+    if let Some(parent_id) = parent {
+        let parent_state = find(&workflow.states, parent_id).ok_or(NO_STATE)?;
+        if !can_contain(parent_state.kind) {
+            return Err(cannot_contain(parent_state.kind));
+        }
+        if find(std::slice::from_ref(moved), parent_id).is_some() {
+            return Err(INSIDE_ITSELF.to_string());
+        }
+    }
+    let former_level = level(&workflow, former_parent.as_deref()).ok_or(NO_STATE)?;
+    if is_last_final(former_level, state_id) {
+        return Err(NEED_FINAL.to_string());
+    }
+    if first_step(former_level) == Some(state_id) {
+        return Err(FIRST_STEP.to_string());
+    }
+
+    let state = detach(&mut workflow, former_parent.as_deref(), state_id)?;
+    let result = to_json(&state)?;
+    add_to_level(&mut workflow, parent, state)?;
+    save(store, workspace_id, workflow)?;
+    Ok(result)
+}
+
+/// Takes the state `id` out of the level under `parent` with its subtree, and removes its transitions to and
+/// from the states left in this level; a parent left with only its Initial and Final steps becomes a simple
+/// state again.
+fn detach(workflow: &mut Workflow, parent: Option<&str>, id: &str) -> Result<State, String> {
+    let level = level_mut(workflow, parent).ok_or(NO_STATE)?;
+    let position = level
+        .iter()
+        .position(|state| state.id == id)
+        .ok_or(NO_STATE)?;
+    let mut state = level.remove(position);
+    for sibling in level.iter_mut() {
+        sibling
+            .transitions
+            .retain(|transition| transition.target != id);
+    }
+    state
+        .transitions
+        .retain(|transition| !level.iter().any(|sibling| sibling.id == transition.target));
+    if let Some(parent) = parent.and_then(|parent_id| find_mut(&mut workflow.states, parent_id)) {
+        close_level_without_steps(parent);
+    }
+    Ok(state)
+}
+
 /// Removes the state `id` and its subtree from the level under `parent`, with every transition that targets
 /// one of them; a parent left with only its Initial and Final steps becomes a simple state again.
 pub(crate) fn remove_from_level(
@@ -181,10 +258,7 @@ pub(crate) fn remove_from_level(
         .position(|state| state.id == id)
         .ok_or(NO_STATE)?;
     let removed = level.remove(position);
-    let removed_ids: Vec<&str> = all_states(std::slice::from_ref(&removed))
-        .into_iter()
-        .map(|(state, _)| state.id.as_str())
-        .collect();
+    let removed_ids = subtree_ids(&removed);
     remove_transitions_to(&mut workflow.states, &removed_ids);
     if let Some(parent) = parent.and_then(|parent_id| find_mut(&mut workflow.states, parent_id)) {
         close_level_without_steps(parent);

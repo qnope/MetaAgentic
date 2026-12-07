@@ -2,7 +2,7 @@
 //! Each tool is a function over the store that writes every change to disk and returns JSON,
 //! or the error message shown to the user.
 
-mod levels;
+pub mod levels;
 pub mod state_tools;
 pub mod workflow_tools;
 pub mod workspace_tools;
