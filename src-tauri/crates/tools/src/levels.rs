@@ -12,6 +12,8 @@ pub(crate) const NEED_FINAL: &str = "A level needs at least one Final step.";
 pub(crate) const FIRST_STEP: &str =
     "This is the first step of its level. Point the Initial step to another step first.";
 
+pub(crate) const INITIAL_FIXED: &str = "The Initial step cannot be changed.";
+
 pub(crate) const INSIDE_ITSELF: &str = "A state cannot be moved inside itself.";
 
 const END_NAME: &str = "End";
@@ -107,6 +109,15 @@ pub(crate) fn level_mut<'a>(
     }
 }
 
+/// The state `id`, unless it is an Initial step, which no tool on states changes.
+pub(crate) fn changeable<'a>(workflow: &'a Workflow, id: &str) -> Result<&'a State, String> {
+    let state = find(&workflow.states, id).ok_or(NO_STATE)?;
+    if state.kind == StateKind::Initial {
+        return Err(INITIAL_FIXED.to_string());
+    }
+    Ok(state)
+}
+
 /// The target of the transition of the Initial step of the level.
 pub(crate) fn first_step(level: &[State]) -> Option<&str> {
     level
@@ -193,7 +204,7 @@ pub fn move_state(
 ) -> ToolResult {
     let mut workflow = load_workflow(store, workspace_id, workflow_id)?;
     let former_parent = parent_of(&workflow.states, state_id).ok_or(NO_STATE)?;
-    let moved = find(&workflow.states, state_id).ok_or(NO_STATE)?;
+    let moved = changeable(&workflow, state_id)?;
     if former_parent.as_deref() == parent {
         return to_json(moved);
     }

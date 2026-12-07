@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::levels::{
     self, FIRST_STEP, NEED_FINAL, NO_STATE, ONE_INITIAL, add_to_level, can_contain, cannot_contain,
-    first_step, free_id, is_last_final, remove_from_level,
+    changeable, first_step, free_id, is_last_final, remove_from_level,
 };
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, required_name, same_name, to_json};
@@ -88,7 +88,7 @@ pub fn update_state(
 ) -> ToolResult {
     let mut workflow = load_workflow(store, workspace_id, workflow_id)?;
     let parent = levels::parent_of(&workflow.states, state_id).ok_or(NO_STATE)?;
-    let current = levels::find(&workflow.states, state_id).ok_or(NO_STATE)?;
+    let current = changeable(&workflow, state_id)?;
     let kind = changes.kind.unwrap_or(current.kind);
     let name = changes.name.as_deref().unwrap_or(&current.name);
     let name =
@@ -117,6 +117,7 @@ pub fn delete_state(
     state_id: &str,
 ) -> ToolResult {
     let mut workflow = load_workflow(store, workspace_id, workflow_id)?;
+    changeable(&workflow, state_id)?;
     let parent = levels::parent_of(&workflow.states, state_id).ok_or(NO_STATE)?;
     let level = levels::level(&workflow, parent.as_deref()).ok_or(NO_STATE)?;
     if is_last_final(level, state_id) {
