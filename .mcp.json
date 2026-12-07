@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "tdd-progress": {
+      "command": "mcp-servers/tdd-progress/.venv/bin/python",
+      "args": [
+        "mcp-servers/tdd-progress/server.py"
+      ]
+    }
+  }
+}

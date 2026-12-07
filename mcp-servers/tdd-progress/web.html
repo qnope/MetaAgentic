@@ -1,0 +1,1371 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TDD progress</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='3' cy='8' r='2.5' fill='%23257de0'/%3E%3Ccircle cx='8' cy='8' r='2.5' fill='%23f47230'/%3E%3Ccircle cx='13' cy='8' r='2.5' fill='%2300b894'/%3E%3C/svg%3E">
+<style>
+/* Layout: the agents at work now come first. Under them, one block per project, with one pipeline per feature, read
+   left to right: to do, developer, reviewer, done, real tester. A task is a card that moves from column to column.
+   The last column holds one card, for the whole feature: the real tester tests it once, when every task is done. */
+:root {
+  color-scheme: light;
+  --plane: #f2f4f7;
+  --surface: #ffffff;
+  --well: #e7ebf0;
+  --ink: #17202a;
+  --ink-2: #566270;
+  --line: rgba(23, 32, 42, .14);
+  --dev: #257de0;      /* the developer */
+  --review: #f47230;   /* the reviewer */
+  --real: #00b894;     /* the real tester */
+  --critical: #dc3c3d; /* a rejection */
+  --good: #0aac23;     /* the page is live */
+  --on-fill: #ffffff;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --plane: #0b1015;
+    --surface: #161d25;
+    --well: #121920;
+    --ink: #e9eef3;
+    --ink-2: #9aa6b3;
+    --line: rgba(255, 255, 255, .12);
+    --dev: #338ced;
+    --review: #e76624;
+    --real: #00a888;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  background: var(--plane);
+  color: var(--ink);
+  font: 14px/1.45 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  --agent: var(--ink-2);  /* the color of the agent that holds a task: a role class below changes it */
+}
+.dev { --agent: var(--dev); }
+.review { --agent: var(--review); }
+.real-testing { --agent: var(--real); }
+.page, main {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.page {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 20px max(16px, env(safe-area-inset-right, 0px)) 48px max(16px, env(safe-area-inset-left, 0px));
+}
+.mono { font-family: var(--mono); font-size: .93em; }
+h1, h2, h3, h4, h5, h6, p { margin: 0; }
+h2, .fold h4 {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.icon { display: inline-flex; width: 1em; height: 1em; flex: none; }
+.icon svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* Top bar */
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
+.brand { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.brand h1 { font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+.brand .project { color: var(--ink-2); overflow-wrap: anywhere; }
+.live { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); flex: none; }
+.live.on .dot { background: var(--good); animation: beat 2s ease-out infinite; }
+.live.off { color: var(--ink); }
+.live.off .dot { background: var(--critical); }
+.stale { opacity: .55; }
+
+/* The agents at work now */
+.section-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.section-head .hint { color: var(--ink-2); font-size: 13px; }
+.agents { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; align-items: start; }
+.agent {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--agent) 38%, var(--line));
+  background: color-mix(in srgb, var(--agent) 9%, var(--surface));
+}
+.agent-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.agent-name { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.agent-name strong { font-size: 15px; font-weight: 650; overflow-wrap: anywhere; }
+.agent-name .does { color: var(--ink-2); font-size: 13px; }
+.avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--agent);
+  color: var(--on-fill);
+  font-size: 18px;
+}
+.avatar.small { width: 22px; height: 22px; font-size: 12px; }
+.avatar.busy::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--agent) 22%, transparent);
+  border-top-color: var(--agent);
+  animation: turn 1.1s linear infinite;
+}
+.timer { font: 600 15px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.agent-task { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.3; }
+.id {
+  flex: none;
+  font: 600 12px/1 var(--mono);
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+}
+.title { min-width: 0; overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips:empty { display: none; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.chip .icon { font-size: 12px; }
+.chip.alert { color: var(--ink); border-color: color-mix(in srgb, var(--critical) 45%, var(--line)); }
+.chip.alert .icon { color: var(--critical); }
+.chip.stamp { font-family: var(--mono); font-size: 11px; letter-spacing: .04em; border-radius: 5px; color: var(--ink); }
+.empty {
+  padding: 18px;
+  border-radius: 14px;
+  border: 1px dashed var(--line);
+  color: var(--ink-2);
+}
+.empty strong { display: block; color: var(--ink); font-size: 15px; font-weight: 600; }
+
+/* One project: its name, its root, then its features */
+.projects { display: flex; flex-direction: column; gap: 40px; }
+.projects:empty { display: none; }
+.project-head { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 16px;
+                padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.project-head h2 { font-size: 15px; letter-spacing: 0; text-transform: none; color: var(--ink); overflow-wrap: anywhere; }
+.project-head .hint { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+
+/* One feature */
+.features { display: flex; flex-direction: column; gap: 28px; }
+.feature > summary {
+  list-style: none;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 20px;
+  align-items: center;
+  padding: 2px 0 12px;
+  border-radius: 6px;
+}
+.feature > summary::-webkit-details-marker { display: none; }
+.feature > summary:focus-visible, .card summary:focus-visible { outline: 2px solid var(--dev); outline-offset: 3px; }
+.feature-name { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.feature-name h3 { font-size: 20px; font-weight: 650; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.feature-name .chevron { font-size: 14px; color: var(--ink-2); transition: transform .2s; }
+.feature[open] .chevron { transform: rotate(90deg); }
+.pill {
+  font: 600 11px/1 var(--mono);
+  letter-spacing: .04em;
+  padding: 4px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+}
+.pill.closed { background: var(--ink); border-color: var(--ink); color: var(--plane); }
+.pill.draft, .pill.unplanned, .pill.option { border-style: dashed; }
+.pill.approved { color: var(--ink); border-color: color-mix(in srgb, var(--good) 55%, var(--line)); }
+.pill.approved .icon { color: var(--good); }
+.ago { color: var(--ink-2); font-size: 13px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.meter { display: flex; align-items: center; gap: 12px; min-width: 0; flex-wrap: wrap; }
+.meter .count { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.meter .count b { font-weight: 650; }
+.bar { display: flex; gap: 2px; flex: 1 1 180px; max-width: 420px; height: 8px; }
+.bar span { height: 100%; border-radius: 4px; background: var(--well); min-width: 4px; }
+.bar .done { background: var(--ink); }
+.bar .dev { background: var(--dev); }
+.bar .review { background: var(--review); }
+.bar .todo { background: color-mix(in srgb, var(--ink) 14%, transparent); }
+.command { color: var(--ink-2); font-size: 12px; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.problem {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--critical) 45%, var(--line));
+  background: color-mix(in srgb, var(--critical) 8%, var(--surface));
+  overflow-wrap: anywhere;
+}
+.problem .icon { color: var(--critical); font-size: 16px; margin-top: 2px; }
+
+/* The spec of a feature: its title and its status, above the pipeline. A feature with no task yet shows only this. */
+.spec {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.problem:not([hidden]) + .spec { margin-top: 12px; }
+.spec-name { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }  /* A long title wraps next to its icon. */
+.spec-name .icon { font-size: 16px; margin-top: 2px; color: var(--ink-2); }
+.spec .title { font-weight: 600; }
+.spec .pill { display: inline-flex; align-items: center; gap: 4px; }
+.spec .pill .icon { font-size: 11px; }
+.spec .hint { margin-left: auto; color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere; }
+
+/* The pipeline of a feature */
+.board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.board.no-real-test { grid-template-columns: repeat(4, minmax(0, 1fr)); }  /* The column of the real tester is hidden. */
+.col-head .status.plain { font-family: var(--sans); font-size: 12px; }
+.col {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--agent) 8%, var(--well));
+}
+.col.todo, .col.done { background: var(--well); }
+.col + .col::before {  /* the arrow from one step to the next */
+  content: "";
+  position: absolute;
+  left: -11px;
+  top: 17px;
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid var(--ink-2);
+  border-right: 1.5px solid var(--ink-2);
+  transform: rotate(45deg);
+  opacity: .6;
+}
+.col-head { display: flex; align-items: center; gap: 8px; min-height: 22px; min-width: 0; }
+.col-head .name { font-weight: 600; white-space: nowrap; }
+.col-head .status { color: var(--ink-2); font-size: 11px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.col-head .number { margin-left: auto; color: var(--ink-2); font-variant-numeric: tabular-nums; font-weight: 600; }
+.cards { display: flex; flex-direction: column; gap: 8px; min-height: 8px; }
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  min-width: 0;
+}
+.card.moving { position: relative; z-index: 2; }
+.card.dev, .card.review, .card.real-testing { border-color: color-mix(in srgb, var(--agent) 50%, var(--line)); }
+.card.done .title, .card.waiting .title { color: var(--ink-2); }
+.card-head { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.card-head .title { flex: 1; font-weight: 550; line-height: 1.35; }
+.card-head .timer { font-size: 12px; font-weight: 500; color: var(--ink-2); padding-top: 4px; }
+.card-head > .icon { font-size: 16px; margin-top: 2px; color: var(--ink-2); }
+.pulse { position: relative; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--agent); flex: none; }
+.pulse::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--agent); animation: ripple 1.8s ease-out infinite; }
+.card details { font-size: 12px; color: var(--ink-2); }
+.card summary { cursor: pointer; width: fit-content; border-radius: 4px; }
+.card summary:hover { color: var(--ink); }
+.card pre, .comment pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--well);
+  color: var(--ink);
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow: auto;
+}
+.card pre + .label { margin-top: 8px; }
+.card .label time { font-weight: 400; }
+.card .label { display: block; margin-top: 6px; font-weight: 600; }
+
+/* The summary of a feature, then why the tasks were rejected: under the pipeline of a feature, each can be folded. */
+.fold { margin-top: 20px; }
+.fold > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  width: fit-content;
+  border-radius: 6px;
+}
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:focus-visible { outline: 2px solid var(--dev); outline-offset: 3px; }
+.fold > summary .chevron { align-self: center; font-size: 12px; color: var(--ink-2); transition: transform .15s; }
+.fold[open] > summary .chevron { transform: rotate(90deg); }
+.fold > summary .hint { color: var(--ink-2); font-size: 13px; }
+/* The summary file, drawn from its Markdown. */
+.md {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 1040px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.md h5 { font-size: 16px; font-weight: 650; }
+.md h6 { margin-top: 6px; font-size: 13px; font-weight: 650; }
+.md ul, .md ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.md code { padding: 1px 4px; border-radius: 4px; background: var(--well); font: .92em var(--mono); }
+.md pre { margin: 0; padding: 8px 10px; border-radius: 6px; background: var(--well); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
+.md .table { overflow-x: auto; }
+.md table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.md th, .md td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: normal; }
+.md th, .md td { white-space: nowrap; }  /* A number or a time stays on one line: the table scrolls on a phone. */
+.md th { color: var(--ink-2); font-weight: 600; }
+.md td.wide { min-width: 14em; white-space: normal; }  /* A long text, such as the title of a task, wraps. */
+.feature-name .open-runs { --agent: var(--ink-2); }
+.rejected-tasks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+  align-items: start;
+}
+.rejected-task {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.rejected-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.rejected-head .agent-task { font-size: 14px; }
+.comments { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.comment { min-width: 0; padding-left: 10px; border-left: 3px solid var(--agent); }
+.comment-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
+.comment-head strong { color: var(--ink); font-weight: 600; }
+.comment-head time { margin-left: auto; font: 11px var(--mono); font-variant-numeric: tabular-nums; }
+.comment.none { border-left-color: var(--line); color: var(--ink-2); font-size: 13px; }
+
+/* What changed */
+.events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 340px; overflow: auto; border-top: 1px solid var(--line); }
+.events li { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; padding: 8px 2px; border-bottom: 1px solid var(--line); min-width: 0; }
+.events time { color: var(--ink-2); font: 12px var(--mono); font-variant-numeric: tabular-nums; }
+.events .where { font-weight: 600; overflow-wrap: anywhere; }
+.events .what { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.events .move { color: var(--ink-2); font: 11px var(--mono); white-space: nowrap; }
+.events .none { color: var(--ink-2); }
+
+/* The reasoning of the agents of a task: a panel on the right side. The page goes on behind it. */
+.card, .agent { cursor: pointer; }
+.card:hover { border-color: color-mix(in srgb, var(--agent) 60%, var(--ink-2)); }
+.agent:hover { border-color: color-mix(in srgb, var(--agent) 70%, var(--line)); }
+.card.picked, .agent.picked { outline: 2px solid var(--agent); outline-offset: 2px; }
+.open-runs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--agent) 45%, var(--line));
+  background: var(--surface);
+  color: var(--ink);
+  font: 12px/1.5 var(--sans);
+  cursor: pointer;
+}
+.open-runs .icon { font-size: 12px; color: var(--agent); }
+.open-runs:hover { background: color-mix(in srgb, var(--agent) 10%, var(--surface)); }
+.open-runs:focus-visible, .drawer button:focus-visible, .drawer summary:focus-visible { outline: 2px solid var(--dev); outline-offset: 2px; }
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: min(640px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-left: 1px solid var(--line);
+  box-shadow: -18px 0 48px -24px rgba(0, 0, 0, .35);
+}
+.drawer-head {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+.drawer-top { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+.drawer-top .agent-task { flex: 1; font-size: 17px; }
+.drawer-sub { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  cursor: pointer;
+}
+.close:hover { background: var(--well); }
+.runs { display: flex; gap: 4px; overflow-x: auto; margin: 0 -4px; padding: 0 4px; scrollbar-width: thin; }
+.run-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 8px 10px 10px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font: 500 13px/1.2 var(--sans);
+  cursor: pointer;
+}
+.run-tab:hover { color: var(--ink); }
+.run-tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--agent); }
+.run-tab time { font: 11px var(--mono); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.run-tab .pulse { margin-top: 0; }
+.drawer-body { flex: 1; overflow-y: auto; padding: 16px max(16px, env(safe-area-inset-right, 0px)) max(32px, env(safe-area-inset-bottom, 0px)) 20px; }
+.run-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; color: var(--ink-2); font-size: 13px; }
+.run-info strong { color: var(--ink); font-weight: 600; }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.step { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 12px; padding: 6px 0; position: relative; }
+.step::before { content: ""; position: absolute; left: 75px; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.step > time { color: var(--ink-2); font: 11px/22px var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.step > div { min-width: 0; padding-left: 14px; position: relative; }
+.step > div::before {
+  content: "";
+  position: absolute;
+  left: -3.5px;
+  top: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1.5px solid var(--ink-2);
+}
+.step.text > div::before { background: var(--agent); border-color: var(--agent); }
+.step.tool.failed > div::before { border-color: var(--critical); }
+.say { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; color: var(--ink); }
+.think { color: var(--ink-2); }
+.think .label, .prompt summary, .tool summary { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.think .label { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.think .say { color: var(--ink-2); border-left: 2px solid var(--line); padding-left: 10px; }
+.think.hidden { font-size: 13px; line-height: 22px; }
+.drawer details > summary { list-style: none; cursor: pointer; border-radius: 6px; line-height: 22px; }
+.drawer details > summary::-webkit-details-marker { display: none; }
+.drawer details > summary .icon.chevron { font-size: 12px; color: var(--ink-2); transition: transform .15s; flex: none; }
+.drawer details[open] > summary .icon.chevron { transform: rotate(90deg); }
+.prompt summary { color: var(--ink-2); font-size: 13px; }
+.prompt summary .label { flex: none; font-weight: 600; }
+.prompt summary .first { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.tool-name {
+  flex: none;
+  font: 600 11px/1 var(--mono);
+  padding: 4px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--agent) 14%, var(--well));
+  color: var(--ink);
+}
+.tool .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12.5px var(--mono); color: var(--ink); }
+.tool .state { margin-left: auto; flex: none; font-size: 14px; color: var(--ink-2); display: inline-flex; }
+.tool.failed .state { color: var(--critical); }
+.tool .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--agent); animation: turn 1s linear infinite; }
+.drawer pre {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--ink);
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 420px;
+  overflow: auto;
+}
+.drawer pre.failed { box-shadow: inset 3px 0 0 var(--critical); }
+.drawer .part { display: block; margin-top: 10px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-2); }
+.drawer .empty { margin-top: 4px; }
+.run-summary {
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--agent) 40%, var(--line));
+  background: color-mix(in srgb, var(--agent) 7%, var(--surface));
+}
+.run-summary .label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.run-summary .label .hint { color: var(--ink-2); font-weight: 400; }
+.run-summary pre { background: var(--surface); }
+.run-summary.waiting { border-style: dashed; background: transparent; color: var(--ink-2); font-size: 13px; }
+
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes ripple { from { transform: scale(1); opacity: .55; } to { transform: scale(3.2); opacity: 0; } }
+@keyframes beat { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 55%, transparent); } 100% { box-shadow: 0 0 0 8px transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .avatar.busy::after, .pulse::after, .live.on .dot, .tool .spin { animation: none; }
+  .feature-name .chevron, .drawer details > summary .icon.chevron, .fold > summary .chevron { transition: none; }
+}
+@media (max-width: 900px) {
+  .board, .board.no-real-test { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .col + .col::before { display: none; }
+  .feature > summary { grid-template-columns: minmax(0, 1fr); }
+  .ago, .command { text-align: left; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div class="brand">
+      <h1>TDD progress</h1>
+      <span class="project mono" id="project"></span>
+    </div>
+    <div class="live" id="live"><span class="dot"></span><span id="live-text">Connecting to the server</span></div>
+  </header>
+
+  <main id="main">
+    <section aria-labelledby="now-title">
+      <div class="section-head"><h2 id="now-title">At work now</h2><span class="hint" id="now-hint"></span></div>
+      <div class="agents" id="agents" aria-live="polite"></div>
+    </section>
+
+    <div class="projects" id="projects"></div>
+
+    <section aria-labelledby="events-title">
+      <div class="section-head"><h2 id="events-title">What changed</h2><span class="hint">since this page's server started</span></div>
+      <ol class="events" id="events"></ol>
+    </section>
+  </main>
+</div>
+
+<aside class="drawer" id="drawer" aria-labelledby="drawer-title" tabindex="-1" hidden>
+  <header class="drawer-head">
+    <div class="drawer-top">
+      <div class="agent-task" id="drawer-title"></div>
+      <button class="close" id="drawer-close" type="button" aria-label="Close the reasoning"></button>
+    </div>
+    <div class="drawer-sub" id="drawer-sub"></div>
+    <div class="runs" id="runs" role="tablist" aria-label="Agent runs of this task"></div>
+  </header>
+  <div class="drawer-body" id="drawer-body" role="tabpanel"></div>
+</aside>
+
+<script>
+"use strict";
+const AGENTS = {
+  "tdd-developer": {style: "dev", does: "writes the tests, then the code"},
+  "tdd-reviewer": {style: "review", does: "reviews the tests and the code"},
+  "tdd-real-tester": {style: "real-testing", does: "uses the whole feature like a real user"},
+};
+const COLUMNS = [  // The columns of the tasks. The column of the real tester comes after them: it holds the feature.
+  {key: "todo", title: "To do", status: "new"},
+  {key: "dev", title: "Developer", status: "dev", icon: "dev"},
+  {key: "review", title: "Reviewer", status: "review", icon: "review"},
+  {key: "done", title: "Done", status: "done"},
+];
+const COLUMN_OF = {waiting: "todo", ready: "todo", dev: "dev", review: "review", done: "done"};
+const MOVES = {
+  "new>dev": "goes to the developer",
+  "dev>review": "goes to the reviewer",
+  "review>done": "is approved by the review. It is done",
+  "review>dev": "is rejected by the review. It goes back to the developer",
+};
+const REAL_TEST = "real test";  // The key of the real test of a feature, where a task has its id: no id has a space.
+const REAL_MOVES = {  // The state of the real test of a feature: waiting for the tasks, testing, passed.
+  "waiting>testing": "Every task is done: the real tester tests the whole feature.",
+  "testing>waiting": "The real test of the whole feature failed. A new task fixes its remarks.",
+  "testing>passed": "The real test of the whole feature passed.",
+  "waiting>passed": "The real test of the whole feature passed.",
+};
+const ICONS = {  // Constants of this page: the only HTML that is not built from text nodes.
+  dev: '<path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/>',
+  review: '<circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/>',
+  "real-testing": '<path d="M5.2 3.4v9.2L12.6 8z"/>',
+  check: '<path d="m3 8.5 3.2 3.2L13 4.8"/>',
+  back: '<path d="M6 3 2.5 6.5 6 10"/><path d="M2.5 6.5h7a3.5 3.5 0 0 1 0 7H8"/>',
+  branch: '<circle cx="4.5" cy="3.5" r="1.7"/><circle cx="4.5" cy="12.5" r="1.7"/><circle cx="11.5" cy="5.5" r="1.7"/><path d="M4.5 5.2v5.6M11.5 7.2c0 2.6-7 1.4-7 3.6"/>',
+  clock: '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/>',
+  chevron: '<path d="m6 3.5 4.5 4.5L6 12.5"/>',
+  alert: '<path d="M8 2.2 14.3 13H1.7z"/><path d="M8 6.5v3M8 11.4v.1"/>',
+  close: '<path d="m4 4 8 8M12 4l-8 8"/>',
+  think: '<path d="M5.6 12.2h4.8M6.4 14.2h3.2"/><path d="M8 1.8a4.2 4.2 0 0 0-2.4 7.6c.5.4.8.9.8 1.5v.3h3.2v-.3c0-.6.3-1.1.8-1.5A4.2 4.2 0 0 0 8 1.8z"/>',
+  doc: '<path d="M4 1.8h5.2l3.3 3.3v9.1H4z"/><path d="M9 1.8v3.4h3.5M6 8.2h4.5M6 10.8h4.5"/>',
+};
+const ROLE = {"tdd-developer": "Developer", "tdd-reviewer": "Reviewer", "tdd-real-tester": "Real tester"};
+const stillMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const $ = id => document.getElementById(id);
+const cards = new Map();     // "<project>/<feature>/<task id>" -> the card of the task
+let people = new Map();      // what a card of "At work now" shows -> this card
+const projects = new Map();  // project name -> the parts of its block
+const features = new Map();  // "<project>/<feature>" -> the parts of its block
+let shown = "";              // the last snapshot that was drawn, without its time
+let round = 0;               // the number of snapshots drawn: a card of an older round is a task that is gone
+let clock = 0;               // seconds between the clock of the server and the clock of this page
+let last = null;             // the last snapshot
+const reading = {key: null, run: null, picked: false, loaded: {}, busy: false};  // the panel of reasoning
+
+function fill(node, ...children) {  // Replace the content of a node. A child that is null or false is left out.
+  node.replaceChildren(...children.filter(child => child != null && child !== false));
+  return node;
+}
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  return fill(node, ...children);
+}
+function icon(name) {
+  const node = el("span", "icon");
+  node.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[name]}</svg>`;
+  return node;
+}
+function chip(text, iconName, extra) {
+  return el("span", "chip" + (extra ? " " + extra : ""), iconName && icon(iconName), text);
+}
+function avatar(iconName, extra) {
+  return el("span", "avatar" + (extra ? " " + extra : ""), icon(iconName));
+}
+function timer(since) {
+  if (!since) return null;
+  const node = el("time", "timer");
+  node.dataset.since = since;
+  node.title = "In this status since " + hour(since);
+  return node;
+}
+const hour = seconds => new Date(seconds * 1000).toLocaleTimeString("en-GB");
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+function moment(seconds) {  // The hour, with the day before it when it is not today.
+  const date = new Date(seconds * 1000);
+  const day = date.toDateString() === new Date().toDateString() ? ""
+    : date.toLocaleDateString("en-GB", {day: "numeric", month: "short"}) + " ";
+  const node = el("time", "", day + hour(seconds));
+  node.dateTime = date.toISOString();
+  node.title = date.toLocaleString("en-GB");
+  return node;
+}
+
+function duration(seconds) {
+  const s = Math.max(0, Math.floor(seconds)), two = n => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+function ago(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return plural(Math.floor(s / 86400), "day") + " ago";
+}
+function tick() {
+  const now = Date.now() / 1000 + clock;
+  for (const node of document.querySelectorAll("[data-since]")) node.textContent = duration(now - node.dataset.since);
+  for (const node of document.querySelectorAll("[data-updated]")) node.textContent = "changed " + ago(now - node.dataset.updated);
+}
+
+function rejected(task) {
+  if (!task.rejections) return null;
+  return chip(`rejected ${plural(task.rejections, "time")}`, "back", task.state === "done" ? null : "alert");
+}
+
+// Two projects can have a feature of the same name: the project is in the name of a feature and in the key of a task.
+const nameOf = feature => feature.project + "/" + feature.feature;
+// A feature that has a spec and no progress file: it has no task yet, so it has no status and no pipeline.
+const unplanned = feature => !feature.error && feature.status == null;
+function opens(card, key) {  // A click on the card shows the reasoning of the agents of its task.
+  card.dataset.key = key;
+  card.addEventListener("click", event => {
+    // A click on a control of the card, or on a text to copy, does what it does there.
+    if (!event.target.closest("summary, pre, button, a") && !getSelection().toString()) openReading(card.dataset.key);
+  });
+  return card;
+}
+function runsButton(task) {
+  const count = (task.runs || []).length;
+  if (!count) return null;
+  const button = el("button", "open-runs", icon("think"), count === 1 ? "Reasoning" : `Reasoning · ${count} runs`);
+  button.type = "button";
+  button.addEventListener("click", () => openReading(button.closest("[data-key]").dataset.key));
+  return button;
+}
+const agentKey = agent => nameOf(agent) + "/" + (agent.task ?? REAL_TEST);  // The real tester has a feature, not a task.
+function agentCard(agent) {
+  const kind = AGENTS[agent.agent] || {style: "", does: ""};
+  return opens(el("article", "agent " + kind.style,
+    el("div", "agent-head", avatar(kind.style || "dev", "busy"),
+       el("div", "agent-name", el("strong", "mono", agent.agent), el("span", "does", kind.does)), timer(agent.since)),
+    el("div", "agent-task", el("span", "id", agent.task ?? "Feature"), el("span", "title", agent.title)),
+    el("div", "chips", chip(agent.project + " / " + agent.feature), rejected(agent),
+       agent.worktree && chip(agent.worktree, "branch", "mono"), runsButton(agent))), agentKey(agent));
+}
+function drawAgents(snapshot) {
+  const ready = snapshot.features.flatMap(feature => (feature.tasks || []).filter(task => task.state === "ready"));
+  const working = snapshot.agents.length;
+  const tasksLeft = snapshot.features.some(f => (f.tasks || []).some(task => task.state !== "done"));
+  const allTested = !snapshot.features.some(feature => feature.real_test_state === "testing");
+  const specsOnly = snapshot.features.filter(unplanned).length;
+  $("now-hint").textContent = working ? plural(working, "agent") : "";
+  let rest = null;
+  if (!snapshot.features.length)
+    rest = ["No feature yet",
+            `The folder ${snapshot.specs} holds no spec.md and no progress.json. Start a feature with /tdd-elaborate.`];
+  else if (!working)
+    rest = tasksLeft ? ["No agent works now", ready.length ? `${plural(ready.length, "task")} can start.` : "No task can start."]
+      : specsOnly ? ["No agent works now", `${plural(specsOnly, "spec")} ${specsOnly === 1 ? "has" : "have"} no task yet.`]
+      : ["No agent works", allTested ? "Every task is done." : "Every task is done. A feature waits for its real test."];
+  const kept = new Map();  // A card that shows the same thing stays as it is: its ring goes on turning.
+  const keep = (what, make) => {
+    const key = JSON.stringify(what), card = people.get(key) || make();
+    if (!people.has(key) && people.size && !stillMotion.matches)
+      card.animate([{opacity: 0, transform: "translateY(8px)"}, {opacity: 1, transform: "none"}],
+                   {duration: 360, easing: "ease-out"});
+    kept.set(key, card);
+    return card;
+  };
+  fill($("agents"),
+       ...snapshot.agents.map(agent => ({...agent, runs: runsOf(agentKey(agent))}))
+         .map(agent => keep(agent, () => agentCard(agent))),
+       rest && el("div", "empty", el("strong", "", rest[0]), rest[1]));
+  people = kept;
+  document.title = (working ? `${working} at work · ` : "") + "TDD progress";
+}
+
+function featureBlock(feature) {
+  const parts = {root: el("details", "feature"), lists: {}, numbers: {}, columns: {}};
+  parts.root.open = feature.status !== "closed";
+  parts.name = el("h3", "mono");
+  parts.pill = el("span", "pill");
+  parts.option = el("span", "pill option", "no real test");
+  parts.option.title = "This feature has no real test: it is finished when every task is done.";
+  parts.created = el("span");
+  parts.changed = el("span");
+  parts.ago = el("span", "ago", parts.created, parts.changed);
+  parts.read = el("button", "open-runs", icon("doc"), "Summary");
+  parts.read.type = "button";
+  parts.read.addEventListener("click", event => {  // Opens the feature and its summary, and shows it.
+    event.preventDefault();
+    parts.root.open = parts.digest.open = true;
+    parts.digest.scrollIntoView({behavior: stillMotion.matches ? "auto" : "smooth", block: "start"});
+  });
+  parts.count = el("span", "count");
+  parts.bar = el("span", "bar");
+  parts.bar.setAttribute("role", "img");
+  parts.command = el("span", "command mono");
+  parts.problem = el("div", "problem");
+  parts.specTitle = el("span", "title");
+  parts.specPill = el("span", "pill");
+  parts.specFile = el("span", "hint mono");
+  parts.spec = el("div", "spec", el("span", "spec-name", icon("doc"), parts.specTitle), parts.specPill, parts.specFile);
+  parts.board = el("div", "board");
+  for (const column of COLUMNS) {
+    parts.lists[column.key] = el("div", "cards");
+    parts.numbers[column.key] = el("span", "number");
+    parts.columns[column.key] = el("section", "col " + column.key,
+      el("div", "col-head", column.icon && avatar(column.icon, "small"), el("span", "name", column.title),
+         el("span", "status mono", column.status), parts.numbers[column.key]),
+      parts.lists[column.key]);
+    parts.board.append(parts.columns[column.key]);
+  }
+  // The last column: the real tester gets the whole feature, once, when every task is done. It holds one card.
+  parts.realNumber = el("span", "number");
+  parts.realCard = opens(el("article"), nameOf(feature) + "/" + REAL_TEST);
+  parts.realList = el("div", "cards");
+  parts.real = el("section", "col real-testing",
+    el("div", "col-head", avatar("real-testing", "small"), el("span", "name", "Real tester"),
+       el("span", "status plain", "whole feature"), parts.realNumber),
+    parts.realList);
+  parts.board.append(parts.real);
+  parts.summary = el("div", "md");
+  parts.summaryFile = el("span", "hint mono");
+  parts.digest = el("details", "fold",
+    el("summary", "", el("span", "chevron", icon("chevron")), el("h4", "", "Summary"), parts.summaryFile),
+    parts.summary);
+  parts.digest.open = true;
+  parts.rejected = el("div", "rejected-tasks");
+  parts.rejectedCount = el("span", "hint");
+  parts.rejections = el("details", "fold",
+    el("summary", "", el("span", "chevron", icon("chevron")), el("h4", "", "Why the work was rejected"), parts.rejectedCount),
+    parts.rejected);
+  parts.rejections.open = true;
+  parts.root.append(
+    el("summary", "", el("div", "feature-name", el("span", "chevron", icon("chevron")), parts.name, parts.pill,
+                         parts.option, parts.read),
+       parts.ago, parts.meter = el("div", "meter", parts.count, parts.bar), parts.command),
+    parts.problem, parts.spec, parts.board, parts.digest, parts.rejections);
+  return parts;
+}
+
+function rejectedTask(key, task) {  // Each rejection of a task: who rejected which attempt, when, and why.
+  const missing = task.rejections - task.comments.length;
+  const block = el("article", "rejected-task",
+    el("div", "rejected-head", el("div", "agent-task", el("span", "id", task.id), el("span", "title", task.title)),
+       el("div", "chips", rejected(task), runsButton(task))),
+    el("ol", "comments",
+       ...task.comments.map(comment => {
+         const kind = AGENTS[comment.agent]?.style || "";
+         return el("li", "comment " + kind,
+           el("div", "comment-head", avatar(kind || "think", "small"), el("strong", "", role(comment.agent)),
+              comment.attempt ? `rejected attempt ${comment.attempt}` : "rejected an attempt",
+              comment.time && moment(comment.time)),
+           el("pre", "", comment.comment));
+       }),
+       missing > 0 && el("li", "comment none",
+         `${plural(missing, "rejection")} of this task ${missing === 1 ? "has" : "have"} no comment in progress.json.`)));
+  block.dataset.key = key;  // The button Reasoning opens the panel of this task.
+  return block;
+}
+
+function failedTests(feature) {  // Each real test that failed: the real tester rejected the whole feature.
+  const failed = feature.real_tests.map((test, index) => ({...test, number: index + 1}))
+    .filter(test => test.verdict === "FAILED");
+  const whole = wholeFeature(feature);
+  const block = el("article", "rejected-task",
+    el("div", "rejected-head", el("div", "agent-task", el("span", "id", whole.id), el("span", "title", whole.title)),
+       el("div", "chips", rejected(whole), runsButton(whole))),
+    el("ol", "comments", ...failed.map(test => el("li", "comment real-testing",
+      el("div", "comment-head", avatar("real-testing", "small"), el("strong", "", "Real tester"),
+         `rejected the feature at real test ${test.number}` + (test.fix_task ? `: ${test.fix_task} fixes it` : ""),
+         test.time && moment(test.time)),
+      el("pre", "", test.output)))));
+  block.dataset.key = nameOf(feature) + "/" + REAL_TEST;  // The button Reasoning opens the panel of the real tests.
+  return block;
+}
+
+// The real test of a feature, as a task of the real tester: the panel of reasoning and the chips read it this way.
+function wholeFeature(feature) {
+  const failed = feature.real_tests.filter(test => test.verdict === "FAILED").length;
+  return {id: "Feature", title: "The whole feature", whole: true, runs: feature.real_test_runs || [],
+          rejections: failed, state: feature.real_test_state === "passed" ? "done" : feature.real_test_state,
+          status: {testing: "the real tester tests it", passed: "real test passed",
+                   waiting: "the real test waits for the tasks"}[feature.real_test_state] || "no real test to do"};
+}
+
+function fillRealCard(card, feature, left) {  // The card of the real tester: the state of the real test of the feature.
+  const whole = wholeFeature(feature), tests = feature.real_tests, state = feature.real_test_state;
+  const data = JSON.stringify([whole, tests, state, feature.real_test_since, left]);
+  if (card.dataset.task === data) return;
+  const open = card.querySelector("details")?.open;
+  card.dataset.task = data;
+  card.className = "card " + (state === "testing" ? "real-testing" : state === "passed" ? "done" : "waiting") +
+    (reading.key === card.dataset.key ? " picked" : "");
+  const mark = state === "testing" ? el("span", "pulse") : state === "passed" ? icon("check") : null;
+  let more = null;
+  if (tests.length) {
+    more = el("details", "", el("summary", "", plural(tests.length, "real test")));
+    tests.forEach((test, index) => more.append(
+      el("span", "label", `Real test ${index + 1} `, test.time && moment(test.time)), el("pre", "", test.output)));
+    more.open = Boolean(open);
+  }
+  fill(card,
+    el("div", "card-head", el("span", "id", whole.id), el("span", "title", whole.title),
+       state === "testing" && timer(feature.real_test_since), mark),
+    el("div", "chips",
+       state === "waiting" && chip(`waits for ${plural(left, "task")}`, "clock"),
+       state === "testing" && chip("every task is done"),
+       state === "passed" && chip("PASSED", null, "stamp"),
+       rejected(whole), runsButton(whole)),
+    more);
+}
+
+function fillCard(card, task) {
+  const data = JSON.stringify(task);
+  if (card.dataset.task === data) return;
+  const open = card.querySelector("details")?.open;
+  const active = Boolean(task.agent);
+  card.dataset.task = data;
+  card.className = "card " + task.state + (reading.key === card.dataset.key ? " picked" : "");
+  const mark = active ? el("span", "pulse") : task.state === "done" ? icon("check") : null;
+  const stamps = task.state === "done" ? [task.review, task.real_testing].filter(Boolean)
+    .map(output => chip(output.split("\n")[0].slice(0, 24), null, "stamp")) : [];
+  const texts = [];
+  if (task.note && task.state !== "done")
+    texts.push([task.state === "dev" ? "Remarks to fix" : "Last remarks", task.note]);
+  if (task.review && task.state === "done") texts.push(["Review", task.review]);
+  // A task of a file written before had its own real test.
+  if (task.real_testing && task.state === "done") texts.push(["Real test", task.real_testing]);
+  let more = null;
+  if (texts.length) {
+    more = el("details", "", el("summary", "", texts.length > 1 ? "Review and real test" : texts[0][0]));
+    for (const [label, text] of texts) more.append(...(texts.length > 1 ? [el("span", "label", label)] : []), el("pre", "", text));
+    more.open = Boolean(open);
+  }
+  fill(card,
+    el("div", "card-head", el("span", "id", task.id), el("span", "title", task.title), active && timer(task.since), mark),
+    el("div", "chips",
+       task.state === "waiting" && chip("waits for " + task.waiting_for.join(", "), "clock"),
+       task.state === "ready" && chip("can start"),
+       rejected(task), task.worktree && chip(task.worktree, "branch", "mono"), ...stamps, runsButton(task)),
+    more);
+}
+
+function drawFeature(feature) {
+  if (!features.has(nameOf(feature))) features.set(nameOf(feature), featureBlock(feature));
+  const parts = features.get(nameOf(feature)), tasks = feature.tasks || [];
+  parts.name.textContent = feature.feature;
+  parts.pill.textContent = feature.error ? "not readable" : feature.status || "no task yet";
+  parts.pill.className = "pill " + (feature.status || (unplanned(feature) ? "unplanned" : ""));
+  parts.pill.title = unplanned(feature)
+    ? "This feature has a spec and no progress.json: the skill tdd-plan makes its tasks when the spec is approved." : "";
+  const spec = feature.spec;
+  parts.spec.hidden = !spec;
+  if (spec) {
+    parts.specTitle.textContent = spec.title;
+    fill(parts.specPill, spec.status === "approved" && icon("check"), spec.status || "no status");
+    parts.specPill.className = "pill " + (["draft", "approved"].includes(spec.status) ? spec.status : "");
+    parts.specPill.title = "The status of the spec: the line Status of its file";
+    parts.specFile.textContent = `${feature.folder}/spec.md`;
+  }
+  const born = unplanned(feature) ? null : feature.created;  // A spec with no task yet has only the time of its last write.
+  fill(parts.created, born && "created ", born && moment(born), born && feature.updated && " · ");
+  if (feature.updated) parts.changed.dataset.updated = feature.updated;
+  else { delete parts.changed.dataset.updated; parts.changed.textContent = ""; }
+  parts.read.hidden = parts.digest.hidden = !feature.summary;
+  parts.summaryFile.textContent = `${feature.folder}/summary.md`;
+  if (parts.summary.dataset.text !== (feature.summary || "")) {  // Redrawn only when it changes: a selection stays.
+    parts.summary.dataset.text = feature.summary || "";
+    fill(parts.summary, ...markdown(feature.summary || ""));
+  }
+  parts.problem.hidden = !feature.error;
+  fill(parts.problem, icon("alert"), el("span", "", feature.error || ""));
+  parts.board.hidden = parts.meter.hidden = Boolean(feature.error) || unplanned(feature);
+  parts.command.textContent = feature.test_command ? "tests: " + feature.test_command : "";
+  parts.command.hidden = !feature.test_command;
+  const counts = Object.fromEntries(COLUMNS.map(column => [column.key, 0]));
+  for (const task of tasks) counts[COLUMN_OF[task.state]] += 1;
+  // The column of the real tester is shown while the feature waits for its real test, and when it had one.
+  const tests = feature.real_tests || [];
+  parts.option.hidden = feature.real_test !== false;
+  parts.real.hidden = !feature.real_test_state && !tests.length;
+  parts.board.classList.toggle("no-real-test", parts.real.hidden);
+  parts.realNumber.textContent = tests.length;
+  parts.realNumber.title = "Real tests of the whole feature";
+  if (!parts.real.hidden) {
+    fillRealCard(parts.realCard, feature, tasks.length - counts.done);
+    cards.set(parts.realCard.dataset.key, parts.realCard);
+    parts.realCard.round = round;
+    place(parts.realList, [parts.realCard]);
+  }
+  fill(parts.count, el("b", "", String(counts.done)), ` of ${plural(tasks.length, "task")} done`);
+  const order = ["done", "review", "dev", "todo"], names = {
+    done: "done", review: "in review", dev: "in development", todo: "to do"};
+  parts.bar.replaceChildren(...order.filter(key => counts[key]).map(key => {
+    const segment = el("span", key);
+    segment.style.flex = counts[key];
+    segment.title = `${counts[key]} ${names[key]}`;
+    return segment;
+  }));
+  parts.bar.setAttribute("aria-label", order.map(key => `${counts[key]} ${names[key]}`).join(", "));
+  for (const column of COLUMNS) parts.numbers[column.key].textContent = counts[column.key];
+  const wanted = Object.fromEntries(COLUMNS.map(column => [column.key, []]));
+  for (const task of tasks) {
+    const key = nameOf(feature) + "/" + task.id;
+    if (!cards.has(key)) cards.set(key, opens(el("article"), key));
+    const card = cards.get(key);
+    fillCard(card, task);
+    card.round = round;
+    wanted[COLUMN_OF[task.state]].push(card);
+  }
+  for (const column of COLUMNS) place(parts.lists[column.key], wanted[column.key]);
+  const rejectedTasks = tasks.filter(task => task.rejections || task.comments.length);
+  const rejections = rejectedTasks.reduce((sum, task) => sum + Math.max(task.rejections, task.comments.length), 0);
+  const failed = tests.filter(test => test.verdict === "FAILED").length;
+  parts.rejections.hidden = !rejectedTasks.length && !failed;
+  parts.rejectedCount.textContent = [
+    rejectedTasks.length && `${plural(rejections, "rejection")} of ${plural(rejectedTasks.length, "task")}`,
+    failed && plural(failed, "failed real test")].filter(Boolean).join(" · ");
+  const said = JSON.stringify([rejectedTasks.map(task => [task.id, task.title, task.state, task.rejections,
+                                                           task.comments, (task.runs || []).length]),
+                               failed && [tests, feature.real_test_state, (feature.real_test_runs || []).length]]);
+  if (parts.rejected.dataset.said !== said) {  // Redrawn only when it changes: a text being selected stays selected.
+    parts.rejected.dataset.said = said;
+    fill(parts.rejected, ...rejectedTasks.map(task => rejectedTask(nameOf(feature) + "/" + task.id, task)),
+         failed && failedTests(feature));
+  }
+  return parts.root;
+}
+
+function place(list, blocks) {  // Touch the page only where a block moved: an untouched block keeps its state.
+  if (blocks.some((block, index) => list.children[index] !== block) || list.children.length !== blocks.length)
+    list.replaceChildren(...blocks);
+}
+function drawProject(name, list) {  // One project: its name, its root, and its features, the newest first.
+  if (!projects.has(name)) {
+    const parts = {name: el("h2", "mono"), where: el("span", "hint mono"), list: el("div", "features")};
+    parts.root = el("section", "project", el("div", "project-head", parts.name, parts.where), parts.list);
+    projects.set(name, parts);
+  }
+  const parts = projects.get(name);
+  parts.name.textContent = name;
+  parts.root.setAttribute("aria-label", "Project " + name);
+  parts.where.textContent = [...new Set(list.map(feature => feature.root).filter(Boolean))].join(", ");
+  parts.where.title = "The project root";
+  place(parts.list, list.map(drawFeature));
+  return parts.root;
+}
+
+/* A summary file is Markdown. The page draws what the agent tdd-summarizer writes: headings, tables, lists, paragraphs,
+   code blocks, `code` and **bold**. Every text is a text node: the file cannot add HTML to the page. */
+const ITEM = /^\s*(?:[-*]|\d+\.)\s+(.*)$/;
+const startsBlock = line => /^(#{1,6}\s|```|\s*\|)/.test(line) || ITEM.test(line);
+function inline(text) {
+  return text.split(/(`[^`]+`|\*\*[^*]+\*\*)/).filter(Boolean).map(part =>
+    /^`[^`]+`$/.test(part) ? el("code", "", part.slice(1, -1))
+      : /^\*\*[^*]+\*\*$/.test(part) ? el("strong", "", part.slice(2, -2)) : part);
+}
+function markdown(text) {
+  const lines = text.replace(/\r/g, "").split("\n"), blocks = [];
+  const cells = row => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(cell => cell.trim());
+  for (let i = 0; i < lines.length;) {
+    const line = lines[i], heading = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (!line.trim()) {
+      i += 1;
+    } else if (line.startsWith("```")) {
+      const code = [];
+      for (i += 1; i < lines.length && !lines[i].startsWith("```"); i += 1) code.push(lines[i]);
+      i += 1;
+      blocks.push(el("pre", "", code.join("\n")));
+    } else if (heading) {
+      blocks.push(el(heading[1].length === 1 ? "h5" : "h6", "", ...inline(heading[2])));
+      i += 1;
+    } else if (line.trim().startsWith("|")) {
+      const rows = [];
+      for (; i < lines.length && lines[i].trim().startsWith("|"); i += 1) rows.push(cells(lines[i]));
+      const head = rows.length > 1 && rows[1].every(cell => /^:?-+:?$/.test(cell)) ? rows.splice(0, 2)[0] : null;
+      blocks.push(el("div", "table", el("table", "",
+        head && el("thead", "", el("tr", "", ...head.map(cell => el("th", "", ...inline(cell))))),
+        el("tbody", "", ...rows.map(row => el("tr", "",
+          ...row.map(cell => el("td", cell.length > 24 ? "wide" : "", ...inline(cell)))))))));
+    } else if (ITEM.test(line)) {
+      const ordered = /^\s*\d/.test(line), items = [];
+      for (; i < lines.length && lines[i].trim(); i += 1) {
+        const item = ITEM.exec(lines[i]);
+        if (item) items.push(item[1]);
+        else if (startsBlock(lines[i])) break;
+        else items[items.length - 1] += " " + lines[i].trim();  // The next line of an item.
+      }
+      blocks.push(el(ordered ? "ol" : "ul", "", ...items.map(item => el("li", "", ...inline(item)))));
+    } else {
+      const words = [];
+      for (; i < lines.length && lines[i].trim() && !(words.length && startsBlock(lines[i])); i += 1) words.push(lines[i].trim());
+      blocks.push(el("p", "", ...inline(words.join(" "))));
+    }
+  }
+  return blocks;
+}
+
+function drawEvents(events) {
+  $("events").replaceChildren(...events.map(event => el("li", "",
+    el("time", "", hour(event.time)), el("span", "where mono", event.project + " / " + event.feature),
+    el("span", "what", event.task
+      ? `${event.task} ${MOVES[event.from + ">" + event.to] || `went from ${event.from} to ${event.to}`}.`
+      : event.spec ? (event.to === "approved" ? "The spec is approved." : `The spec went from ${event.from} to ${event.to}.`)
+      : event.real_test ? REAL_MOVES[event.from + ">" + event.to] || `The real test went from ${event.from} to ${event.to}.`
+      : "The feature is closed: every task is done and the tests pass."),
+    el("span", "move", `${event.from} → ${event.to}`))));
+  if (!events.length) $("events").append(el("li", "none", "Nothing changed yet. A task that moves is listed here."));
+}
+
+function places() {
+  const found = new Map();
+  for (const [key, card] of cards) {
+    const box = card.getBoundingClientRect();
+    if (box.width) found.set(key, {box, column: card.parentElement});
+  }
+  return found;
+}
+function glide(before) {
+  if (stillMotion.matches || !before) return;
+  for (const [key, card] of cards) {
+    const from = before.get(key), box = card.getBoundingClientRect();
+    if (!box.width) continue;
+    if (!from) {
+      card.animate([{opacity: 0, transform: "scale(.96)"}, {opacity: 1, transform: "none"}], {duration: 320, easing: "ease-out"});
+      continue;
+    }
+    const x = from.box.left - box.left, y = from.box.top - box.top;
+    if (Math.abs(x) < 1 && Math.abs(y) < 1) continue;
+    const moved = from.column !== card.parentElement;
+    card.classList.add("moving");
+    card.animate([{transform: `translate(${x}px, ${y}px)`}, {transform: "none"}],
+                 {duration: moved ? 620 : 360, easing: "cubic-bezier(.2, .8, .2, 1)"})
+        .finished.then(() => card.classList.remove("moving"), () => {});
+    if (moved) card.animate([{boxShadow: "0 0 0 3px var(--agent)"}, {boxShadow: "0 0 0 3px transparent"}],
+                            {duration: 1800, easing: "ease-out"});
+  }
+}
+
+function draw(snapshot) {
+  const before = shown ? places() : null;
+  last = snapshot;
+  shown = JSON.stringify({...snapshot, time: 0});
+  round += 1;
+  $("project").textContent = snapshot.specs;
+  $("project").title = "The folder that holds the features of every project";
+  drawAgents(snapshot);
+  // The newest feature first: the server gives this order. So the project of the newest feature comes first.
+  const groups = new Map();
+  for (const feature of snapshot.features) groups.set(feature.project, [...(groups.get(feature.project) || []), feature]);
+  const blocks = [...groups].map(([name, list]) => drawProject(name, list));
+  for (const [key, card] of cards) if (card.round !== round) { card.remove(); cards.delete(key); }
+  const names = new Set(snapshot.features.map(nameOf));
+  for (const name of [...features.keys()]) if (!names.has(name)) features.delete(name);
+  for (const name of [...projects.keys()]) if (!groups.has(name)) projects.delete(name);
+  place($("projects"), blocks);
+  drawEvents(snapshot.events);
+  glide(before);
+  if (reading.key) drawReading();
+}
+
+/* The panel of reasoning: what each agent of a task was told, said, thought and did, read from its transcript.
+   The real tester has no task: its runs are those of the whole feature. */
+function findTask(key) {
+  for (const feature of last?.features || []) {
+    if (nameOf(feature) + "/" + REAL_TEST === key && !feature.error) return [feature, wholeFeature(feature)];
+    for (const task of feature.tasks || []) if (nameOf(feature) + "/" + task.id === key) return [feature, task];
+  }
+  return [null, null];
+}
+function runsOf(key) {
+  return findTask(key)[1]?.runs || [];
+}
+function openReading(key) {
+  const changed = reading.key !== key;
+  Object.assign(reading, {key, picked: changed ? false : reading.picked, run: changed ? null : reading.run});
+  $("drawer").hidden = false;
+  drawReading();
+  loadRun();
+  if (changed) $("drawer").focus({preventScroll: true});
+}
+function closeReading() {
+  reading.key = null;
+  $("drawer").hidden = true;
+  markPicked();
+}
+function markPicked() {
+  for (const card of document.querySelectorAll(".card, .agent"))
+    card.classList.toggle("picked", Boolean(reading.key) && card.dataset.key === reading.key);
+}
+function role(agent) {  // Cursor does not always say which agent ran: then it is "Agent".
+  return ROLE[agent] || agent || "Agent";
+}
+function drawReading() {
+  const [feature, task] = findTask(reading.key);
+  markPicked();
+  if (!task) {
+    fill($("drawer-title"), el("span", "title", reading.key));
+    $("drawer-sub").textContent = `This task is no longer in ${last?.specs || "the folder of specs"}.`;
+    fill($("runs"));
+    fill($("drawer-body"));
+    return;
+  }
+  const runs = task.runs || [];
+  if (!reading.picked || !runs.some(run => run.id === reading.run)) reading.run = runs.at(-1)?.id || null;
+  fill($("drawer-title"), el("span", "id", task.id), el("span", "title", task.title));
+  $("drawer-sub").textContent = `${feature.project} / ${feature.feature} · ${task.status}` +
+    (runs.length ? ` · ${plural(runs.length, "agent run")}, oldest first` : "");
+  const tabs = runs.map((run, index) => {
+    const kind = AGENTS[run.agent]?.style || "";
+    const tab = el("button", "run-tab " + kind, avatar(kind || "think", "small"), `${role(run.agent)} ${index + 1}`,
+                   run.started && el("time", "", hour(run.started).slice(0, 5)), !run.finished && el("span", "pulse"));
+    tab.type = "button";
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(run.id === reading.run));
+    tab.title = run.finished ? "This agent has finished" : "This agent works now";
+    tab.addEventListener("click", () => {
+      Object.assign(reading, {run: run.id, picked: run.id !== runs.at(-1).id});
+      drawReading();
+      loadRun();
+    });
+    return tab;
+  });
+  const same = tabs.length === $("runs").children.length &&
+    tabs.every((tab, index) => tab.outerHTML === $("runs").children[index].outerHTML);
+  if (!same) fill($("runs"), ...tabs);
+  $("runs").hidden = !tabs.length;
+  const run = runs.find(item => item.id === reading.run);
+  if (!run) {
+    $("drawer-body").dataset.run = "";
+    fill($("drawer-body"), el("div", "empty",
+      el("strong", "", task.whole ? "No transcript of the real tester yet" : "No transcript for this task yet"),
+      (task.whole ? "A run is listed here when Claude Code starts the real tester on the whole feature. "
+                  : "An agent run is listed here when Claude Code starts the developer or the reviewer of this task. ") +
+      "The page reads the transcripts that Claude Code writes in ~/.claude/projects/ and Cursor in ~/.cursor/projects/. " +
+      (feature.root
+        ? `It looks in the folders of the project root ${feature.root}, and finds a run when the prompt of the agent ` +
+          (task.whole ? `names the spec or a task file of the feature: ${feature.folder}/spec.md.`
+                      : `names the task file: ${feature.folder}/tasks/${task.id}.md.`)
+        : "The progress file of this feature names no project root, so the page cannot find the transcripts of its " +
+          "agents. The tool writes the project root at the next move of a task.")));
+    return;
+  }
+  drawRun(run, reading.loaded[run.id]);
+}
+
+async function loadRun() {
+  const [, task] = findTask(reading.key);
+  const run = (task?.runs || []).find(item => item.id === reading.run);
+  if (!run || reading.busy || (reading.loaded[run.id]?.finished && run.finished)) return;
+  reading.busy = true;
+  try {
+    const answer = await fetch("api/transcript/" + encodeURIComponent(run.id), {cache: "no-store"});
+    if (answer.ok) {
+      reading.loaded[run.id] = await answer.json();
+      if (reading.run === run.id) drawRun(run, reading.loaded[run.id]);
+    }
+  } catch (error) {
+    // The server does not answer: the status line says so, and the next refresh asks again.
+  } finally {
+    reading.busy = false;
+  }
+}
+
+function step(item, running) {
+  const at = item.time ? el("time", "", hour(item.time)) : el("time", "");
+  const node = el("li", "step " + item.kind + (item.kind === "tool" && item.error ? " failed" : ""), at);
+  if (item.kind === "prompt") {
+    const first = item.text.trim().split("\n")[0];
+    node.append(el("div", "", el("details", "prompt",
+      el("summary", "", icon("chevron"), el("span", "label", "Prompt"), el("span", "first", first)),
+      el("pre", "", item.text))));
+  } else if (item.kind === "text") {
+    node.append(el("div", "", el("div", "say", item.text)));
+  } else if (item.kind === "thinking") {
+    const seconds = item.seconds ? ` · ${item.seconds.toFixed(1)} s` : "";
+    node.append(el("div", "", item.text
+      ? el("div", "think", el("div", "label", icon("think"), "Reasoning" + seconds), el("div", "say", item.text))
+      : el("div", "think hidden", `Reasoning${seconds}. The transcript keeps no text of it.`)));
+  } else {
+    const state = item.result !== null ? icon(item.error ? "alert" : "check")
+      : running ? el("span", "spin") : null;
+    const parts = [el("span", "part", "Input"), el("pre", "", item.input)];
+    if (item.result !== null) parts.push(el("span", "part", item.error ? "Output (error)" : "Output"),
+                                         el("pre", item.error ? "failed" : "", item.result || "(empty)"));
+    node.append(el("div", "", el("details", "tool" + (item.error ? " failed" : ""),
+      el("summary", "", icon("chevron"), el("span", "tool-name", item.name), el("span", "what", item.summary),
+         el("span", "state", state)), ...parts)));
+  }
+  return node;
+}
+
+function drawSummary(node, run, data) {  // The summary of a run: the last message of its agent, once it has finished.
+  const summary = data && run.finished ? data.summary : null;
+  const waiting = Boolean(data) && !run.finished;
+  node.hidden = !summary && !waiting;
+  node.classList.toggle("waiting", waiting);
+  if (node.dataset.text === (summary || String(waiting))) return;  // Unchanged: a text being selected stays selected.
+  node.dataset.text = summary || String(waiting);
+  if (summary) fill(node, el("div", "label", icon("doc"), "Summary", el("span", "hint", "the last message of the agent")),
+                    el("pre", "", summary));
+  else fill(node, "The summary comes when this agent has finished: it is its last message.");
+}
+
+function drawRun(run, data) {
+  const body = $("drawer-body"), kind = AGENTS[run.agent]?.style || "";
+  const fresh = body.dataset.run !== run.id;
+  const atEnd = body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+  if (fresh) {
+    body.dataset.run = run.id;
+    fill(body, el("div", "run-info " + kind), el("section", "run-summary " + kind), el("ol", "steps " + kind));
+    body.scrollTop = 0;
+  }
+  const steps = data?.steps || [];
+  const tools = steps.filter(item => item.kind === "tool").length;
+  const cursor = run.source === "cursor";
+  const facts = [cursor && "Cursor", run.started && `started ${hour(run.started)}`,
+                 !run.started && data?.updated && `last change ${hour(data.updated)}`,
+                 run.finished ? "finished" : "works now", data && plural(tools, "tool call"),
+                 cursor && "Cursor keeps no output of the tool calls and no time of each step"]
+    .filter(Boolean).join(" · ");
+  fill(body.querySelector(".run-info"), avatar(kind || "think", run.finished ? "small" : "small busy"),
+    el("strong", "mono", run.agent || "Cursor subagent"), facts);
+  drawSummary(body.querySelector(".run-summary"), run, data);
+  const list = body.querySelector(".steps");
+  if (!data) {
+    fill(list, el("li", "step", el("time", ""), el("div", "", el("span", "say", "Reading the transcript..."))));
+    return;
+  }
+  // A step keeps its node while it does not change: an open detail stays open. A tool call that waits for its
+  // output changes when the run finishes: its spinner goes.
+  const keyOf = item => JSON.stringify(item) + (item.kind === "tool" && item.result === null ? run.finished : "");
+  [...list.children].forEach((node, index) => { if (!steps[index] || node.dataset.step !== keyOf(steps[index])) node.remove(); });
+  steps.forEach((item, index) => {
+    const key = keyOf(item);
+    if (list.children[index]?.dataset.step === key) return;
+    const node = step(item, !run.finished && !cursor);
+    node.dataset.step = key;
+    const after = list.children[index];
+    after ? list.insertBefore(node, after) : list.append(node);
+  });
+  while (list.children.length > steps.length) list.lastElementChild.remove();
+  if (!fresh && atEnd && !run.finished) body.scrollTop = body.scrollHeight;
+}
+
+$("drawer-close").append(icon("close"));
+$("drawer-close").addEventListener("click", closeReading);
+addEventListener("keydown", event => { if (event.key === "Escape" && reading.key) closeReading(); });
+
+async function refresh() {
+  try {
+    const answer = await fetch("api/progress", {cache: "no-store"});
+    if (!answer.ok) throw new Error(answer.status);
+    const snapshot = await answer.json();
+    clock = snapshot.time - Date.now() / 1000;
+    if (JSON.stringify({...snapshot, time: 0}) !== shown) draw(snapshot);
+    $("live").className = "live on";
+    $("live-text").textContent = "Live · read at " + hour(snapshot.time);
+    $("main").classList.remove("stale");
+    if (reading.key) loadRun();
+  } catch (error) {
+    $("live").className = "live off";
+    $("live-text").textContent = "No answer from the server. Start web.py again: this page then goes on.";
+    $("main").classList.add("stale");
+  }
+  tick();
+  setTimeout(refresh, 1000);
+}
+refresh();
+</script>
+</body>
+</html>
