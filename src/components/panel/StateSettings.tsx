@@ -1,0 +1,304 @@
+// The settings of a selected state other than an Initial step: name, kind, parent, the model fields of
+// agent and tool states, the workflow of a sub-workflow state, the outgoing transitions and "Delete state".
+import { useState } from 'react';
+import { KINDS } from '../../kinds';
+import { parentOf, siblingsOf } from '../../tree';
+import type { Selection, State, StateKind, Workflow } from '../../types';
+import { Field, ModelInput, SavedInput } from '../ModelInput';
+import { RichText } from '../RichText';
+import type { PanelTools, WorkspaceChoice } from './SettingsTab';
+
+interface StateSettingsProps {
+  workflow: Workflow;
+  state: State;
+  onSelect: (selection: Selection) => void;
+  workspaces: WorkspaceChoice[];
+  models: string[];
+  tools: PanelTools;
+}
+
+/** The kinds a state can be given: a level has exactly one Initial step, so not `initial`. */
+const KIND_CHOICES: StateKind[] = ['agent', 'tool', 'human', 'subworkflow', 'final'];
+
+/** The kinds of state that can contain states. */
+const CONTAINER_KINDS: StateKind[] = ['agent', 'tool', 'human'];
+
+const ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git'];
+
+const NEW_EVENT = 'new.event';
+
+/** The states that can become the parent of `state`, with their depth: never itself nor a descendant. */
+function parentChoices(states: State[], state: State, depth = 0): { state: State; depth: number }[] {
+  return states.flatMap((candidate) =>
+    candidate.id === state.id || !CONTAINER_KINDS.includes(candidate.kind)
+      ? []
+      : [{ state: candidate, depth }, ...parentChoices(candidate.children, state, depth + 1)],
+  );
+}
+
+/** The first event "new.event", "new.event2", ... not used by the transitions of `state`. */
+function freeEvent(state: State): string {
+  const used = new Set(state.transitions.map((transition) => transition.event));
+  let event = NEW_EVENT;
+  for (let n = 2; used.has(event); n++) event = `${NEW_EVENT}${n}`;
+  return event;
+}
+
+const refKey = (workspace: string, workflow: string) => `${workspace}/${workflow}`;
+
+export function StateSettings({ workflow, state, onSelect, workspaces, models, tools }: StateSettingsProps) {
+  const update = (field: string, value: unknown) =>
+    void tools.run(field, 'update_state', { state: state.id, [field]: value });
+  const { invalid } = tools;
+  const badClass = (field: string) => (invalid(field) ? 'bad' : undefined);
+  const hasModel = state.kind === 'agent' || state.kind === 'tool';
+
+  function saveNumber(field: string, text: string, isValid: (value: number) => boolean) {
+    const value = Number(text);
+    if (text !== '' && isValid(value)) update(field, value);
+  }
+
+  function toggleTool(tool: string, checked: boolean) {
+    update('tools', checked ? [...state.tools, tool] : state.tools.filter((name) => name !== tool));
+  }
+
+  async function deleteState() {
+    if (await tools.run(null, 'delete_state', { state: state.id })) onSelect(null);
+  }
+
+  return (
+    <div className="grid">
+      <label htmlFor="f-name">Name</label>
+      <Field error={tools.error('name')}>
+        <SavedInput id="f-name" value={state.name} onSave={(name) => update('name', name)} invalid={invalid('name')} />
+      </Field>
+
+      <label htmlFor="f-kind">Kind</label>
+      <Field error={tools.error('kind')}>
+        <select
+          id="f-kind"
+          className={badClass('kind')}
+          value={state.kind}
+          onChange={(event) => update('kind', event.target.value)}
+        >
+          {KIND_CHOICES.map((kind) => (
+            <option key={kind} value={kind}>
+              {KINDS[kind].icon} {KINDS[kind].label}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      <label htmlFor="f-parent">Parent</label>
+      <Field error={tools.error('parent')}>
+        <select
+          id="f-parent"
+          className={badClass('parent')}
+          value={parentOf(workflow.states, state.id)?.id ?? ''}
+          onChange={(event) =>
+            void tools.run('parent', 'move_state', { state: state.id, parent: event.target.value || null })
+          }
+        >
+          <option value="">Top level</option>
+          {parentChoices(workflow.states, state).map(({ state: parent, depth }) => (
+            <option key={parent.id} value={parent.id}>
+              {'  '.repeat(depth)}
+              {KINDS[parent.kind].icon} {parent.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+
+      {hasModel && (
+        <>
+          <label htmlFor="f-model">Model</label>
+          <Field error={tools.error('model')}>
+            <ModelInput
+              id="f-model"
+              value={state.model ?? ''}
+              suggestions={models}
+              onSave={(model) => update('model', model)}
+              invalid={invalid('model')}
+            />
+          </Field>
+
+          <label htmlFor="f-temp">Temperature</label>
+          <Field error={tools.error('temperature')}>
+            <SavedInput
+              id="f-temp"
+              type="number"
+              min={0}
+              max={1}
+              step={0.1}
+              value={state.temperature === null ? '' : String(state.temperature)}
+              onSave={(text) => saveNumber('temperature', text, Number.isFinite)}
+              invalid={invalid('temperature')}
+            />
+          </Field>
+
+          <label>Allowed tools</label>
+          <Field error={tools.error('tools')}>
+            <div className="tools">
+              {ALLOWED_TOOLS.map((tool) => (
+                <label key={tool}>
+                  <input
+                    type="checkbox"
+                    checked={state.tools.includes(tool)}
+                    onChange={(event) => toggleTool(tool, event.target.checked)}
+                  />
+                  {tool}
+                </label>
+              ))}
+            </div>
+          </Field>
+
+          <label htmlFor="f-turns">Max turns</label>
+          <Field error={tools.error('max_turns')}>
+            <SavedInput
+              id="f-turns"
+              type="number"
+              min={1}
+              value={state.max_turns === null ? '' : String(state.max_turns)}
+              onSave={(text) => saveNumber('max_turns', text, (turns) => Number.isInteger(turns) && turns >= 1)}
+              invalid={invalid('max_turns')}
+            />
+          </Field>
+        </>
+      )}
+
+      {state.kind === 'subworkflow' && (
+        <>
+          <label htmlFor="f-subworkflow">Workflow</label>
+          <Field error={tools.error('subworkflow')}>
+            <SubworkflowSelect
+              state={state}
+              workspaces={workspaces}
+              className={badClass('subworkflow')}
+              onChange={(ref) => update('subworkflow', ref)}
+            />
+          </Field>
+        </>
+      )}
+
+      {state.kind !== 'final' && (
+        <>
+          <label>Outgoing transitions</label>
+          <Transitions workflow={workflow} state={state} onSelect={onSelect} tools={tools} />
+        </>
+      )}
+
+      <label></label>
+      <div className="actions">
+        <button className="btn danger" onClick={() => void deleteState()}>
+          Delete state
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface SubworkflowSelectProps {
+  state: State;
+  workspaces: WorkspaceChoice[];
+  className?: string;
+  onChange: (ref: { workspace: string; workflow: string }) => void;
+}
+
+/** The select of every workflow of every workspace, as "Workspace / Workflow". */
+function SubworkflowSelect({ state, workspaces, className, onChange }: SubworkflowSelectProps) {
+  const choices = workspaces.flatMap((workspace) =>
+    workspace.workflows.map((workflow) => ({
+      key: refKey(workspace.id, workflow.id),
+      label: `${workspace.name} / ${workflow.name}`,
+      ref: { workspace: workspace.id, workflow: workflow.id },
+    })),
+  );
+  const current = state.subworkflow === null ? '' : refKey(state.subworkflow.workspace, state.subworkflow.workflow);
+
+  return (
+    <select
+      id="f-subworkflow"
+      className={className}
+      value={current}
+      onChange={(event) => {
+        const choice = choices.find(({ key }) => key === event.target.value);
+        if (choice) onChange(choice.ref);
+      }}
+    >
+      {current === '' && <option value="">— Choose a workflow —</option>}
+      {choices.map(({ key, label }) => (
+        <option key={key} value={key}>
+          {label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+interface TransitionsProps {
+  workflow: Workflow;
+  state: State;
+  onSelect: (selection: Selection) => void;
+  tools: PanelTools;
+}
+
+/** The outgoing transitions of a state, each with a "×" that deletes it, and the row that adds one. */
+function Transitions({ workflow, state, onSelect, tools }: TransitionsProps) {
+  const targets = siblingsOf(workflow.states, state.id).filter(
+    (sibling) => sibling.id !== state.id && sibling.kind !== 'initial',
+  );
+  const [picked, setPicked] = useState('');
+  // The picked target, or the first one while none is picked or the picked one left the level.
+  const target = targets.some((sibling) => sibling.id === picked) ? picked : (targets[0]?.id ?? '');
+
+  async function addTransition() {
+    const index = state.transitions.length;
+    if (await tools.run(null, 'add_transition', { state: state.id, event: freeEvent(state), target })) {
+      onSelect({ type: 'transition', from: state.id, idx: index });
+    }
+  }
+
+  return (
+    <div className="trs">
+      {state.transitions.map((transition, index) => (
+        <div className="tr" key={index}>
+          <span className="chip" onClick={() => onSelect({ type: 'transition', from: state.id, idx: index })}>
+            ↳ {transition.event}
+          </span>
+          →
+          <RichText
+            text={`{{${transition.target}}}`}
+            states={workflow.states}
+            selection={null}
+            onSelect={onSelect}
+          />
+          <span
+            className="x"
+            title="Delete"
+            onClick={() => void tools.run(null, 'delete_transition', { state: state.id, index })}
+          >
+            ×
+          </span>
+        </div>
+      ))}
+      {state.transitions.length === 0 && <span className="muted">None</span>}
+      <div className="tr" style={{ marginTop: 4 }}>
+        <select
+          aria-label="Target of the new transition"
+          style={{ width: 170 }}
+          value={target}
+          onChange={(event) => setPicked(event.target.value)}
+        >
+          {targets.map((sibling) => (
+            <option key={sibling.id} value={sibling.id}>
+              {sibling.name}
+            </option>
+          ))}
+        </select>
+        <button className="btn" disabled={target === ''} onClick={() => void addTransition()}>
+          Add a transition
+        </button>
+      </div>
+    </div>
+  );
+}

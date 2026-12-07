@@ -1,0 +1,353 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Selection, State, StateKind, Workflow } from '../../types';
+
+const { callTool } = vi.hoisted(() => ({ callTool: vi.fn() }));
+vi.mock('../../api', () => ({ callTool }));
+
+import { SettingsTab } from './SettingsTab';
+
+function state(id: string, name: string, kind: StateKind, extra: Partial<State> = {}): State {
+  return {
+    id,
+    name,
+    kind,
+    position: { x: 0, y: 0 },
+    model: kind === 'agent' || kind === 'tool' ? 'claude-sonnet-5-5' : null,
+    temperature: kind === 'agent' || kind === 'tool' ? 0.2 : null,
+    tools: kind === 'agent' || kind === 'tool' ? ['Read'] : [],
+    max_turns: kind === 'agent' || kind === 'tool' ? 8 : null,
+    prompt: '',
+    subworkflow: null,
+    transitions: [],
+    children: [],
+    collapsed: false,
+    ...extra,
+  };
+}
+
+const workflow: Workflow = {
+  id: 'tdd',
+  name: 'TDD',
+  updated: 0,
+  settings: { default_model: 'claude-sonnet-5-5', max_iterations: 10, mode: 'sequential' },
+  states: [
+    state('start', 'Start', 'initial', { transitions: [{ event: '', target: 'dev', cond: '' }] }),
+    state('dev', 'Developer', 'agent', {
+      transitions: [{ event: 'done', target: 'end', cond: '' }],
+      children: [
+        state('inner-start', 'Start', 'initial', { transitions: [{ event: '', target: 'reviewer', cond: '' }] }),
+        state('reviewer', 'Reviewer', 'agent', { transitions: [{ event: 'done', target: 'planner', cond: '' }] }),
+        state('planner', 'Planner', 'agent'),
+        state('check', 'Check', 'human'),
+        state('inner-end', 'Done', 'final'),
+      ],
+    }),
+    state('lint', 'Lint', 'tool'),
+    state('sub', 'Review step', 'subworkflow', { subworkflow: { workspace: 'lib', workflow: 'review' } }),
+    state('end', 'End', 'final'),
+  ],
+  messages: [],
+};
+
+const workspaces = [
+  { id: 'dev', name: 'Dev', workflows: [{ id: 'tdd', name: 'TDD' }] },
+  {
+    id: 'lib',
+    name: 'Library',
+    workflows: [
+      { id: 'review', name: 'Review' },
+      { id: 'lint-flow', name: 'Lint flow' },
+    ],
+  },
+];
+
+const onSelect = vi.fn();
+
+function renderTab(selection: Selection) {
+  return render(
+    <SettingsTab
+      workspace="dev"
+      workflow={workflow}
+      selection={selection}
+      onSelect={onSelect}
+      workspaces={workspaces}
+      models={['claude-sonnet-5-5', 'gpt-5']}
+    />,
+  );
+}
+
+const ids = { workspace: 'dev', workflow: 'tdd' };
+const optionTexts = (select: HTMLElement) => within(select).getAllByRole('option').map((option) => option.textContent);
+const indent = (depth: number) => '  '.repeat(depth);
+
+beforeEach(() => {
+  callTool.mockReset();
+  callTool.mockResolvedValue(undefined);
+  onSelect.mockReset();
+});
+
+describe('SettingsTab with no selection', () => {
+  it('shows the workflow name, default model, max iterations and mode, and no initial state field', () => {
+    renderTab(null);
+
+    expect(screen.getByLabelText('Workflow name')).toHaveValue('TDD');
+    expect(screen.getByLabelText('Default model')).toHaveValue('claude-sonnet-5-5');
+    expect(screen.getByLabelText('Max iterations')).toHaveValue(10);
+    const mode = screen.getByLabelText('Mode');
+    expect(mode).toHaveValue('sequential');
+    expect(optionTexts(mode)).toEqual(['Sequential', 'Parallel']);
+    expect(screen.queryByLabelText(/initial/i)).toBeNull();
+  });
+
+  it('renames the workflow with rename_workflow', async () => {
+    renderTab(null);
+    const name = screen.getByLabelText('Workflow name');
+
+    await userEvent.clear(name);
+    await userEvent.type(name, 'X');
+
+    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(callTool).toHaveBeenCalledWith('rename_workflow', { ...ids, name: 'X' });
+  });
+
+  it('shows "The workflow name is required." for an empty name and calls nothing', async () => {
+    renderTab(null);
+    const name = screen.getByLabelText('Workflow name');
+
+    await userEvent.clear(name);
+
+    expect(name).toHaveClass('bad');
+    expect(within(name.closest('.field') as HTMLElement).getByText('The workflow name is required.')).toBeInTheDocument();
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('saves the default model, the max iterations and the mode with update_workflow_settings', async () => {
+    renderTab(null);
+
+    const model = screen.getByLabelText('Default model');
+    await userEvent.clear(model);
+    await userEvent.type(model, 'gpt-5');
+    expect(callTool).toHaveBeenLastCalledWith('update_workflow_settings', { ...ids, default_model: 'gpt-5' });
+
+    fireEvent.change(screen.getByLabelText('Max iterations'), { target: { value: '20' } });
+    expect(callTool).toHaveBeenLastCalledWith('update_workflow_settings', { ...ids, max_iterations: 20 });
+
+    await userEvent.selectOptions(screen.getByLabelText('Mode'), 'Parallel');
+    expect(callTool).toHaveBeenLastCalledWith('update_workflow_settings', { ...ids, mode: 'parallel' });
+  });
+});
+
+describe('SettingsTab with a selected agent', () => {
+  it('shows its name, kind without Initial, parent, model, temperature, the 6 tools and max turns', () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+
+    expect(screen.getByLabelText('Name')).toHaveValue('Reviewer');
+    const kind = screen.getByLabelText('Kind');
+    expect(kind).toHaveValue('agent');
+    expect(optionTexts(kind)).toEqual(['◆ Agent', '⚙ Tool', '☺ Human validation', '↪ Sub-workflow', '■ Final']);
+    expect(screen.getByLabelText('Parent')).toHaveValue('dev');
+    expect(screen.getByLabelText('Model')).toHaveValue('claude-sonnet-5-5');
+    expect(screen.getByLabelText('Temperature')).toHaveValue(0.2);
+    for (const tool of ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git']) {
+      expect((screen.getByRole('checkbox', { name: tool }) as HTMLInputElement).checked).toBe(tool === 'Read');
+    }
+    expect(screen.getAllByRole('checkbox')).toHaveLength(6);
+    expect(screen.getByLabelText('Max turns')).toHaveValue(8);
+  });
+
+  it('saves each field with update_state', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+    const reviewer = { ...ids, state: 'reviewer' };
+
+    const name = screen.getByLabelText('Name');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Critic');
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, name: 'Critic' });
+
+    await userEvent.selectOptions(screen.getByLabelText('Kind'), '⚙ Tool');
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, kind: 'tool' });
+
+    const model = screen.getByLabelText('Model');
+    await userEvent.clear(model);
+    await userEvent.type(model, 'gpt-5');
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, model: 'gpt-5' });
+
+    fireEvent.change(screen.getByLabelText('Temperature'), { target: { value: '0.5' } });
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, temperature: 0.5 });
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Bash' }));
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, tools: ['Read', 'Bash'] });
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Read' }));
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, tools: [] });
+
+    fireEvent.change(screen.getByLabelText('Max turns'), { target: { value: '12' } });
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, max_turns: 12 });
+  });
+
+  it('shows no model, temperature, tools nor max turns for a human state', () => {
+    renderTab({ type: 'state', id: 'check' });
+
+    expect(screen.getByLabelText('Name')).toHaveValue('Check');
+    expect(screen.queryByLabelText('Model')).toBeNull();
+    expect(screen.queryByLabelText('Temperature')).toBeNull();
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+    expect(screen.queryByLabelText('Max turns')).toBeNull();
+  });
+});
+
+describe('SettingsTab parent select', () => {
+  it('lists the top level, then every agent, tool or human state except the state, indented by depth', () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+
+    expect(optionTexts(screen.getByLabelText('Parent'))).toEqual([
+      'Top level',
+      '◆ Developer',
+      `${indent(1)}◆ Planner`,
+      `${indent(1)}☺ Check`,
+      '⚙ Lint',
+    ]);
+  });
+
+  it('leaves out the descendants of the selected state', () => {
+    renderTab({ type: 'state', id: 'dev' });
+
+    const parent = screen.getByLabelText('Parent');
+    expect(parent).toHaveValue('');
+    expect(optionTexts(parent)).toEqual(['Top level', '⚙ Lint']);
+  });
+
+  it('moves the state with move_state', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+
+    await userEvent.selectOptions(screen.getByLabelText('Parent'), 'Top level');
+    expect(callTool).toHaveBeenLastCalledWith('move_state', { ...ids, state: 'reviewer', parent: null });
+
+    await userEvent.selectOptions(screen.getByLabelText('Parent'), '⚙ Lint');
+    expect(callTool).toHaveBeenLastCalledWith('move_state', { ...ids, state: 'reviewer', parent: 'lint' });
+  });
+});
+
+describe('SettingsTab with a selected sub-workflow state', () => {
+  it('shows a select of every workflow as "Workspace / Workflow" and no model', () => {
+    renderTab({ type: 'state', id: 'sub' });
+
+    const target = screen.getByLabelText('Workflow');
+    expect(target).toHaveValue('lib/review');
+    expect(optionTexts(target)).toEqual(['Dev / TDD', 'Library / Review', 'Library / Lint flow']);
+    expect(screen.queryByLabelText('Model')).toBeNull();
+  });
+
+  it('saves the referenced workflow with update_state', async () => {
+    renderTab({ type: 'state', id: 'sub' });
+
+    await userEvent.selectOptions(screen.getByLabelText('Workflow'), 'Library / Lint flow');
+
+    expect(callTool).toHaveBeenLastCalledWith('update_state', {
+      ...ids,
+      state: 'sub',
+      subworkflow: { workspace: 'lib', workflow: 'lint-flow' },
+    });
+  });
+});
+
+describe('SettingsTab transitions', () => {
+  it('lists the outgoing transitions and deletes one with ×', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+
+    expect(screen.getByText('↳ done')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('×'));
+
+    expect(callTool).toHaveBeenCalledWith('delete_transition', { ...ids, state: 'reviewer', index: 0 });
+  });
+
+  it('adds a transition to a sibling, the Initial step and the state itself left out of the targets', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+
+    const target = screen.getByLabelText('Target of the new transition');
+    expect(optionTexts(target)).toEqual(['Planner', 'Check', 'Done']);
+    await userEvent.selectOptions(target, 'Check');
+    await userEvent.click(screen.getByRole('button', { name: 'Add a transition' }));
+
+    expect(callTool).toHaveBeenCalledWith('add_transition', {
+      ...ids,
+      state: 'reviewer',
+      event: 'new.event',
+      target: 'check',
+    });
+  });
+
+  it('shows no transitions, no × and no "Add a transition" for a Final step', () => {
+    renderTab({ type: 'state', id: 'inner-end' });
+
+    expect(screen.getByLabelText('Name')).toHaveValue('Done');
+    expect(screen.queryByText('×')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add a transition' })).toBeNull();
+    expect(screen.queryByLabelText('Target of the new transition')).toBeNull();
+  });
+});
+
+describe('SettingsTab delete', () => {
+  it('deletes the state with delete_state and clears the selection', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete state' }));
+
+    expect(callTool).toHaveBeenCalledWith('delete_state', { ...ids, state: 'reviewer' });
+    expect(onSelect).toHaveBeenCalledWith(null);
+  });
+});
+
+describe('SettingsTab errors', () => {
+  it('shows a tool error on the name under the field, which is marked bad', async () => {
+    callTool.mockImplementation(async (_tool: string, args: { name?: string }) => {
+      if (args.name === 'Planner') throw new Error('A state named "Planner" already exists.');
+    });
+    renderTab({ type: 'state', id: 'reviewer' });
+    const name = screen.getByLabelText('Name');
+
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Planner');
+
+    const field = name.closest('.field') as HTMLElement;
+    expect(await within(field).findByText('A state named "Planner" already exists.')).toBeInTheDocument();
+    expect(name).toHaveClass('bad');
+    expect(name).toHaveValue('Planner');
+  });
+
+  it('shows a tool error of a button as a banner at the top of the panel', async () => {
+    const message = 'This is the first step of its level. Point the Initial step to another step first.';
+    callTool.mockRejectedValue(new Error(message));
+    const { container } = renderTab({ type: 'state', id: 'reviewer' });
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete state' }));
+
+    const banner = await screen.findByText(message);
+    expect(banner).toHaveClass('banner');
+    expect(container.firstElementChild?.firstElementChild).toBe(banner);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('A1: a taken name turns red, the parent moves the state and any model text is saved', async () => {
+    callTool.mockImplementation(async (_tool: string, args: { name?: string }) => {
+      if (args.name === 'Planner') throw new Error('A state named "Planner" already exists.');
+    });
+    renderTab({ type: 'state', id: 'lint' });
+
+    const name = screen.getByLabelText('Name');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Planner');
+    expect(await screen.findByText('A state named "Planner" already exists.')).toBeInTheDocument();
+    expect(name).toHaveClass('bad');
+
+    await userEvent.selectOptions(screen.getByLabelText('Parent'), '◆ Developer');
+    expect(callTool).toHaveBeenLastCalledWith('move_state', { ...ids, state: 'lint', parent: 'dev' });
+
+    const model = screen.getByLabelText('Model');
+    await userEvent.clear(model);
+    await userEvent.type(model, 'llama3');
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'lint', model: 'llama3' });
+  });
+});
