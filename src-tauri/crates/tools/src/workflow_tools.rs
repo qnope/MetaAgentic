@@ -7,6 +7,7 @@ use model::{Mode, Position, State, StateKind, Store, Transition, Workflow, Workf
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::levels::step;
 use crate::workspace_tools::load_workspace;
 use crate::{ToolResult, file_error, now, required_name, same_name, to_json, unique_slug};
 
@@ -136,7 +137,7 @@ fn free_name<'name>(
 /// The top level of a new workflow: an Initial step and a Final step "End", linked.
 fn first_level() -> Vec<State> {
     let end = step(
-        "end",
+        "end".to_string(),
         "End",
         StateKind::Final,
         Position { x: 400.0, y: 200.0 },
@@ -148,29 +149,11 @@ fn first_level() -> Vec<State> {
             cond: String::new(),
         }],
         ..step(
-            "initial",
+            "initial".to_string(),
             "Initial",
             StateKind::Initial,
             Position { x: 80.0, y: 217.0 },
         )
     };
     vec![initial, end]
-}
-
-fn step(id: &str, name: &str, kind: StateKind, position: Position) -> State {
-    State {
-        id: id.to_string(),
-        name: name.to_string(),
-        kind,
-        position,
-        model: None,
-        temperature: None,
-        tools: vec![],
-        max_turns: None,
-        prompt: String::new(),
-        subworkflow: None,
-        transitions: vec![],
-        children: vec![],
-        collapsed: false,
-    }
 }

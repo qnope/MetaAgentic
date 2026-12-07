@@ -1,0 +1,542 @@
+use model::{Position, State, StateKind, Store, Transition, Workflow};
+use tempfile::TempDir;
+use tools::ToolResult;
+use tools::state_tools::{NewState, StateChanges, add_state, delete_state, update_state};
+use tools::workflow_tools::create_workflow;
+use tools::workspace_tools::create_workspace;
+
+const FIRST_STEP: &str =
+    "This is the first step of its level. Point the Initial step to another step first.";
+const NEED_FINAL: &str = "A level needs at least one Final step.";
+const ONE_INITIAL: &str = "A level has exactly one Initial step.";
+
+/// A new workflow "TDD" in the workspace "Development", on a root folder kept while the fixture lives.
+struct Fixture {
+    _root: TempDir,
+    store: Store,
+    workspace: String,
+    workflow: String,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let workspace = id_of(&create_workspace(&store, "Development"));
+        let workflow = id_of(&create_workflow(&store, &workspace, "TDD"));
+        Self {
+            _root: root,
+            store,
+            workspace,
+            workflow,
+        }
+    }
+
+    fn add(&self, kind: StateKind, name: &str, parent: Option<&str>) -> ToolResult {
+        let new_state = NewState {
+            kind,
+            name: name.to_string(),
+            parent: parent.map(str::to_string),
+            position: None,
+        };
+        add_state(&self.store, &self.workspace, &self.workflow, &new_state)
+    }
+
+    /// Adds a state that must be accepted and returns its id.
+    fn added(&self, kind: StateKind, name: &str, parent: Option<&str>) -> String {
+        id_of(&self.add(kind, name, parent))
+    }
+
+    fn update(&self, state_id: &str, changes: StateChanges) -> ToolResult {
+        update_state(
+            &self.store,
+            &self.workspace,
+            &self.workflow,
+            state_id,
+            &changes,
+        )
+    }
+
+    fn delete(&self, state_id: &str) -> ToolResult {
+        delete_state(&self.store, &self.workspace, &self.workflow, state_id)
+    }
+
+    /// The workflow as written on disk.
+    fn on_disk(&self) -> Workflow {
+        self.store
+            .load_workflow(&self.workspace, &self.workflow)
+            .unwrap()
+    }
+
+    fn file_text(&self) -> String {
+        std::fs::read_to_string(self.store.workflow_file(&self.workspace, &self.workflow)).unwrap()
+    }
+
+    /// Changes the file directly, for the data that no tool of this task writes.
+    fn edit(&self, change: impl FnOnce(&mut Workflow)) {
+        let mut workflow = self.on_disk();
+        change(&mut workflow);
+        self.store
+            .save_workflow(&self.workspace, &workflow)
+            .unwrap();
+    }
+
+    /// The state `id` of the file on disk, at any depth.
+    fn state(&self, id: &str) -> State {
+        find(&self.on_disk().states, id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no state {id}"))
+    }
+
+    /// An agent "Developer" at the top level that holds the agent "Write test"; returns their ids.
+    fn developer_box(&self) -> (String, String) {
+        let developer = self.added(StateKind::Agent, "Developer", None);
+        let write_test = self.added(StateKind::Agent, "Write test", Some(&developer));
+        (developer, write_test)
+    }
+}
+
+fn id_of(result: &ToolResult) -> String {
+    result.as_ref().unwrap()["id"].as_str().unwrap().to_string()
+}
+
+fn find<'a>(states: &'a [State], id: &str) -> Option<&'a State> {
+    states.iter().find_map(|state| {
+        if state.id == id {
+            Some(state)
+        } else {
+            find(&state.children, id)
+        }
+    })
+}
+
+fn ids(states: &[State]) -> Vec<&str> {
+    states.iter().map(|state| state.id.as_str()).collect()
+}
+
+fn transition(target: &str, event: &str) -> Transition {
+    Transition {
+        event: event.to_string(),
+        target: target.to_string(),
+        cond: String::new(),
+    }
+}
+
+fn top_level_mut<'a>(workflow: &'a mut Workflow, id: &str) -> &'a mut State {
+    workflow
+        .states
+        .iter_mut()
+        .find(|state| state.id == id)
+        .unwrap()
+}
+
+fn kind_change(kind: StateKind) -> StateChanges {
+    StateChanges {
+        kind: Some(kind),
+        ..StateChanges::default()
+    }
+}
+
+fn collapse(collapsed: bool) -> StateChanges {
+    StateChanges {
+        collapsed: Some(collapsed),
+        ..StateChanges::default()
+    }
+}
+
+fn rename(name: &str) -> StateChanges {
+    StateChanges {
+        name: Some(name.to_string()),
+        ..StateChanges::default()
+    }
+}
+
+#[test]
+fn add_state_agent_at_the_top_level_gets_a_slug_id_and_the_default_model_saved_on_disk() {
+    let fixture = Fixture::new();
+    let default_model = fixture.on_disk().settings.default_model;
+
+    let added = fixture.add(StateKind::Agent, "Planner", None).unwrap();
+
+    assert_eq!(added["id"], "planner");
+    assert_eq!(added["model"], default_model.as_str());
+    let planner = fixture
+        .on_disk()
+        .states
+        .into_iter()
+        .find(|state| state.id == "planner")
+        .unwrap();
+    assert_eq!(planner.name, "Planner");
+    assert_eq!(planner.kind, StateKind::Agent);
+    assert_eq!(planner.model, Some(default_model));
+}
+
+#[test]
+fn add_state_gives_the_default_model_to_a_tool_but_not_to_a_human_step() {
+    let fixture = Fixture::new();
+    let default_model = fixture.on_disk().settings.default_model;
+
+    let tool = fixture.added(StateKind::Tool, "Run tests", None);
+    let human = fixture.added(StateKind::Human, "Validation", None);
+
+    assert_eq!(fixture.state(&tool).model, Some(default_model));
+    assert_eq!(fixture.state(&human).model, None);
+}
+
+#[test]
+fn add_state_builds_a_unique_id_at_any_depth() {
+    let fixture = Fixture::new();
+    let (_, write_test) = fixture.developer_box();
+
+    let other = fixture.added(StateKind::Agent, "Write-test", None);
+
+    assert_eq!(write_test, "write-test");
+    assert_eq!(other, "write-test-2");
+}
+
+#[test]
+fn add_state_of_kind_initial_is_refused() {
+    let fixture = Fixture::new();
+    let before = fixture.file_text();
+
+    assert_eq!(
+        fixture.add(StateKind::Initial, "Start", None),
+        Err(ONE_INITIAL.to_string())
+    );
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn add_state_or_update_state_with_an_empty_name_is_refused() {
+    let fixture = Fixture::new();
+    let planner = fixture.added(StateKind::Agent, "Planner", None);
+
+    assert_eq!(
+        fixture.add(StateKind::Agent, "", None),
+        Err("The name is required.".to_string())
+    );
+    assert_eq!(
+        fixture.update(&planner, rename("  ")),
+        Err("The name is required.".to_string())
+    );
+    assert_eq!(fixture.state(&planner).name, "Planner");
+}
+
+#[test]
+fn a_name_used_at_another_depth_in_another_case_is_refused() {
+    let fixture = Fixture::new();
+    let (developer, _) = fixture.developer_box();
+    fixture.added(StateKind::Agent, "Planner", Some(&developer));
+    let reviewer = fixture.added(StateKind::Agent, "Reviewer", None);
+
+    assert_eq!(
+        fixture.add(StateKind::Agent, "planner", None),
+        Err(r#"A state named "planner" already exists."#.to_string())
+    );
+    assert_eq!(
+        fixture.update(&reviewer, rename("PLANNER")),
+        Err(r#"A state named "PLANNER" already exists."#.to_string())
+    );
+}
+
+#[test]
+fn update_state_may_keep_the_name_of_the_state_in_another_case() {
+    let fixture = Fixture::new();
+    let planner = fixture.added(StateKind::Agent, "Planner", None);
+
+    fixture.update(&planner, rename("planner")).unwrap();
+
+    assert_eq!(fixture.state(&planner).name, "planner");
+}
+
+#[test]
+fn final_steps_of_different_levels_may_share_a_name_but_not_in_the_same_level() {
+    let fixture = Fixture::new();
+    let (developer, _) = fixture.developer_box();
+    let inner_end = fixture.state(&developer).children[2].id.clone();
+    fixture.update(&inner_end, rename("Done")).unwrap();
+
+    let end = fixture.add(StateKind::Final, "End", Some(&developer));
+
+    assert!(end.is_ok(), "{end:?}");
+    assert_eq!(
+        fixture.add(StateKind::Final, "end", None),
+        Err(r#"A state named "end" already exists."#.to_string())
+    );
+    assert_eq!(
+        fixture.add(StateKind::Agent, "End", Some(&developer)),
+        Err(r#"A state named "End" already exists."#.to_string())
+    );
+}
+
+#[test]
+fn add_state_in_a_simple_agent_creates_its_initial_and_final_steps() {
+    let fixture = Fixture::new();
+
+    let (developer, write_test) = fixture.developer_box();
+
+    let children = fixture.state(&developer).children;
+    assert_eq!(children.len(), 3);
+    let (initial, child, end) = (&children[0], &children[1], &children[2]);
+    assert_eq!(initial.kind, StateKind::Initial);
+    assert_eq!(initial.transitions, vec![transition(&write_test, "")]);
+    assert_eq!(child.id, write_test);
+    assert_eq!(end.kind, StateKind::Final);
+    assert_eq!(end.name, "End");
+    let top_level = fixture.on_disk().states;
+    let top_ids = ids(&top_level);
+    assert!(
+        !top_ids.contains(&initial.id.as_str()) && !top_ids.contains(&end.id.as_str()),
+        "{top_ids:?}"
+    );
+}
+
+#[test]
+fn add_state_in_a_box_keeps_its_initial_and_final_steps() {
+    let fixture = Fixture::new();
+    let (developer, write_test) = fixture.developer_box();
+
+    let write_code = fixture.added(StateKind::Tool, "Write code", Some(&developer));
+
+    let children = fixture.state(&developer).children;
+    assert_eq!(children.len(), 4);
+    assert_eq!(
+        children
+            .iter()
+            .filter(|state| state.kind == StateKind::Initial)
+            .count(),
+        1
+    );
+    assert_eq!(children[0].transitions, vec![transition(&write_test, "")]);
+    assert!(ids(&children).contains(&write_code.as_str()));
+}
+
+#[test]
+fn add_state_in_a_final_step_or_a_missing_parent_is_refused() {
+    let fixture = Fixture::new();
+
+    assert_eq!(
+        fixture.add(StateKind::Agent, "Planner", Some("end")),
+        Err("A Final state cannot contain states.".to_string())
+    );
+    assert_eq!(
+        fixture.add(StateKind::Agent, "Planner", Some("nowhere")),
+        Err("This state does not exist.".to_string())
+    );
+}
+
+#[test]
+fn delete_state_of_the_last_child_of_a_box_makes_it_a_simple_state_again() {
+    let fixture = Fixture::new();
+    let (developer, write_test) = fixture.developer_box();
+    fixture.update(&developer, collapse(true)).unwrap();
+    fixture.edit(|workflow| {
+        let children = &mut top_level_mut(workflow, &developer).children;
+        let end = children[2].id.clone();
+        children[0].transitions = vec![transition(&end, "")];
+    });
+
+    fixture.delete(&write_test).unwrap();
+
+    let developer = fixture.state(&developer);
+    assert_eq!(developer.children, vec![]);
+    assert!(!developer.collapsed);
+}
+
+#[test]
+fn update_state_to_final_removes_its_transitions() {
+    let fixture = Fixture::new();
+    let planner = fixture.added(StateKind::Agent, "Planner", None);
+    fixture.edit(|workflow| {
+        top_level_mut(workflow, &planner).transitions = vec![transition("end", "done")];
+    });
+
+    fixture
+        .update(&planner, kind_change(StateKind::Final))
+        .unwrap();
+
+    let planner = fixture.state(&planner);
+    assert_eq!(planner.kind, StateKind::Final);
+    assert_eq!(planner.transitions, vec![]);
+}
+
+#[test]
+fn update_state_of_a_box_to_final_or_subworkflow_is_refused_and_nothing_saved() {
+    let fixture = Fixture::new();
+    let (developer, _) = fixture.developer_box();
+    let before = fixture.file_text();
+
+    assert_eq!(
+        fixture.update(&developer, kind_change(StateKind::Final)),
+        Err("A Final state cannot contain states.".to_string())
+    );
+    assert_eq!(
+        fixture.update(&developer, kind_change(StateKind::Subworkflow)),
+        Err("A Sub-workflow state cannot contain states.".to_string())
+    );
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn update_state_to_initial_is_refused() {
+    let fixture = Fixture::new();
+    let planner = fixture.added(StateKind::Agent, "Planner", None);
+    let before = fixture.file_text();
+
+    assert_eq!(
+        fixture.update(&planner, kind_change(StateKind::Initial)),
+        Err(ONE_INITIAL.to_string())
+    );
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn update_state_of_the_last_final_step_to_another_kind_is_refused() {
+    let fixture = Fixture::new();
+    let before = fixture.file_text();
+
+    assert_eq!(
+        fixture.update("end", kind_change(StateKind::Agent)),
+        Err(NEED_FINAL.to_string())
+    );
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn update_state_of_a_final_step_that_is_not_the_last_one_changes_its_kind() {
+    let fixture = Fixture::new();
+    fixture.added(StateKind::Final, "Failed", None);
+
+    fixture
+        .update("end", kind_change(StateKind::Agent))
+        .unwrap();
+
+    assert_eq!(fixture.state("end").kind, StateKind::Agent);
+}
+
+#[test]
+fn update_state_saves_the_fields_given_and_keeps_the_others() {
+    let fixture = Fixture::new();
+    let planner = fixture.added(StateKind::Agent, "Planner", None);
+
+    let changes = StateChanges {
+        prompt: Some("Plan the work.".to_string()),
+        position: Some(Position { x: 12.0, y: 34.0 }),
+        temperature: Some(0.5),
+        tools: Some(vec!["read_file".to_string()]),
+        max_turns: Some(8),
+        model: Some("gpt-5".to_string()),
+        ..StateChanges::default()
+    };
+    fixture.update(&planner, changes).unwrap();
+
+    let planner = fixture.state(&planner);
+    assert_eq!(planner.name, "Planner");
+    assert_eq!(planner.kind, StateKind::Agent);
+    assert_eq!(planner.prompt, "Plan the work.");
+    assert_eq!(planner.position, Position { x: 12.0, y: 34.0 });
+    assert_eq!(planner.temperature, Some(0.5));
+    assert_eq!(planner.tools, vec!["read_file".to_string()]);
+    assert_eq!(planner.max_turns, Some(8));
+    assert_eq!(planner.model, Some("gpt-5".to_string()));
+}
+
+#[test]
+fn delete_state_of_the_last_final_step_is_refused() {
+    let fixture = Fixture::new();
+    let before = fixture.file_text();
+
+    assert_eq!(fixture.delete("end"), Err(NEED_FINAL.to_string()));
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn delete_state_of_the_first_step_of_a_level_is_refused() {
+    let fixture = Fixture::new();
+    let (_, write_test) = fixture.developer_box();
+    fixture.added(StateKind::Final, "Failed", None);
+    let before = fixture.file_text();
+
+    assert_eq!(fixture.delete(&write_test), Err(FIRST_STEP.to_string()));
+    assert_eq!(fixture.delete("end"), Err(FIRST_STEP.to_string()));
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn delete_state_removes_its_subtree_and_the_transitions_that_target_it() {
+    let fixture = Fixture::new();
+    let (developer, write_test) = fixture.developer_box();
+    let reviewer = fixture.added(StateKind::Agent, "Reviewer", None);
+    fixture.edit(|workflow| {
+        top_level_mut(workflow, &reviewer).transitions = vec![
+            transition(&developer, "rejected"),
+            transition("end", "approved"),
+        ];
+    });
+    let inner_ids: Vec<String> = fixture
+        .state(&developer)
+        .children
+        .iter()
+        .map(|state| state.id.clone())
+        .collect();
+
+    fixture.delete(&developer).unwrap();
+
+    let workflow = fixture.on_disk();
+    assert!(find(&workflow.states, &developer).is_none());
+    assert!(find(&workflow.states, &write_test).is_none());
+    assert!(
+        inner_ids
+            .iter()
+            .all(|id| find(&workflow.states, id).is_none())
+    );
+    assert_eq!(
+        fixture.state(&reviewer).transitions,
+        vec![transition("end", "approved")]
+    );
+}
+
+#[test]
+fn update_state_collapsed_on_a_box_is_saved_on_disk() {
+    let fixture = Fixture::new();
+    let (developer, _) = fixture.developer_box();
+
+    fixture.update(&developer, collapse(true)).unwrap();
+    assert!(fixture.state(&developer).collapsed);
+
+    fixture.update(&developer, collapse(false)).unwrap();
+    assert!(!fixture.state(&developer).collapsed);
+}
+
+#[test]
+fn developer_box_built_then_deleted_with_its_subtree() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let write_test = fixture.added(StateKind::Agent, "Write test", Some(&developer));
+
+    let children = fixture.state(&developer).children;
+    assert_eq!(
+        children
+            .iter()
+            .map(|state| state.name.as_str())
+            .collect::<Vec<_>>(),
+        ["Initial", "Write test", "End"]
+    );
+    assert_eq!(children[0].transitions, vec![transition(&write_test, "")]);
+    assert_eq!(fixture.delete(&write_test), Err(FIRST_STEP.to_string()));
+
+    let write_code = fixture.added(StateKind::Agent, "Write code", Some(&developer));
+    let reviewer = fixture.added(StateKind::Agent, "Reviewer", None);
+    fixture.edit(|workflow| {
+        top_level_mut(workflow, &reviewer).transitions = vec![transition(&developer, "rejected")];
+    });
+
+    fixture.delete(&developer).unwrap();
+
+    let workflow = fixture.on_disk();
+    assert_eq!(ids(&workflow.states), ["initial", "end", reviewer.as_str()]);
+    assert!(find(&workflow.states, &write_test).is_none());
+    assert!(find(&workflow.states, &write_code).is_none());
+    assert_eq!(fixture.state(&reviewer).transitions, vec![]);
+    assert_eq!(workflow.states[0].transitions, vec![transition("end", "")]);
+}
