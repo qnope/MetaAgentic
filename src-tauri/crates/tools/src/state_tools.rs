@@ -7,14 +7,11 @@ use serde_json::json;
 use crate::dependencies::check_cycle;
 use crate::layout::make_room;
 use crate::levels::{
-    self, NEED_FINAL, NO_STATE, ONE_INITIAL, add_to_level, can_contain, cannot_contain, changeable,
-    check_first_step, free_id, is_last_final, remove_from_level,
+    self, NEED_FINAL, NO_STATE, ONE_INITIAL, UNPLACED, add_to_level, can_contain, cannot_contain,
+    changeable, check_first_step, free_id, is_last_final, remove_from_level,
 };
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, required_name, same_name, to_json};
-
-/// The position of a new state before it is placed in its level.
-const UNPLACED: Position = Position { x: 0.0, y: 0.0 };
 
 /// The state that `add_state` creates.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -46,7 +43,8 @@ pub struct StateChanges {
     pub subworkflow: Option<WorkflowRef>,
 }
 
-/// A new state in the level under its parent, with the workflow default model for an agent or a tool.
+/// A new state in the level under its parent, with the workflow default model for an agent or a tool; returns
+/// it as saved, at the place it got.
 pub fn add_state(
     store: &Store,
     workspace_id: &str,
@@ -76,8 +74,9 @@ pub fn add_state(
             UNPLACED,
         )
     };
-    let added = to_json(&state)?;
+    let id = state.id.clone();
     add_to_level(&mut workflow, parent, state, new_state.position)?;
+    let added = to_json(levels::find(&workflow.states, &id).ok_or(NO_STATE)?)?;
     save(store, workspace_id, workflow)?;
     Ok(added)
 }

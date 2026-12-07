@@ -656,3 +656,67 @@ fn update_state_of_a_position_that_grows_a_box_pushes_aside_the_states_it_would_
         Vec::<(String, String)>::new()
     );
 }
+
+#[test]
+fn add_state_without_a_position_returns_the_state_at_the_free_spot_where_it_was_saved() {
+    let fixture = Fixture::new();
+    fixture.added(StateKind::Agent, "Planner", None);
+
+    let reviewer = fixture.add(StateKind::Agent, "Reviewer", None).unwrap();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let write_test = fixture
+        .add(StateKind::Agent, "Write test", Some(&developer))
+        .unwrap();
+    let write_code = fixture
+        .add(StateKind::Agent, "Write code", Some(&developer))
+        .unwrap();
+
+    for added in [reviewer, write_test, write_code] {
+        let saved = fixture.state(added["id"].as_str().unwrap());
+        assert_eq!(added, serde_json::to_value(&saved).unwrap());
+    }
+}
+
+#[test]
+fn add_state_without_a_position_leaves_room_for_a_readable_arrow_and_label_between_states() {
+    let fixture = Fixture::new();
+    fixture.added(StateKind::Agent, "Planner", None);
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    fixture.added(StateKind::Agent, "Reviewer", None);
+    fixture.added(StateKind::Human, "Validation", None);
+    fixture.added(StateKind::Agent, "Write test", Some(&developer));
+    fixture.added(StateKind::Agent, "Write code", Some(&developer));
+
+    assert_eq!(
+        common::too_close(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
+}
+
+#[test]
+fn add_state_of_the_first_child_of_a_box_at_a_position_places_its_initial_step_left_of_it() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let new_state = NewState {
+        kind: StateKind::Agent,
+        name: "Write test".to_string(),
+        parent: Some(developer.clone()),
+        position: Some(Position { x: 300.0, y: 150.0 }),
+    };
+
+    add_state(
+        &fixture.store,
+        &fixture.workspace,
+        &fixture.workflow,
+        &new_state,
+    )
+    .unwrap();
+
+    let developer = fixture.state(&developer);
+    assert_eq!(common::misplaced_initial(&developer.children), None);
+    assert!(common::inside_box(&developer), "{:?}", developer.children);
+    assert_eq!(
+        common::overlapping(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
+}

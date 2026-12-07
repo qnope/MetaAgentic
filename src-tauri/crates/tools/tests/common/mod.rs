@@ -1,4 +1,5 @@
 //! The geometry of the workflow graph of the UI (`src/graphLayout.ts`), to check that states do not overlap.
+#![allow(dead_code)]
 
 use model::{State, StateKind};
 
@@ -59,4 +60,82 @@ pub fn inside_box(state: &State) -> bool {
         .children
         .iter()
         .all(|child| child.position.x >= 0.0 && child.position.y >= BOX_HEADER)
+}
+
+/// The rectangle of the element of a state: x, y, width, height.
+fn rect(state: &State) -> (f64, f64, f64, f64) {
+    let (width, height) = size(state);
+    (state.position.x, state.position.y, width, height)
+}
+
+/// The space between two rectangles along x and along y; negative when they overlap along that axis.
+fn gaps(first: &State, second: &State) -> (f64, f64) {
+    let (x1, y1, w1, h1) = rect(first);
+    let (x2, y2, w2, h2) = rect(second);
+    (
+        (x2 - (x1 + w1)).max(x1 - (x2 + w2)),
+        (y2 - (y1 + h1)).max(y1 - (y2 + h2)),
+    )
+}
+
+/// The room an arrow needs between two states to show its head and a label such as "plan.ready": side by side,
+/// or one over the other.
+pub const READABLE_GAP_X: f64 = 90.0;
+pub const READABLE_GAP_Y: f64 = 50.0;
+
+/// The names of the pairs of states of `level`, at this level and inside every box, with no room for a readable
+/// arrow and label between them. The Initial steps are left out: their arrow has no label.
+pub fn too_close(level: &[State]) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    let steps: Vec<&State> = level
+        .iter()
+        .filter(|state| state.kind != StateKind::Initial)
+        .collect();
+    for (index, first) in steps.iter().enumerate() {
+        for second in &steps[index + 1..] {
+            let (gap_x, gap_y) = gaps(first, second);
+            if gap_x < READABLE_GAP_X && gap_y < READABLE_GAP_Y {
+                pairs.push((first.name.clone(), second.name.clone()));
+            }
+        }
+    }
+    for state in level {
+        pairs.extend(too_close(&state.children));
+    }
+    pairs
+}
+
+/// Why the Initial step of `level` is not placed left of its first step, level with it, with no other state on
+/// it or on the way of its arrow; `None` when it is.
+pub fn misplaced_initial(level: &[State]) -> Option<String> {
+    let initial = level
+        .iter()
+        .find(|state| state.kind == StateKind::Initial)?;
+    let target = &initial.transitions.first()?.target;
+    let first = level.iter().find(|state| &state.id == target)?;
+    let (ix, iy, iw, ih) = rect(initial);
+    let (fx, fy, _, fh) = rect(first);
+    let center_y = iy + ih / 2.0;
+    if ix + iw > fx || center_y < fy || center_y > fy + fh {
+        return Some(format!(
+            "the Initial step at {:?} is not left of and level with its first step {} at {:?}",
+            initial.position, first.name, first.position
+        ));
+    }
+    // The way of the arrow: from the left border of the circle to the left border of the first step.
+    let blocking = level.iter().find(|other| {
+        let (ox, oy, ow, oh) = rect(other);
+        other.id != initial.id
+            && other.id != first.id
+            && ox < fx
+            && ix < ox + ow
+            && oy < iy + ih
+            && iy < oy + oh
+    });
+    blocking.map(|other| {
+        format!(
+            "{} at {:?} lies on the Initial step or its arrow to {}",
+            other.name, other.position, first.name
+        )
+    })
 }

@@ -63,6 +63,7 @@ body { margin: 0; background: #0b0d12; font: 13px/1.45 -apple-system, BlinkMacSy
 .node rect.body { fill: #1a1f2b; stroke: #343b4c; stroke-width: 1.5; }
 .node:hover rect.body { stroke: #56607a; }
 .node.sel rect.body { stroke: #5b7cfa; stroke-width: 2.5; filter: drop-shadow(0 0 6px rgba(91,124,250,.55)); }
+.node.initial.sel circle { filter: drop-shadow(0 0 6px rgba(91,124,250,.55)); }
 .node text.name { fill: #eef1f7; font-size: 13px; font-weight: 600; }
 .node text.sub { fill: #7d8597; font-size: 11px; }
 .edge path.line { fill: none; stroke: #4a5266; stroke-width: 1.6; }
@@ -144,6 +145,7 @@ input.rename:focus { outline: none; }
 
 /* Dependency graph: one box per workspace. */
 .ws-box .node.sel rect.body { stroke: #5b7cfa; stroke-width: 2.5; filter: drop-shadow(0 0 6px rgba(91,124,250,.55)); }
+.node.initial.sel circle { filter: drop-shadow(0 0 6px rgba(91,124,250,.55)); }
 
 /* Panel bodies. */
 .settings { display: flex; flex-direction: column; }

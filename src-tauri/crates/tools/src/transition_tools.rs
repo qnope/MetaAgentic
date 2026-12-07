@@ -5,6 +5,7 @@
 use model::{State, StateKind, Store, Transition, Workflow};
 use serde::Deserialize;
 
+use crate::layout::place_initial;
 use crate::levels::{self, INITIAL_FIXED, NO_STATE};
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, to_json};
@@ -55,7 +56,8 @@ pub fn add_transition(
 }
 
 /// The transition `index` of `state_id` with the changes given; the transition of an Initial step only
-/// changes its target, the first step of its level. Returns the source state.
+/// changes its target, the first step of its level, and the Initial step moves left of it. Returns the source
+/// state.
 pub fn update_transition(
     store: &Store,
     workspace_id: &str,
@@ -82,9 +84,16 @@ pub fn update_transition(
         target: target.to_string(),
         cond: changes.cond.clone().unwrap_or_else(|| current.cond.clone()),
     };
-    change_source(store, workspace_id, workflow, state_id, |source| {
-        source.transitions[index] = transition
-    })
+    let mut workflow = workflow;
+    levels::find_mut(&mut workflow.states, state_id)
+        .ok_or(NO_STATE)?
+        .transitions[index] = transition;
+    if from_initial {
+        let parent = levels::parent_of(&workflow.states, state_id).ok_or(NO_STATE)?;
+        let level = levels::level_mut(&mut workflow, parent.as_deref()).ok_or(NO_STATE)?;
+        place_initial(level, parent.is_none());
+    }
+    save_source(store, workspace_id, workflow, state_id)
 }
 
 /// The transition `index` of `state_id` removed; returns the source state.
@@ -153,9 +162,18 @@ fn change_source(
     state_id: &str,
     change: impl FnOnce(&mut State),
 ) -> ToolResult {
-    let source = levels::find_mut(&mut workflow.states, state_id).ok_or(NO_STATE)?;
-    change(source);
-    let changed = to_json(source)?;
+    change(levels::find_mut(&mut workflow.states, state_id).ok_or(NO_STATE)?);
+    save_source(store, workspace_id, workflow, state_id)
+}
+
+/// Saves the workflow and returns the state `state_id` as saved.
+fn save_source(
+    store: &Store,
+    workspace_id: &str,
+    workflow: Workflow,
+    state_id: &str,
+) -> ToolResult {
+    let changed = to_json(levels::find(&workflow.states, state_id).ok_or(NO_STATE)?)?;
     save(store, workspace_id, workflow)?;
     Ok(changed)
 }

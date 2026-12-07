@@ -148,3 +148,101 @@ describe('edgeGeom', () => {
     expect(control(d)).toEqual({ x: 225, y: 27 + 30 });
   });
 });
+
+/** The ends and the control point of a path `M x0,y0 Q cx,cy x2,y2`. */
+function quadratic(d: string) {
+  const [x0, y0, cx, cy, x2, y2] = (d.match(/-?[\d.]+/g) ?? []).map(Number);
+  return { start: { x: x0, y: y0 }, control: { x: cx, y: cy }, end: { x: x2, y: y2 } };
+}
+
+/** Points along a path `M x0,y0 Q cx,cy x2,y2`, its ends excluded. */
+function along(d: string): { x: number; y: number }[] {
+  const { start, control, end } = quadratic(d);
+  return Array.from({ length: 19 }, (_, i) => {
+    const t = (i + 1) / 20;
+    const u = 1 - t;
+    return {
+      x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
+      y: u * u * start.y + 2 * u * t * control.y + t * t * end.y,
+    };
+  });
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+
+const inside = (p: { x: number; y: number }, r: Box) => p.x > r.x && p.x < r.x + r.width && p.y > r.y && p.y < r.y + r.height;
+
+/** The distance from a point outside a rectangle to its border. */
+function toBorder(p: { x: number; y: number }, r: Box): number {
+  const dx = Math.max(r.x - p.x, 0, p.x - (r.x + r.width));
+  const dy = Math.max(r.y - p.y, 0, p.y - (r.y + r.height));
+  return Math.hypot(dx, dy);
+}
+
+/** Whether the last part of the path heads into the rectangle: from the control point toward the end, then on. */
+function headsInto(d: string, r: Box): boolean {
+  const { control, end } = quadratic(d);
+  const length = Math.hypot(end.x - control.x, end.y - control.y);
+  const ahead = { x: end.x + ((end.x - control.x) / length) * 8, y: end.y + ((end.y - control.y) / length) * 8 };
+  return inside(ahead, r);
+}
+
+describe('levelEdges between a node and a box (B48)', () => {
+  // The remark: Planner, then the box Developer 40 px to its right, much wider than a node, with its own
+  // Initial step pointing at the box "Write test".
+  const red = state('red', 'agent', 70, 44);
+  const writeTest = state('write-test', 'agent', 70, 50, [to('write-code', 'test.written')], [
+    state('init-3', 'initial', 20, 61, [to('red')]),
+    red,
+    state('end-3', 'final', 320, 44),
+  ]);
+  const developer = state('developer', 'agent', 230, 40, [to('planner', 'redo')], [
+    state('init-2', 'initial', 20, 61, [to('write-test')]),
+    writeTest,
+    state('write-code', 'agent', 600, 300),
+    state('end-2', 'final', 600, 450),
+  ]);
+  const planner = state('planner', 'agent', 41, 52, [to('developer', 'plan.ready')]);
+  const top = [planner, developer];
+  const boxRect = { ...developer.position, ...stateSize(developer) };
+  const plannerRect = { ...planner.position, width: NW, height: NH };
+
+  it('ends the arrow to a box on its border, heading into it, without entering it', () => {
+    const [ready, redo] = levelEdges(top);
+    for (const [edge, target, source] of [
+      [ready, boxRect, plannerRect],
+      [redo, plannerRect, boxRect],
+    ] as const) {
+      const { start, end } = quadratic(edge.d);
+      expect(toBorder(start, source)).toBeLessThanOrEqual(6);
+      expect(inside(start, source)).toBe(false);
+      expect(toBorder(end, target)).toBeLessThanOrEqual(6);
+      expect(inside(end, target)).toBe(false);
+      expect(headsInto(edge.d, target)).toBe(true);
+      for (const point of along(edge.d)) {
+        expect(inside(point, target)).toBe(false);
+        expect(inside(point, source)).toBe(false);
+      }
+      expect(inside({ x: edge.lx, y: edge.ly }, target)).toBe(false);
+      expect(inside({ x: edge.lx, y: edge.ly }, source)).toBe(false);
+    }
+  });
+
+  it('starts the arrow of an Initial step on its circle and ends it on the border of the box it points at', () => {
+    const [initial] = levelEdges(developer.children);
+    const circle = { x: 30, y: 71 };
+    const target = { ...writeTest.position, ...stateSize(writeTest) };
+    const { start, end } = quadratic(initial.d);
+    expect(Math.hypot(start.x - circle.x, start.y - circle.y)).toBeCloseTo(INITIAL_SIZE / 2 + 1, 0);
+    expect(toBorder(end, target)).toBeLessThanOrEqual(6);
+    expect(inside(end, target)).toBe(false);
+    expect(headsInto(initial.d, target)).toBe(true);
+    for (const point of along(initial.d)) expect(inside(point, target)).toBe(false);
+  });
+
+  it('starts an arrow that leaves an Initial step at an angle on its circle, not on the corner of its square', () => {
+    const [initial] = levelEdges([state('i', 'initial', 0, 0, [to('a')]), state('a', 'agent', 200, 200)]);
+    const { start } = quadratic(initial.d);
+    expect(Math.hypot(start.x - 10, start.y - 10)).toBeCloseTo(INITIAL_SIZE / 2 + 1, 0);
+  });
+});

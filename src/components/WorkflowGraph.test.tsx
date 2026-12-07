@@ -133,6 +133,21 @@ describe('WorkflowGraph nodes', () => {
     expect(initial.querySelector('rect')).toBeNull();
   });
 
+  it('draws a selected Initial step with the selection stroke, like the other selected nodes (B67)', () => {
+    const states = [
+      state('init', 'initial', 30, 40, { transitions: [to('end')] }),
+      state('end', 'final', 300, 40, { name: 'End' }),
+    ];
+    const { container, rerender } = draw(states);
+    const circle = () => element(container, 'init').querySelector('circle')!;
+    expect(circle().getAttribute('stroke') ?? 'none').toBe('none');
+
+    rerender(<WorkflowGraph workspace="dev" workflow={workflow(states)} selection={{ type: 'state', id: 'init' }} />);
+
+    expect(circle().getAttribute('stroke')).toBe('#5b7cfa');
+    expect(Number(circle().getAttribute('stroke-width'))).toBeGreaterThan(0);
+  });
+
   it('draws a Final step as a node with a double border and its name', () => {
     const { container } = draw([state('end', 'final', 300, 40, { name: 'End' })]);
     const final = element(container, 'end');

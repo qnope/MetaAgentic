@@ -8,7 +8,8 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::dependencies::{check_unused, workflow_ref};
-use crate::levels::step;
+use crate::layout::place_initial;
+use crate::levels::{UNPLACED, step};
 use crate::workspace_tools::load_workspace;
 use crate::{ToolResult, file_error, now, required_name, same_name, to_json, unique_slug};
 
@@ -138,7 +139,7 @@ fn free_name<'name>(
     Ok(name)
 }
 
-/// The top level of a new workflow: an Initial step and a Final step "End", linked.
+/// The top level of a new workflow: a Final step "End", and an Initial step left of it, linked to it.
 fn first_level() -> Vec<State> {
     let end = step(
         "end".to_string(),
@@ -156,8 +157,10 @@ fn first_level() -> Vec<State> {
             "initial".to_string(),
             "Initial",
             StateKind::Initial,
-            Position { x: 80.0, y: 217.0 },
+            UNPLACED,
         )
     };
-    vec![initial, end]
+    let mut level = vec![initial, end];
+    place_initial(&mut level, true);
+    level
 }

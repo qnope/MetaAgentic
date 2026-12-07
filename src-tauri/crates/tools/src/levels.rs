@@ -3,7 +3,7 @@
 
 use model::{Position, State, StateKind, Store, Transition, Workflow};
 
-use crate::layout::{BOX_INITIAL, free_spot, make_room};
+use crate::layout::{free_spot, make_room, place_initial};
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, to_json, unique_slug};
 
@@ -18,6 +18,9 @@ pub(crate) const INITIAL_FIXED: &str = "The Initial step cannot be changed.";
 pub(crate) const INSIDE_ITSELF: &str = "A state cannot be moved inside itself.";
 
 const END_NAME: &str = "End";
+
+/// The position of a new state before it is placed in its level.
+pub(crate) const UNPLACED: Position = Position { x: 0.0, y: 0.0 };
 
 fn kind_label(kind: StateKind) -> &'static str {
     match kind {
@@ -159,8 +162,8 @@ pub(crate) fn free_id(workflow: &Workflow, name: &str, reserved: &[&str]) -> Str
 }
 
 /// Adds `state` to the level under `parent`, at `position`, or on a free spot of the level when `None`. A state
-/// that gets its first child gets an Initial step that targets this child and a Final step "End" too; a box
-/// that grows pushes aside the states it would cover.
+/// that gets its first child gets an Initial step that targets this child, placed left of it, and a Final step
+/// "End" too; a box that grows pushes aside the states it would crowd.
 pub(crate) fn add_to_level(
     workflow: &mut Workflow,
     parent: Option<&str>,
@@ -179,19 +182,18 @@ pub(crate) fn add_to_level(
                 target: state.id.clone(),
                 cond: String::new(),
             }],
-            ..step(initial_id, "Initial", StateKind::Initial, BOX_INITIAL)
+            ..step(initial_id, "Initial", StateKind::Initial, UNPLACED)
         };
-        (
-            initial,
-            step(end_id, END_NAME, StateKind::Final, BOX_INITIAL),
-        )
+        (initial, step(end_id, END_NAME, StateKind::Final, UNPLACED))
     });
     let level = level_mut(workflow, parent).ok_or(NO_STATE)?;
     let top_level = parent.is_none();
     match steps {
         Some((initial, end)) => {
-            level.push(initial);
+            // The child first, so that the Initial step goes left of it; the Initial step stays first in the file.
             place(level, state, position, top_level);
+            level.insert(0, initial);
+            place_initial(level, top_level);
             place(level, end, None, top_level);
         }
         None => place(level, state, position, top_level),

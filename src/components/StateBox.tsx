@@ -38,9 +38,14 @@ function translate(state: State): string {
   return `translate(${state.position.x},${state.position.y})`;
 }
 
+/** Whether the state is the selected one. */
+function isSelected(state: State, { selection }: GraphContext): boolean {
+  return selection?.type === 'state' && selection.id === state.id;
+}
+
 /** The class of the element of a state, with `sel` when it is selected. */
-function stateClass(base: string, state: State, { selection }: GraphContext): string {
-  return selection?.type === 'state' && selection.id === state.id ? `${base} sel` : base;
+function stateClass(base: string, state: State, context: GraphContext): string {
+  return isSelected(state, context) ? `${base} sel` : base;
 }
 
 /** The mouse handlers that select and drag a state. */
@@ -88,6 +93,9 @@ function Arrow({ edge, context }: { edge: Edge; context: GraphContext }) {
   );
 }
 
+/** The stroke of the circle of a selected Initial step: the one of the other selected nodes. */
+const SELECTED_STROKE = { stroke: '#5b7cfa', strokeWidth: 2.5 };
+
 function InitialStep({ state, context }: { state: State; context: GraphContext }) {
   const radius = INITIAL_SIZE / 2;
   return (
@@ -97,7 +105,7 @@ function InitialStep({ state, context }: { state: State; context: GraphContext }
       transform={translate(state)}
       {...stateHandlers(state, context)}
     >
-      <circle cx={radius} cy={radius} r={radius} fill={INITIAL_FILL} />
+      <circle cx={radius} cy={radius} r={radius} fill={INITIAL_FILL} {...(isSelected(state, context) ? SELECTED_STROKE : {})} />
     </g>
   );
 }

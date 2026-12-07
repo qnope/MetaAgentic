@@ -101,3 +101,101 @@ describe('DependencyGraph', () => {
     expect(onOpen).toHaveBeenCalledWith('development', 'tdd-bugfix');
   });
 });
+
+describe('DependencyGraph routes (B54)', () => {
+  // The remark: TDD-bugfix of Development is referenced by Triage (state "Fix") and by New workflow of Support
+  // (state "Sub-workflow"), whose box comes after Ticketing; TDD-bugfix, Triage and New workflow are first in
+  // their boxes, so that the three of them lie on one line.
+  const shared: DependencyGraphResult = {
+    nodes: [
+      graph.nodes[1],
+      graph.nodes[0],
+      graph.nodes[2],
+      { id: 'new-workflow', name: 'New workflow', workspace_id: 'support', workspace_name: 'Support' },
+    ],
+    edges: [
+      graph.edges[0],
+      {
+        from: { workspace: 'support', workflow: 'new-workflow' },
+        to: { workspace: 'development', workflow: 'tdd-bugfix' },
+        state: 'Sub-workflow',
+      },
+    ],
+  };
+
+  type Rect = { name: string; x: number; y: number; width: number; height: number };
+
+  function rectsOf(container: HTMLElement): Rect[] {
+    return Array.from(container.querySelectorAll('.node')).map((node) => {
+      const [, x, y] = /translate\(([-\d.]+),\s*([-\d.]+)\)/.exec(node.getAttribute('transform') ?? '') ?? [];
+      const body = node.querySelector('rect.body')!;
+      return {
+        name: node.querySelector('text.name')!.textContent ?? '',
+        x: Number(x),
+        y: Number(y),
+        width: Number(body.getAttribute('width')),
+        height: Number(body.getAttribute('height')),
+      };
+    });
+  }
+
+  /** Points along an SVG path of absolute M, L, Q and C commands. */
+  function pointsOf(d: string): { x: number; y: number }[] {
+    const points: { x: number; y: number }[] = [];
+    let current = { x: 0, y: 0 };
+    for (const [, command, args] of d.matchAll(/([MLQC])([^MLQC]*)/g)) {
+      const n = (args.match(/-?\d+(\.\d+)?/g) ?? []).map(Number);
+      const controls = [current];
+      for (let i = 0; i < n.length; i += 2) controls.push({ x: n[i], y: n[i + 1] });
+      if (command === 'M') {
+        current = controls[controls.length - 1];
+        continue;
+      }
+      for (let step = 1; step <= 40; step++) {
+        // De Casteljau on the control points of the segment.
+        let level = controls;
+        const t = step / 40;
+        while (level.length > 1) level = level.slice(1).map((p, i) => ({ x: level[i].x + (p.x - level[i].x) * t, y: level[i].y + (p.y - level[i].y) * t }));
+        points.push(level[0]);
+      }
+      current = controls[controls.length - 1];
+    }
+    return points;
+  }
+
+  const strictlyInside = (p: { x: number; y: number }, r: Rect) =>
+    p.x > r.x + 1 && p.x < r.x + r.width - 1 && p.y > r.y + 1 && p.y < r.y + r.height - 1;
+
+  it('draws each reference as an arrow that runs through no node other than its two ends', () => {
+    const { container } = render(<DependencyGraph graph={shared} open={null} onOpen={() => {}} />);
+    const rects = rectsOf(container);
+    const edges = Array.from(container.querySelectorAll('.edge'));
+    expect(edges.map((edge) => edge.querySelector('text')!.textContent)).toEqual(['Fix', 'Sub-workflow']);
+    const ends = [
+      ['Triage', 'TDD-bugfix'],
+      ['New workflow', 'TDD-bugfix'],
+    ];
+    edges.forEach((edge, i) => {
+      const crossed = rects.filter(
+        (rect) =>
+          !ends[i].includes(rect.name) &&
+          pointsOf(edge.querySelector('path.line')!.getAttribute('d')!).some((p) => strictlyInside(p, rect)),
+      );
+      expect(crossed.map((rect) => rect.name)).toEqual([]);
+    });
+  });
+
+  it('prints each label away from the text of every node', () => {
+    const { container } = render(<DependencyGraph graph={shared} open={null} onOpen={() => {}} />);
+    const rects = rectsOf(container);
+    for (const label of Array.from(container.querySelectorAll('.edge text'))) {
+      const x = Number(label.getAttribute('x'));
+      const y = Number(label.getAttribute('y'));
+      // A generous box around the 11 px text, centered on x, on the baseline y.
+      const half = ((label.textContent ?? '').length * 6.5) / 2;
+      const box = { left: x - half, right: x + half, top: y - 11, bottom: y + 3 };
+      const covered = rects.filter((r) => box.left < r.x + r.width && r.x < box.right && box.top < r.y + r.height && r.y < box.bottom);
+      expect(covered.map((r) => r.name)).toEqual([]);
+    }
+  });
+});

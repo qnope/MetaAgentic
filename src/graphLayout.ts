@@ -87,32 +87,52 @@ function transitionLabel(transition: Transition): string {
   return transition.cond ? `${transition.event} [${transition.cond}]` : transition.event;
 }
 
-/** The point where the line from the center of `rect` towards (dx, dy) leaves the rectangle grown by `pad`. */
-function clip(rect: Rect, dx: number, dy: number, pad: number): Point {
-  const hw = rect.width / 2 + pad;
-  const hh = rect.height / 2 + pad;
-  const t = Math.min(dx ? hw / Math.abs(dx) : Infinity, dy ? hh / Math.abs(dy) : Infinity);
-  return { x: rect.x + rect.width / 2 + dx * t, y: rect.y + rect.height / 2 + dy * t };
+/** The shape of an element that an arrow leaves or enters: a rectangle, or the circle of an Initial step. */
+export interface Shape extends Rect {
+  round?: boolean;
 }
 
-/** The curve from `a` to `b`, bent by `bend` px to the left of its direction, and the place of its label. */
-export function edgeGeom(a: Rect, b: Rect, bend: number): { d: string; lx: number; ly: number } {
-  const ax = a.x + a.width / 2;
-  const ay = a.y + a.height / 2;
-  const bx = b.x + b.width / 2;
-  const by = b.y + b.height / 2;
-  const dx = bx - ax;
-  const dy = by - ay;
+const centerOf = (shape: Shape): Point => ({ x: shape.x + shape.width / 2, y: shape.y + shape.height / 2 });
+
+/** The point where the line from the center of `shape` towards (dx, dy) leaves the shape grown by `pad`. */
+function clip(shape: Shape, dx: number, dy: number, pad: number): Point {
+  const center = centerOf(shape);
+  const t = shape.round
+    ? (shape.width / 2 + pad) / (Math.hypot(dx, dy) || 1)
+    : Math.min(
+        dx ? (shape.width / 2 + pad) / Math.abs(dx) : Infinity,
+        dy ? (shape.height / 2 + pad) / Math.abs(dy) : Infinity,
+      );
+  return { x: center.x + dx * t, y: center.y + dy * t };
+}
+
+/**
+ * The curve from `a` to `b`, bent by `bend` px to the left of its direction, and the place of its label. Its
+ * control point is the middle of the straight line between the two borders, moved by `bend`: it lies between
+ * the two shapes whatever their sizes, so that the curve leaves `a` and enters `b` through their borders.
+ */
+export function edgeGeom(a: Shape, b: Shape, bend: number): { d: string; lx: number; ly: number } {
+  const ca = centerOf(a);
+  const cb = centerOf(b);
+  const dx = cb.x - ca.x;
+  const dy = cb.y - ca.y;
   const length = Math.hypot(dx, dy) || 1;
-  const cx = (ax + bx) / 2 + (-dy / length) * bend;
-  const cy = (ay + by) / 2 + (dx / length) * bend;
-  const p0 = clip(a, cx - ax, cy - ay, 1);
-  const p2 = clip(b, cx - bx, cy - by, 5);
+  const leave = clip(a, dx, dy, 0);
+  const enter = clip(b, -dx, -dy, 0);
+  const cx = (leave.x + enter.x) / 2 + (-dy / length) * bend;
+  const cy = (leave.y + enter.y) / 2 + (dx / length) * bend;
+  const p0 = clip(a, cx - ca.x, cy - ca.y, 1);
+  const p2 = clip(b, cx - cb.x, cy - cb.y, 5);
   return {
     d: `M${p0.x},${p0.y} Q${cx},${cy} ${p2.x},${p2.y}`,
     lx: 0.25 * p0.x + 0.5 * cx + 0.25 * p2.x,
     ly: 0.25 * p0.y + 0.5 * cy + 0.25 * p2.y,
   };
+}
+
+/** The shape of the element of a state: the circle of an Initial step, else its rectangle. */
+function stateShape(state: State): Shape {
+  return { ...stateRect(state), round: state.kind === 'initial' };
 }
 
 /** One arrow per transition of a level whose target is in the level, curved when the reverse transition exists. */
@@ -128,7 +148,7 @@ export function levelEdges(level: State[]): Edge[] {
         {
           from: source.id,
           idx,
-          ...edgeGeom(stateRect(source), stateRect(target), reverse ? REVERSE_BEND : 0),
+          ...edgeGeom(stateShape(source), stateShape(target), reverse ? REVERSE_BEND : 0),
           label: initial ? '' : transitionLabel(transition),
           initial,
         },

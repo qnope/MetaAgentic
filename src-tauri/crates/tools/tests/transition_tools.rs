@@ -1,3 +1,5 @@
+mod common;
+
 use model::{State, StateKind, Store, Transition, Workflow};
 use tempfile::TempDir;
 use tools::ToolResult;
@@ -425,4 +427,45 @@ fn update_transition_of_the_initial_step_keeps_its_event_and_condition_empty() {
         || fixture.update("initial", 0, new_target(&write_test)),
         SAME_PARENT,
     );
+}
+
+#[test]
+fn update_transition_of_the_initial_step_places_it_left_of_its_new_first_step_clear_of_other_states()
+ {
+    let (fixture, planner, _) = Fixture::planner_and_developer();
+    fixture.added(StateKind::Agent, "Reviewer", None);
+    fixture.added(StateKind::Human, "Validation", None);
+
+    let initial = fixture.update("initial", 0, new_target(&planner)).unwrap();
+
+    let states = fixture.on_disk().states;
+    assert_eq!(common::misplaced_initial(&states), None);
+    assert_eq!(common::overlapping(&states), Vec::<(String, String)>::new());
+    let saved = find(&states, "initial").unwrap();
+    assert_eq!(initial, serde_json::to_value(saved).unwrap());
+}
+
+#[test]
+fn update_transition_of_the_initial_step_of_a_box_places_it_left_of_its_new_first_step() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let write_test = fixture.added(StateKind::Agent, "Write test", Some(&developer));
+    fixture.added(StateKind::Agent, "Red", Some(&write_test));
+    let write_code = fixture.added(StateKind::Agent, "Write code", Some(&developer));
+    fixture.added(StateKind::Tool, "Run tests", Some(&developer));
+    let box_initial = find(&fixture.on_disk().states, &developer)
+        .unwrap()
+        .children[0]
+        .id
+        .clone();
+
+    fixture
+        .update(&box_initial, 0, new_target(&write_code))
+        .unwrap();
+
+    let states = fixture.on_disk().states;
+    let developer = find(&states, &developer).unwrap();
+    assert_eq!(common::misplaced_initial(&developer.children), None);
+    assert!(common::inside_box(developer), "{:?}", developer.children);
+    assert_eq!(common::overlapping(&states), Vec::<(String, String)>::new());
 }
