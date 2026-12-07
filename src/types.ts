@@ -1,0 +1,92 @@
+// The TypeScript mirror of the JSON model of `src-tauri/crates/model/src/workflow.rs`.
+// Optional fields are null when absent.
+
+export interface Workspace {
+  id: string;
+  name: string;
+}
+
+export type Mode = 'sequential' | 'parallel';
+
+export interface WorkflowSettings {
+  /** The model given to each new agent or tool state. */
+  default_model: string;
+  max_iterations: number;
+  mode: Mode;
+}
+
+export type StateKind = 'initial' | 'agent' | 'tool' | 'human' | 'subworkflow' | 'final';
+
+export interface Position {
+  x: number;
+  y: number;
+}
+
+export interface Transition {
+  /** Empty for the transition of an Initial step. */
+  event: string;
+  /** The id of a sibling of the source state. */
+  target: string;
+  /** The guard condition, empty when there is none. */
+  cond: string;
+}
+
+/** A workflow of any workspace, by ids. */
+export interface WorkflowRef {
+  workspace: string;
+  workflow: string;
+}
+
+/** A step of a level. A state with children is a box that holds a level of its own. */
+export interface State {
+  /** Unique in the whole workflow, at every depth. */
+  id: string;
+  name: string;
+  kind: StateKind;
+  /** Relative to the box of the parent state, or to the canvas for the top level. */
+  position: Position;
+  model: string | null;
+  temperature: number | null;
+  tools: string[];
+  max_turns: number | null;
+  /** The system prompt. */
+  prompt: string;
+  subworkflow: WorkflowRef | null;
+  /** The outgoing transitions, each to a sibling. */
+  transitions: Transition[];
+  /** The level inside this state: its Initial step, its other states and its Final steps. */
+  children: State[];
+  collapsed: boolean;
+}
+
+export type Role = 'user' | 'assistant' | 'error';
+
+export interface Message {
+  role: Role;
+  text: string;
+}
+
+/** The root node of a graph of states. */
+export interface Workflow {
+  /** Stable slug: the name of its file, kept on a rename. */
+  id: string;
+  name: string;
+  /** Time of the last change, in milliseconds since the Unix epoch. */
+  updated: number;
+  settings: WorkflowSettings;
+  /** The states of the top level. */
+  states: State[];
+  messages: Message[];
+}
+
+/** The selected element: a state at any depth, a transition (its source state and index), or nothing. */
+export type Selection =
+  | { type: 'state'; id: string }
+  | { type: 'transition'; from: string; idx: number }
+  | null;
+
+/** The payload of the event `workflow-changed`. */
+export interface WorkflowChanged {
+  workspace: string;
+  workflow: string;
+}
