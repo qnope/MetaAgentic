@@ -17,6 +17,8 @@ export interface WorkflowGraphProps {
   onSelect?: (selection: Selection) => void;
   /** Called with the reference of a double-clicked sub-workflow node. */
   onOpen?: (ref: WorkflowRef) => void;
+  /** The ids of the collapsed states drawn expanded, unless toggled in the graph: e.g. the boxes that hold the selection. */
+  expanded?: string[];
 }
 
 /** The collapsed flags toggled in the graph, kept until the workflow is reloaded. */
@@ -37,12 +39,12 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 const ignore = () => {};
 
-/** The states with the toggled collapsed flags applied, at every depth. */
-function withToggled(states: State[], collapsed: Record<string, boolean>): State[] {
+/** The states with the toggled collapsed flags, then the expanded ids, applied at every depth. */
+function withToggled(states: State[], collapsed: Record<string, boolean>, expanded: Set<string>): State[] {
   return states.map((state) => ({
     ...state,
-    collapsed: collapsed[state.id] ?? state.collapsed,
-    children: withToggled(state.children, collapsed),
+    collapsed: collapsed[state.id] ?? (expanded.has(state.id) ? false : state.collapsed),
+    children: withToggled(state.children, collapsed, expanded),
   }));
 }
 
@@ -59,10 +61,11 @@ export function WorkflowGraph({
   selection = null,
   onSelect = ignore,
   onOpen = ignore,
+  expanded = [],
 }: WorkflowGraphProps) {
   const [toggled, setToggled] = useState<Toggled>({ workflow, collapsed: {} });
   const collapsed = toggled.workflow === workflow ? toggled.collapsed : {};
-  const states = withToggled(workflow.states, collapsed);
+  const states = withToggled(workflow.states, collapsed, new Set(expanded));
   const [placed, setPlaced] = useState<Placed | null>(null);
   const [banner, setBanner] = useState('');
   const svgRef = useRef<SVGSVGElement>(null);
