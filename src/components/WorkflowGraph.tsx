@@ -1,9 +1,12 @@
 // The SVG graph of a workflow: the top level, and the boxes of the states with children at every depth.
 import { useRef, useState } from 'react';
+import { BOX_HEADER, stateRect, type Size } from '../graphLayout';
+import { parentOf } from '../tree';
 import { callTool } from '../api';
 import type { Selection, State, Workflow, WorkflowRef } from '../types';
 import { Level, type GraphContext } from './StateBox';
 import { useGraphDrag, type DragOffset, type Drop } from './useGraphDrag';
+import { useWorkflowError } from './useWorkflowError';
 
 export interface WorkflowGraphProps {
   /** The id of the workspace of the workflow. */
@@ -48,6 +51,18 @@ function withToggled(states: State[], collapsed: Record<string, boolean>, expand
   }));
 }
 
+/** The space left right of and under the farthest states, in px. */
+const CANVAS_MARGIN = 40;
+
+/** The size of the canvas that holds every state of the top level, with their boxes. */
+function canvasSize(states: State[]): Size {
+  const rects = states.map(stateRect);
+  return {
+    width: Math.max(0, ...rects.map((rect) => rect.x + rect.width)) + CANVAS_MARGIN,
+    height: Math.max(0, ...rects.map((rect) => rect.y + rect.height)) + CANVAS_MARGIN,
+  };
+}
+
 const MARKERS: [id: string, color: string][] = [
   ['arr', '#4a5266'],
   ['arrS', '#5b7cfa'],
@@ -67,18 +82,21 @@ export function WorkflowGraph({
   const collapsed = toggled.workflow === workflow ? toggled.collapsed : {};
   const states = withToggled(workflow.states, collapsed, new Set(expanded));
   const [placed, setPlaced] = useState<Placed | null>(null);
-  const [banner, setBanner] = useState('');
+  const [banner, setBanner] = useWorkflowError(workflow);
   const svgRef = useRef<SVGSVGElement>(null);
 
   /** Saves a released drag: a new position in the level, or a new parent; puts the state back on a tool error. */
   const onDrop = ({ state, dx, dy, parent }: Drop) => {
-    const offset = { id: state.id, dx, dy };
+    // The highest place in its level: under the header of the box that holds it, or the top of the canvas.
+    const top = parentOf(workflow.states, state.id) ? BOX_HEADER : 0;
+    const position = { x: Math.max(0, state.position.x + dx), y: Math.max(top, state.position.y + dy) };
+    const offset = { id: state.id, dx: position.x - state.position.x, dy: position.y - state.position.y };
     setBanner('');
     setPlaced({ workflow, offset });
     const target = { workspace, workflow: workflow.id, state: state.id };
     const saved =
       parent === undefined
-        ? callTool('update_state', { ...target, position: { x: state.position.x + dx, y: state.position.y + dy } })
+        ? callTool('update_state', { ...target, position })
         : callTool('move_state', { ...target, parent });
     saved.catch((error: unknown) => {
       setPlaced((current) => (current?.offset === offset ? null : current));
@@ -99,6 +117,7 @@ export function WorkflowGraph({
       return { workflow, collapsed: flags };
     });
 
+  const canvas = canvasSize(states);
   const context: GraphContext = {
     workflowLabel,
     onToggle: (state, value) => {
@@ -121,7 +140,14 @@ export function WorkflowGraph({
           {banner}
         </div>
       )}
-      <svg className="workflow-graph" ref={svgRef} onMouseDown={drag.press} onClick={() => select(null)}>
+      <svg
+        className="workflow-graph"
+        ref={svgRef}
+        width={canvas.width}
+        height={canvas.height}
+        onMouseDown={drag.press}
+        onClick={() => select(null)}
+      >
       <defs>
         {MARKERS.map(([id, color]) => (
           <marker key={id} id={id} viewBox="0 0 10 10" refX={9} refY={5} markerWidth={7} markerHeight={7} orient="auto">

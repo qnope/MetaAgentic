@@ -1,5 +1,6 @@
 // The "Settings" tab of the panel: the settings of the workflow, or of the selected element.
-// Every change goes through a tool; a tool error is shown under its field, or as a banner on top.
+// Every change goes through a tool; a tool error is shown under its field, or next to its button, until a change
+// succeeds.
 import { useRef, useState } from 'react';
 import { callTool } from '../../api';
 import { findState } from '../../tree';
@@ -28,17 +29,13 @@ export interface SettingsTabProps {
   models: string[];
 }
 
-/** The key of the error shown as a banner at the top of the panel. */
-const BANNER = '';
-
 /** The tool calls of the settings forms and their errors, by field. */
 export interface PanelTools {
   /**
-   * Calls `tool` on the open workflow with `args`; resolves with true on success. An error is shown
-   * under `field` (as a banner for null) until its next call succeeds; only the latest call of a field
-   * sets its error.
+   * Calls `tool` on the open workflow with `args`; resolves with true on success. An error is shown under
+   * `field` (a field, or a button) until a call succeeds; only the latest call of a field sets its error.
    */
-  run: (field: string | null, tool: string, args: Record<string, unknown>) => Promise<boolean>;
+  run: (field: string, tool: string, args: Record<string, unknown>) => Promise<boolean>;
   /** The error of a field, or ''. */
   error: (field: string) => string;
   /** True when the field has an error. */
@@ -57,14 +54,8 @@ export function SettingsTab(props: SettingsTabProps) {
 
 function SettingsForm({ workspace, workflow, selection, onSelect, workspaces, models }: SettingsTabProps) {
   const tools = usePanelTools(workspace, workflow.id);
-  const banner = tools.error(BANNER);
 
-  return (
-    <div className="settings">
-      {banner && <div className="banner">{banner}</div>}
-      {settingsOf()}
-    </div>
-  );
+  return <div className="settings">{settingsOf()}</div>;
 
   function settingsOf() {
     if (selection === null) {
@@ -119,17 +110,19 @@ function usePanelTools(workspace: string, workflow: string): PanelTools {
     showError(field, message);
   }
 
-  async function run(field: string | null, tool: string, args: Record<string, unknown>) {
-    const key = field ?? BANNER;
-    const call = nextCall(key);
-    let message = '';
+  async function run(field: string, tool: string, args: Record<string, unknown>) {
+    const call = nextCall(field);
     try {
       await callTool(tool, { workspace, workflow, ...args });
     } catch (error) {
-      message = error instanceof Error ? error.message : String(error);
+      if (lastCall.current.get(field) === call) {
+        showError(field, error instanceof Error ? error.message : String(error));
+      }
+      return false;
     }
-    if (lastCall.current.get(key) === call) showError(key, message);
-    return message === '';
+    // The change went through: the errors of the former changes are gone.
+    setErrors({});
+    return true;
   }
 
   const error = (field: string) => errors[field] ?? '';

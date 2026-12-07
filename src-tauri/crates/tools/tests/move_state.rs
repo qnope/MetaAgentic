@@ -1,4 +1,6 @@
-use model::{State, StateKind, Store, Transition, Workflow};
+mod common;
+
+use model::{Position, State, StateKind, Store, Transition, Workflow};
 use tempfile::TempDir;
 use tools::ToolResult;
 use tools::levels::move_state;
@@ -327,4 +329,91 @@ fn write_test_moved_into_developer_then_back_to_the_top_level() {
 
     assert_eq!(fixture.state(&developer).children, vec![]);
     assert!(fixture.top_level_ids().contains(&write_test));
+}
+
+#[test]
+fn move_state_of_the_only_child_of_a_box_back_to_the_top_level_makes_its_parent_simple_again() {
+    let fixture = Fixture::new();
+    let (developer, write_test) = fixture.developer_box();
+
+    fixture.move_to(&write_test, None).unwrap();
+
+    let developer = fixture.state(&developer);
+    assert_eq!(developer.children, vec![]);
+    assert!(!developer.collapsed);
+    assert!(fixture.top_level_ids().contains(&write_test));
+}
+
+#[test]
+fn move_state_into_a_simple_agent_places_it_and_the_new_steps_inside_the_box_apart() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let write_test = fixture.added(StateKind::Agent, "Write test", None);
+    fixture.edit(|workflow| {
+        top_level_mut(workflow, &developer).position = Position { x: 300.0, y: 180.0 };
+        top_level_mut(workflow, &write_test).position = Position { x: 700.0, y: 500.0 };
+    });
+
+    fixture.move_to(&write_test, Some(&developer)).unwrap();
+
+    let developer_state = fixture.state(&developer);
+    assert!(
+        common::inside_box(&developer_state),
+        "{:?}",
+        developer_state.children
+    );
+    let moved = fixture.state(&write_test);
+    assert!(
+        moved.position.x < 300.0 && moved.position.y < 200.0,
+        "the moved state is placed near the top-left corner of the box, not at its old place: {:?}",
+        moved.position
+    );
+    assert_eq!(
+        common::overlapping(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
+}
+
+#[test]
+fn a_box_that_grows_over_its_siblings_pushes_them_aside() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let write_test = fixture.added(StateKind::Agent, "Write test", None);
+    let reviewer = fixture.added(StateKind::Agent, "Reviewer", None);
+    fixture.edit(|workflow| {
+        top_level_mut(workflow, &developer).position = Position { x: 300.0, y: 150.0 };
+        top_level_mut(workflow, "end").position = Position { x: 520.0, y: 180.0 };
+        top_level_mut(workflow, &reviewer).position = Position { x: 320.0, y: 240.0 };
+    });
+
+    fixture.move_to(&write_test, Some(&developer)).unwrap();
+    fixture.added(StateKind::Tool, "Run tests", Some(&developer));
+
+    assert_eq!(
+        fixture.state(&developer).position,
+        Position { x: 300.0, y: 150.0 }
+    );
+    assert_eq!(
+        common::overlapping(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
+}
+
+#[test]
+fn a_state_moved_out_of_a_box_is_placed_apart_from_the_states_of_its_new_level() {
+    let fixture = Fixture::new();
+    let (developer, write_test) = fixture.developer_box();
+    fixture.added(StateKind::Agent, "Write code", Some(&developer));
+    fixture.edit(|workflow| {
+        let children = &mut top_level_mut(workflow, &developer).children;
+        let write_code = children[3].id.clone();
+        children[0].transitions = vec![transition(&write_code, "")];
+    });
+
+    fixture.move_to(&write_test, None).unwrap();
+
+    assert_eq!(
+        common::overlapping(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
 }

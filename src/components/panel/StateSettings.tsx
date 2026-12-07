@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { KINDS } from '../../kinds';
 import { parentOf, siblingsOf } from '../../tree';
 import type { Selection, State, StateKind, Workflow } from '../../types';
-import { Field, ModelInput, SavedInput } from '../ModelInput';
+import { ButtonError, Field, ModelInput, SavedInput } from '../ModelInput';
 import { RichText } from '../RichText';
 import type { PanelTools, WorkspaceChoice } from './SettingsTab';
 
@@ -63,7 +63,7 @@ export function StateSettings({ workflow, state, onSelect, workspaces, models, t
   }
 
   async function deleteState() {
-    if (await tools.run(null, 'delete_state', { state: state.id })) onSelect(null);
+    if (await tools.run('delete', 'delete_state', { state: state.id })) onSelect(null);
   }
 
   return (
@@ -192,6 +192,7 @@ export function StateSettings({ workflow, state, onSelect, workspaces, models, t
         <button className="btn danger" onClick={() => void deleteState()}>
           Delete state
         </button>
+        <ButtonError message={tools.error('delete')} />
       </div>
     </div>
   );
@@ -253,7 +254,7 @@ function Transitions({ workflow, state, onSelect, tools }: TransitionsProps) {
 
   async function addTransition() {
     const index = state.transitions.length;
-    if (await tools.run(null, 'add_transition', { state: state.id, event: freeEvent(state), target })) {
+    if (await tools.run('transitions', 'add_transition', { state: state.id, event: freeEvent(state), target })) {
       onSelect({ type: 'transition', from: state.id, idx: index });
     }
   }
@@ -275,7 +276,7 @@ function Transitions({ workflow, state, onSelect, tools }: TransitionsProps) {
           <span
             className="x"
             title="Delete"
-            onClick={() => void tools.run(null, 'delete_transition', { state: state.id, index })}
+            onClick={() => void tools.run('transitions', 'delete_transition', { state: state.id, index })}
           >
             ×
           </span>
@@ -299,6 +300,7 @@ function Transitions({ workflow, state, onSelect, tools }: TransitionsProps) {
           Add a transition
         </button>
       </div>
+      <ButtonError message={tools.error('transitions')} />
     </div>
   );
 }

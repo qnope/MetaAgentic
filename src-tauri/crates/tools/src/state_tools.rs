@@ -5,15 +5,16 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::dependencies::check_cycle;
+use crate::layout::make_room;
 use crate::levels::{
-    self, FIRST_STEP, NEED_FINAL, NO_STATE, ONE_INITIAL, add_to_level, can_contain, cannot_contain,
-    changeable, first_step, free_id, is_last_final, remove_from_level,
+    self, NEED_FINAL, NO_STATE, ONE_INITIAL, add_to_level, can_contain, cannot_contain, changeable,
+    check_first_step, free_id, is_last_final, remove_from_level,
 };
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, required_name, same_name, to_json};
 
-/// Where a new state is placed when no position is given, relative to its level.
-const DEFAULT_POSITION: Position = Position { x: 240.0, y: 120.0 };
+/// The position of a new state before it is placed in its level.
+const UNPLACED: Position = Position { x: 0.0, y: 0.0 };
 
 /// The state that `add_state` creates.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -72,11 +73,11 @@ pub fn add_state(
             free_id(&workflow, name, &[]),
             name,
             new_state.kind,
-            new_state.position.unwrap_or(DEFAULT_POSITION),
+            UNPLACED,
         )
     };
     let added = to_json(&state)?;
-    add_to_level(&mut workflow, parent, state)?;
+    add_to_level(&mut workflow, parent, state, new_state.position)?;
     save(store, workspace_id, workflow)?;
     Ok(added)
 }
@@ -94,12 +95,12 @@ pub fn update_state(
     let parent = levels::parent_of(&workflow.states, state_id).ok_or(NO_STATE)?;
     let current = changeable(&workflow, state_id)?;
     let kind = changes.kind.unwrap_or(current.kind);
-    let name = changes.name.as_deref().unwrap_or(&current.name);
-    let name =
-        free_state_name(&workflow, name, kind, parent.as_deref(), Some(state_id))?.to_string();
     if kind != current.kind {
         check_kind_change(&workflow, current, kind, parent.as_deref())?;
     }
+    let name = changes.name.as_deref().unwrap_or(&current.name);
+    let name =
+        free_state_name(&workflow, name, kind, parent.as_deref(), Some(state_id))?.to_string();
     if let Some(target) = &changes.subworkflow {
         load_workflow(store, &target.workspace, &target.workflow)?;
     }
@@ -111,6 +112,9 @@ pub fn update_state(
         state.transitions.clear();
     }
     apply_settings(state, changes);
+    if let Some(parent_id) = parent.as_deref().filter(|_| changes.position.is_some()) {
+        make_room(&mut workflow, parent_id);
+    }
     let state = levels::find(&workflow.states, state_id).ok_or(NO_STATE)?;
     check_cycle(store, workspace_id, &workflow, state)?;
     let updated = to_json(state)?;
@@ -132,9 +136,7 @@ pub fn delete_state(
     if is_last_final(level, state_id) {
         return Err(NEED_FINAL.to_string());
     }
-    if first_step(level) == Some(state_id) {
-        return Err(FIRST_STEP.to_string());
-    }
+    check_first_step(level, parent.is_some(), state_id)?;
     remove_from_level(&mut workflow, parent.as_deref(), state_id)?;
     save(store, workspace_id, workflow)?;
     Ok(json!({"deleted": state_id}))

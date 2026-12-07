@@ -3,6 +3,7 @@
 //! or the error message shown to the user.
 
 pub mod dependencies;
+mod layout;
 pub mod levels;
 pub mod registry;
 pub mod state_tools;

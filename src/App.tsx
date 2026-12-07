@@ -10,6 +10,7 @@ import { Sidebar, type WorkspaceEntry } from './components/Sidebar';
 import StatusBar from './components/StatusBar';
 import Toolbar from './components/Toolbar';
 import { WorkflowGraph } from './components/WorkflowGraph';
+import { useWorkflowError } from './components/useWorkflowError';
 import { parentOf } from './tree';
 import type { Selection, State, Workflow, WorkflowRef } from './types';
 
@@ -38,10 +39,10 @@ export default function App() {
   const [selection, setSelection] = useState<Selection>(null);
   const [tab, setTab] = useState<PanelTab>('settings');
   const [view, setView] = useState<GraphView>('workflow');
-  const [graphBanner, setGraphBanner] = useState('');
   /** The id of the element to focus as soon as it is drawn. */
   const [focusId, setFocusId] = useState<string | null>(null);
   const openRef = useRef<WorkflowRef | null>(null);
+  const [graphBanner, setGraphBanner] = useWorkflowError(workflow);
 
   /** Loads the open workflow; closes it when it can no longer be loaded (e.g. deleted). */
   async function loadWorkflow() {
@@ -94,7 +95,6 @@ export default function App() {
     setSelection(null);
     setTab('settings');
     setView('workflow');
-    setGraphBanner('');
   }
 
   function openWorkflow(workspace: string, id: string) {
@@ -161,6 +161,7 @@ export default function App() {
             <Toolbar
               workspace={shown.ref.workspace}
               workflow={shown.workflow.id}
+              states={shown.workflow.states}
               onAdded={onAdded}
               onError={setGraphBanner}
             >

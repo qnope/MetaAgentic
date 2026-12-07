@@ -220,4 +220,51 @@ describe('WorkflowGraph drop into another box (B51)', () => {
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('A Final state cannot contain states.'));
     expect(element(container, 'developer').getAttribute('transform')).toBe('translate(200,40)');
   });
+
+  it('B61: clears the banner of a failed drop once the workflow is reloaded after a successful change', async () => {
+    vi.mocked(callTool).mockRejectedValue(new Error('A Final state cannot contain states.'));
+    const { container, rerender } = draw(developerWorkflow());
+    drag(header(container, 'developer'), [210, 50], [1210, 110]);
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('A Final state cannot contain states.'));
+
+    rerender(<WorkflowGraph workspace="dev" workflow={workflow(developerWorkflow())} />);
+
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('WorkflowGraph short drags', () => {
+  it('moves a box a little in its level instead of dropping it into a node hidden under the box', () => {
+    const { container } = draw([
+      state('init', 'initial', 20, 20, { transitions: [to('developer')] }),
+      state('hidden', 'agent', 150, 80, { name: 'Hidden' }),
+      state('developer', 'agent', 100, 40, {
+        name: 'Developer',
+        children: [
+          state('init-2', 'initial', 20, 60, { transitions: [to('write-test')] }),
+          state('write-test', 'agent', 60, 50, { name: 'Write test' }),
+          state('end-2', 'final', 260, 50, { name: 'End' }),
+        ],
+      }),
+      state('end', 'final', 800, 40, { name: 'End' }),
+    ]);
+
+    drag(header(container, 'developer'), [110, 50], [170, 100]);
+
+    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(callTool).toHaveBeenCalledWith('update_state', {
+      workspace: 'dev',
+      workflow: 'tdd',
+      state: 'developer',
+      position: { x: 160, y: 90 },
+    });
+  });
+
+  it('keeps a node dragged past the top-left corner of the canvas inside the canvas', () => {
+    const { container } = draw([state('a', 'agent', 100, 100), state('end', 'final', 600, 400)]);
+
+    drag(element(container, 'a'), [120, 120], [-200, 20]);
+
+    expect(callTool).toHaveBeenCalledWith('update_state', { workspace: 'dev', workflow: 'tdd', state: 'a', position: { x: 0, y: 0 } });
+  });
 });

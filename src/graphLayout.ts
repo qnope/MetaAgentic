@@ -68,6 +68,15 @@ export function shortName(name: string): string {
   return name.length > 17 ? `${name.slice(0, 16)}…` : name;
 }
 
+/** A generous width of a character of the 11 px texts of a node, so that a text cut to fit never overflows. */
+const SMALL_CHAR_WIDTH = 6.2;
+
+/** The text cut with "…" so that it fits in `width` px at 11 px. */
+export function fitText(text: string, width: number): string {
+  const max = Math.floor(width / SMALL_CHAR_WIDTH);
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
 /** The number of direct children, except the Initial and Final steps. */
 export function innerCount(state: State): number {
   return state.children.filter((child) => child.kind !== 'initial' && child.kind !== 'final').length;

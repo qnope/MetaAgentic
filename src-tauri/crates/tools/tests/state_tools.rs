@@ -1,3 +1,5 @@
+mod common;
+
 use model::{Position, State, StateKind, Store, Transition, Workflow};
 use tempfile::TempDir;
 use tools::ToolResult;
@@ -453,7 +455,8 @@ fn delete_state_of_the_last_final_step_is_refused() {
 #[test]
 fn delete_state_of_the_first_step_of_a_level_is_refused() {
     let fixture = Fixture::new();
-    let (_, write_test) = fixture.developer_box();
+    let (developer, write_test) = fixture.developer_box();
+    fixture.added(StateKind::Agent, "Write code", Some(&developer));
     fixture.added(StateKind::Final, "Failed", None);
     let before = fixture.file_text();
 
@@ -523,9 +526,9 @@ fn developer_box_built_then_deleted_with_its_subtree() {
         ["Initial", "Write test", "End"]
     );
     assert_eq!(children[0].transitions, vec![transition(&write_test, "")]);
+    let write_code = fixture.added(StateKind::Agent, "Write code", Some(&developer));
     assert_eq!(fixture.delete(&write_test), Err(FIRST_STEP.to_string()));
 
-    let write_code = fixture.added(StateKind::Agent, "Write code", Some(&developer));
     let reviewer = fixture.added(StateKind::Agent, "Reviewer", None);
     fixture.edit(|workflow| {
         top_level_mut(workflow, &reviewer).transitions = vec![transition(&developer, "rejected")];
@@ -539,4 +542,117 @@ fn developer_box_built_then_deleted_with_its_subtree() {
     assert!(find(&workflow.states, &write_code).is_none());
     assert_eq!(fixture.state(&reviewer).transitions, vec![]);
     assert_eq!(workflow.states[0].transitions, vec![transition("end", "")]);
+}
+
+#[test]
+fn delete_state_of_the_only_child_of_a_box_makes_it_simple_even_when_it_is_the_first_step() {
+    let fixture = Fixture::new();
+    let (developer, write_test) = fixture.developer_box();
+    fixture.update(&developer, collapse(true)).unwrap();
+
+    fixture.delete(&write_test).unwrap();
+
+    let developer = fixture.state(&developer);
+    assert_eq!(developer.children, vec![]);
+    assert!(!developer.collapsed);
+}
+
+#[test]
+fn update_state_of_the_last_final_step_named_like_a_final_of_another_level_gives_the_final_error() {
+    let fixture = Fixture::new();
+    let (developer, _) = fixture.developer_box();
+    let inner_end = fixture.state(&developer).children[2].clone();
+    assert_eq!(inner_end.name, "End");
+    let before = fixture.file_text();
+
+    assert_eq!(
+        fixture.update("end", kind_change(StateKind::Agent)),
+        Err(NEED_FINAL.to_string())
+    );
+    assert_eq!(
+        fixture.update(&inner_end.id, kind_change(StateKind::Agent)),
+        Err(NEED_FINAL.to_string())
+    );
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn add_state_without_a_position_places_each_new_state_on_a_free_spot() {
+    let fixture = Fixture::new();
+
+    fixture.added(StateKind::Agent, "New agent", None);
+    fixture.added(StateKind::Tool, "New tool", None);
+    fixture.added(StateKind::Human, "Validation", None);
+    fixture.added(StateKind::Subworkflow, "Sub-workflow", None);
+    fixture.added(StateKind::Final, "End 2", None);
+
+    assert_eq!(
+        common::overlapping(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
+}
+
+#[test]
+fn add_state_without_a_position_in_a_box_places_its_children_apart_under_the_header() {
+    let fixture = Fixture::new();
+    let (developer, _) = fixture.developer_box();
+
+    fixture.added(StateKind::Agent, "Write code", Some(&developer));
+    fixture.added(StateKind::Tool, "Run tests", Some(&developer));
+
+    let developer = fixture.state(&developer);
+    assert!(common::inside_box(&developer), "{:?}", developer.children);
+    assert_eq!(
+        common::overlapping(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
+}
+
+#[test]
+fn add_state_with_a_position_keeps_it() {
+    let fixture = Fixture::new();
+    let new_state = NewState {
+        kind: StateKind::Agent,
+        name: "Planner".to_string(),
+        parent: None,
+        position: Some(Position { x: 12.0, y: 34.0 }),
+    };
+
+    let added = add_state(
+        &fixture.store,
+        &fixture.workspace,
+        &fixture.workflow,
+        &new_state,
+    )
+    .unwrap();
+
+    assert_eq!(
+        fixture.state(added["id"].as_str().unwrap()).position,
+        Position { x: 12.0, y: 34.0 }
+    );
+}
+
+#[test]
+fn update_state_of_a_position_that_grows_a_box_pushes_aside_the_states_it_would_cover() {
+    let fixture = Fixture::new();
+    let (developer, write_test) = fixture.developer_box();
+    fixture.edit(|workflow| {
+        top_level_mut(workflow, &developer).position = Position { x: 100.0, y: 100.0 };
+        top_level_mut(workflow, "end").position = Position { x: 700.0, y: 120.0 };
+    });
+
+    let changes = StateChanges {
+        position: Some(Position { x: 600.0, y: 60.0 }),
+        ..StateChanges::default()
+    };
+    fixture.update(&write_test, changes).unwrap();
+
+    assert_eq!(
+        fixture.state(&write_test).position,
+        Position { x: 600.0, y: 60.0 }
+    );
+    assert_eq!(
+        common::overlapping(&fixture.on_disk().states),
+        Vec::<(String, String)>::new()
+    );
 }

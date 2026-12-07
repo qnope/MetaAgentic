@@ -146,11 +146,85 @@ describe('WorkflowGraph nodes', () => {
   it('draws the referenced "Workspace / Workflow" under the name of a sub-workflow state', () => {
     const { container } = draw(
       [state('fix', 'subworkflow', 0, 0, { name: 'Fix bug', subworkflow: { workspace: 'dev', workflow: 'tdd-bugfix' } })],
-      (ref) => (ref.workspace === 'dev' && ref.workflow === 'tdd-bugfix' ? 'Development / TDD-bugfix' : '?'),
+      (ref) => (ref.workspace === 'dev' && ref.workflow === 'tdd-bugfix' ? 'Dev / TDD-bugfix' : '?'),
     );
     const node = element(container, 'fix');
     expect(node.querySelector('text.name')!.textContent).toBe('↪ Fix bug');
-    expect(node.querySelector('text.sub')!.textContent).toBe('Development / TDD-bugfix');
+    expect(node.querySelector('text.sub')!.textContent).toBe('Dev / TDD-bugfix');
+  });
+});
+
+/** A generous width of a character of the 11 px texts of a node, in px. */
+const CHAR_WIDTH = 6.2;
+/** The x where the texts of a node start, and the space kept at its right border. */
+const TEXT_LEFT = 14;
+const TEXT_RIGHT = 8;
+
+/** Whether the text element, of `length` characters from its x, ends inside the node. */
+function fitsInNode(text: Element): boolean {
+  const length = text.textContent!.length;
+  return Number(text.getAttribute('x')) + length * CHAR_WIDTH <= NW - TEXT_RIGHT;
+}
+
+describe('WorkflowGraph texts inside the node (B45, B47)', () => {
+  it('cuts a long sub-workflow subtitle to fit in the node, with the whole text as a tooltip', () => {
+    const { container } = draw(
+      [state('fix', 'subworkflow', 0, 0, { name: 'Fix bug', subworkflow: { workspace: 'dev', workflow: 'tdd-development' } })],
+      () => 'Development / TDD-development',
+    );
+    const node = element(container, 'fix');
+    const sub = node.querySelector('text.sub')!;
+    expect(sub.textContent).toMatch(/^Development \/ .*…$/);
+    expect(Number(sub.getAttribute('x'))).toBe(TEXT_LEFT);
+    expect(fitsInNode(sub)).toBe(true);
+    expect(node.querySelector(':scope > title')!.textContent).toContain('Development / TDD-development');
+  });
+
+  it('draws the badge of a collapsed node on its own line under the model, every text inside the node', () => {
+    const { container } = draw([
+      state('write-test', 'agent', 100, 40, {
+        name: 'Write test',
+        model: 'claude-sonnet-5-5',
+        collapsed: true,
+        children: [
+          state('init-2', 'initial', 20, 60, { transitions: [to('red')] }),
+          state('red', 'agent', 60, 50, { name: 'Red' }),
+          state('end-2', 'final', 260, 50, { name: 'End' }),
+        ],
+      }),
+    ]);
+    const node = element(container, 'write-test');
+    const name = node.querySelector('text.name')!;
+    const sub = node.querySelector('text.sub')!;
+    const badge = node.querySelector('text.badge')!;
+    expect(sub.textContent).toBe('claude-sonnet-5-5');
+    expect(badge.textContent).toBe('▣ 1 states');
+    const line = (text: Element) => Number(text.getAttribute('y'));
+    expect(line(sub) - line(name)).toBeGreaterThanOrEqual(11);
+    expect(line(badge) - line(sub)).toBeGreaterThanOrEqual(11);
+    expect(line(badge)).toBeLessThanOrEqual(NH - 4);
+    expect(fitsInNode(sub)).toBe(true);
+    expect(fitsInNode(badge)).toBe(true);
+  });
+});
+
+describe('WorkflowGraph canvas', () => {
+  it('sizes the canvas to hold every state, so that the graph area scrolls to the farthest ones', () => {
+    const { container } = draw([
+      state('init', 'initial', 40, 100, { transitions: [to('reviewer')] }),
+      state('reviewer', 'agent', 100, 560, { name: 'Reviewer' }),
+      state('end', 'final', 900, 100, { name: 'End' }),
+    ]);
+    const svg = container.querySelector('svg.workflow-graph')!;
+    expect(Number(svg.getAttribute('width'))).toBeGreaterThanOrEqual(900 + NW);
+    expect(Number(svg.getAttribute('height'))).toBeGreaterThanOrEqual(560 + NH);
+  });
+
+  it('sizes the canvas to hold the boxes with their content', () => {
+    const { container } = draw(developerWorkflow());
+    const svg = container.querySelector('svg.workflow-graph')!;
+    expect(Number(svg.getAttribute('width'))).toBeGreaterThanOrEqual(1200 + NW);
+    expect(Number(svg.getAttribute('height'))).toBeGreaterThanOrEqual(40 + 450 + NH + BOX_MARGIN);
   });
 });
 

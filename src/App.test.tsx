@@ -204,4 +204,19 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Workflow' })).toHaveAttribute('aria-pressed', 'true');
     expect(container.querySelector('.graph svg.workflow-graph')).not.toBeNull();
   });
+
+  it('B61: clears the banner of a failed "+ Agent" once the workflow is reloaded after a successful change', async () => {
+    const { user, container } = await openMain();
+    await waitFor(() => expect(onWorkflowChangedMock).toHaveBeenCalled());
+    const answer = callToolMock.getMockImplementation()!;
+    callToolMock.mockImplementation((name: string, args: Record<string, unknown>) =>
+      name === 'add_state' ? Promise.reject(new Error('A state named "New agent" already exists.')) : answer(name, args),
+    );
+    await user.click(screen.getByRole('button', { name: '+ Agent' }));
+    await waitFor(() => expect(container.querySelector('.graph > .banner')).toHaveTextContent('already exists'));
+
+    await act(async () => emitChanged({ workspace: 'ws', workflow: 'main' }));
+
+    await waitFor(() => expect(container.querySelector('.graph > .banner')).toBeNull());
+  });
 });

@@ -56,7 +56,8 @@ body { margin: 0; background: #0b0d12; font: 13px/1.45 -apple-system, BlinkMacSy
 .toolbar .status { margin-left: auto; color: #7d8597; font-size: 12px; }
 .graph { flex: 1; position: relative; min-height: 0; overflow: auto; background: #12151c; background-image: radial-gradient(#232836 1px, transparent 1px); background-size: 18px 18px; }
 .graph svg { display: block; user-select: none; }
-.graph svg.workflow-graph { width: 100%; height: 100%; }
+/* Sized to its states, at least the graph area, which scrolls to the farthest ones. */
+.graph svg.workflow-graph { min-width: 100%; min-height: 100%; }
 .graph .empty-g { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: #6c7488; pointer-events: none; }
 .node { cursor: grab; }
 .node rect.body { fill: #1a1f2b; stroke: #343b4c; stroke-width: 1.5; }
@@ -146,5 +147,5 @@ input.rename:focus { outline: none; }
 
 /* Panel bodies. */
 .settings { display: flex; flex-direction: column; }
-.actions { display: flex; gap: 8px; margin-top: 12px; }
+.actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .panel-b .chip { margin: 1px 2px; }

@@ -1,6 +1,6 @@
 // The SVG of one level of a workflow graph: its arrows, its nodes, and its boxes with their own level inside.
 import type { MouseEvent } from 'react';
-import { BOX_HEADER, INITIAL_SIZE, NH, NW, innerCount, isBox, levelEdges, shortName, stateSize, type Edge } from '../graphLayout';
+import { BOX_HEADER, INITIAL_SIZE, NH, NW, fitText, innerCount, isBox, levelEdges, shortName, stateSize, type Edge } from '../graphLayout';
 import { KINDS } from '../kinds';
 import type { Selection, State, WorkflowRef } from '../types';
 import type { DragOffset } from './useGraphDrag';
@@ -102,10 +102,23 @@ function InitialStep({ state, context }: { state: State; context: GraphContext }
   );
 }
 
-/** A 150×54 node; a collapsed state with children also shows the badge of its inner states and the ▸ toggle. */
+/** The x where the texts of a node start, and the space they keep from its right border. */
+const TEXT_LEFT = 14;
+const TEXT_RIGHT = 8;
+
+/** The baselines of the name, the subtitle and the badge: a collapsed state needs a third line for its badge. */
+const NODE_LINES = { name: 23, sub: 41 };
+const COLLAPSED_LINES = { name: 20, sub: 35, badge: 48 };
+
+/**
+ * A 150×54 node: the name, then the subtitle cut to fit, with both whole in its tooltip. A collapsed state with
+ * children also shows the badge of its inner states on a third line and the ▸ toggle.
+ */
 function Node({ state, context }: { state: State; context: GraphContext }) {
   const kind = KINDS[state.kind];
   const collapsed = state.children.length > 0;
+  const lines = collapsed ? COLLAPSED_LINES : NODE_LINES;
+  const sub = subtitle(state, context);
   return (
     <g
       className={stateClass('node', state, context)}
@@ -114,20 +127,21 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
       {...stateHandlers(state, context)}
       onDoubleClick={() => state.subworkflow && context.onOpen(state.subworkflow)}
     >
+      <title>{`${state.name}\n${sub}`}</title>
       <rect className="body" width={NW} height={NH} rx={10} />
       {state.kind === 'final' && (
         <rect x={4} y={4} width={NW - 8} height={NH - 8} rx={7} fill="none" stroke={FINAL_BORDER} strokeWidth={1.2} />
       )}
       <rect x={0} y={10} width={3} height={NH - 20} rx={1.5} fill={kind.color} />
-      <text className="name" x={14} y={23}>
+      <text className="name" x={TEXT_LEFT} y={lines.name}>
         <tspan fill={kind.color}>{kind.icon}</tspan> {shortName(state.name)}
       </text>
-      <text className="sub" x={14} y={41}>
-        {subtitle(state, context)}
+      <text className="sub" x={TEXT_LEFT} y={lines.sub}>
+        {fitText(sub, NW - TEXT_LEFT - TEXT_RIGHT)}
       </text>
       {collapsed && (
         <>
-          <text className="badge" x={NW - 10} y={41} textAnchor="end" fill={kind.color} fontSize={11}>
+          <text className="badge" x={TEXT_LEFT} y={COLLAPSED_LINES.badge} fill={kind.color} fontSize={10}>
             ▣ {innerCount(state)} states
           </text>
           <text className="toggle" x={NW - 18} y={21} fill="#9aa2b4" cursor="pointer" onClick={() => context.onToggle(state, false)}>

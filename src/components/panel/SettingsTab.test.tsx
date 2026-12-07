@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Selection, State, StateKind, Workflow } from '../../types';
@@ -106,7 +106,7 @@ describe('SettingsTab with no selection', () => {
     const name = screen.getByLabelText('Workflow name');
 
     await userEvent.clear(name);
-    await userEvent.type(name, 'X');
+    await userEvent.type(name, 'X{Enter}');
 
     expect(callTool).toHaveBeenCalledTimes(1);
     expect(callTool).toHaveBeenCalledWith('rename_workflow', { ...ids, name: 'X' });
@@ -117,6 +117,7 @@ describe('SettingsTab with no selection', () => {
     const name = screen.getByLabelText('Workflow name');
 
     await userEvent.clear(name);
+    await userEvent.keyboard('{Enter}');
 
     expect(name).toHaveClass('bad');
     expect(within(name.closest('.field') as HTMLElement).getByText('The workflow name is required.')).toBeInTheDocument();
@@ -128,10 +129,11 @@ describe('SettingsTab with no selection', () => {
 
     const model = screen.getByLabelText('Default model');
     await userEvent.clear(model);
-    await userEvent.type(model, 'gpt-5');
+    await userEvent.type(model, 'gpt-5{Enter}');
     expect(callTool).toHaveBeenLastCalledWith('update_workflow_settings', { ...ids, default_model: 'gpt-5' });
 
     fireEvent.change(screen.getByLabelText('Max iterations'), { target: { value: '20' } });
+    fireEvent.blur(screen.getByLabelText('Max iterations'));
     expect(callTool).toHaveBeenLastCalledWith('update_workflow_settings', { ...ids, max_iterations: 20 });
 
     await userEvent.selectOptions(screen.getByLabelText('Mode'), 'Parallel');
@@ -163,7 +165,7 @@ describe('SettingsTab with a selected agent', () => {
 
     const name = screen.getByLabelText('Name');
     await userEvent.clear(name);
-    await userEvent.type(name, 'Critic');
+    await userEvent.type(name, 'Critic{Enter}');
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, name: 'Critic' });
 
     await userEvent.selectOptions(screen.getByLabelText('Kind'), '⚙ Tool');
@@ -171,10 +173,11 @@ describe('SettingsTab with a selected agent', () => {
 
     const model = screen.getByLabelText('Model');
     await userEvent.clear(model);
-    await userEvent.type(model, 'gpt-5');
+    await userEvent.type(model, 'gpt-5{Enter}');
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, model: 'gpt-5' });
 
     fireEvent.change(screen.getByLabelText('Temperature'), { target: { value: '0.5' } });
+    fireEvent.blur(screen.getByLabelText('Temperature'));
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, temperature: 0.5 });
 
     await userEvent.click(screen.getByRole('checkbox', { name: 'Bash' }));
@@ -184,6 +187,7 @@ describe('SettingsTab with a selected agent', () => {
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, tools: [] });
 
     fireEvent.change(screen.getByLabelText('Max turns'), { target: { value: '12' } });
+    fireEvent.blur(screen.getByLabelText('Max turns'));
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, max_turns: 12 });
   });
 
@@ -309,7 +313,7 @@ describe('SettingsTab errors', () => {
     const name = screen.getByLabelText('Name');
 
     await userEvent.clear(name);
-    await userEvent.type(name, 'Planner');
+    await userEvent.type(name, 'Planner{Enter}');
 
     const field = name.closest('.field') as HTMLElement;
     expect(await within(field).findByText('A state named "Planner" already exists.')).toBeInTheDocument();
@@ -317,17 +321,73 @@ describe('SettingsTab errors', () => {
     expect(name).toHaveValue('Planner');
   });
 
-  it('shows a tool error of a button as a banner at the top of the panel', async () => {
+  it('shows a tool error of "Delete state" next to the button', async () => {
     const message = 'This is the first step of its level. Point the Initial step to another step first.';
     callTool.mockRejectedValue(new Error(message));
-    const { container } = renderTab({ type: 'state', id: 'reviewer' });
+    renderTab({ type: 'state', id: 'reviewer' });
+    const button = screen.getByRole('button', { name: 'Delete state' });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Delete state' }));
+    await userEvent.click(button);
 
-    const banner = await screen.findByText(message);
-    expect(banner).toHaveClass('banner');
-    expect(container.firstElementChild?.firstElementChild).toBe(banner);
+    expect(await within(button.parentElement as HTMLElement).findByText(message)).toHaveClass('err');
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('shows a tool error of "Add a transition" next to the button', async () => {
+    const message = 'The state "Reviewer" already has a transition "new.event".';
+    callTool.mockRejectedValue(new Error(message));
+    renderTab({ type: 'state', id: 'reviewer' });
+    const button = screen.getByRole('button', { name: 'Add a transition' });
+
+    await userEvent.click(button);
+
+    expect(await within(button.closest('.trs') as HTMLElement).findByText(message)).toHaveClass('err');
+  });
+
+  it('saves the name only when it is committed: Enter or leaving the field, not each key', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+    const name = screen.getByLabelText('Name');
+
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Critic');
+    expect(callTool).not.toHaveBeenCalled();
+
+    await userEvent.tab();
+    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(callTool).toHaveBeenCalledWith('update_state', { ...ids, state: 'reviewer', name: 'Critic' });
+  });
+
+  it('T14 A1: typing a taken name saves no intermediate name, and the refused name saves nothing', async () => {
+    callTool.mockImplementation(async (_tool: string, args: { name?: string }) => {
+      if (args.name === 'Planner') throw new Error('A state named "Planner" already exists.');
+    });
+    renderTab({ type: 'state', id: 'reviewer' });
+    const name = screen.getByLabelText('Name');
+
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Planner{Enter}');
+    await userEvent.tab();
+
+    expect(await screen.findByText('A state named "Planner" already exists.')).toBeInTheDocument();
+    expect(callTool.mock.calls.map(([, args]) => args.name)).toEqual(['Planner']);
+    expect(name).toHaveClass('bad');
+  });
+
+  it('B61: a successful change clears the error of a refused field, which shows the saved value again', async () => {
+    callTool.mockImplementation(async (_tool: string, args: { name?: string }) => {
+      if (args.name === 'Planner') throw new Error('A state named "Planner" already exists.');
+    });
+    renderTab({ type: 'state', id: 'reviewer' });
+    const name = screen.getByLabelText('Name');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Planner{Enter}');
+    expect(await screen.findByText('A state named "Planner" already exists.')).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText('Kind'), '⚙ Tool');
+
+    await waitFor(() => expect(screen.queryByText('A state named "Planner" already exists.')).toBeNull());
+    expect(name).not.toHaveClass('bad');
+    expect(name).toHaveValue('Reviewer');
   });
 
   it('A1: a taken name turns red, the parent moves the state and any model text is saved', async () => {
@@ -338,7 +398,7 @@ describe('SettingsTab errors', () => {
 
     const name = screen.getByLabelText('Name');
     await userEvent.clear(name);
-    await userEvent.type(name, 'Planner');
+    await userEvent.type(name, 'Planner{Enter}');
     expect(await screen.findByText('A state named "Planner" already exists.')).toBeInTheDocument();
     expect(name).toHaveClass('bad');
 
@@ -347,7 +407,7 @@ describe('SettingsTab errors', () => {
 
     const model = screen.getByLabelText('Model');
     await userEvent.clear(model);
-    await userEvent.type(model, 'llama3');
+    await userEvent.type(model, 'llama3{Enter}');
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'lint', model: 'llama3' });
   });
 });

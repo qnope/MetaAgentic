@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Selection, State, StateKind, Workflow } from '../../types';
@@ -132,12 +132,12 @@ describe('SettingsTab with a selected transition', () => {
 
     const event = screen.getByLabelText('Event');
     await userEvent.clear(event);
-    await userEvent.type(event, 'x');
+    await userEvent.type(event, 'x{Enter}');
     expect(callTool).toHaveBeenLastCalledWith('update_transition', { ...transition, event: 'x' });
 
     const cond = screen.getByLabelText('Condition');
     await userEvent.clear(cond);
-    await userEvent.type(cond, 'y');
+    await userEvent.type(cond, 'y{Enter}');
     expect(callTool).toHaveBeenLastCalledWith('update_transition', { ...transition, cond: 'y' });
 
     await userEvent.selectOptions(screen.getByLabelText('Target'), 'Write code');
@@ -153,14 +153,35 @@ describe('SettingsTab with a selected transition', () => {
     expect(onSelect).toHaveBeenCalledWith({ type: 'state', id: 'test' });
   });
 
-  it('shows a delete_transition error as a banner and keeps the selection', async () => {
+  it('shows a delete_transition error next to the button and keeps the selection', async () => {
     callTool.mockRejectedValue(new Error('The Initial step has exactly one transition.'));
     renderTab(testsOk);
+    const button = screen.getByRole('button', { name: 'Delete transition' });
 
-    await userEvent.click(screen.getByRole('button', { name: 'Delete transition' }));
+    await userEvent.click(button);
 
-    expect(await screen.findByText('The Initial step has exactly one transition.')).toHaveClass('banner');
+    const error = await within(button.parentElement as HTMLElement).findByText('The Initial step has exactly one transition.');
+    expect(error).toHaveClass('err');
     expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('B61: clears "The event is required." under the event field after a successful condition change', async () => {
+    callTool.mockImplementation(async (_tool: string, args: { event?: string }) => {
+      if (args.event === '') throw new Error('The event is required.');
+    });
+    renderTab(testsOk);
+    const event = screen.getByLabelText('Event');
+    await userEvent.clear(event);
+    await userEvent.keyboard('{Enter}');
+    expect(await screen.findByText('The event is required.')).toBeInTheDocument();
+
+    const cond = screen.getByLabelText('Condition');
+    await userEvent.clear(cond);
+    await userEvent.type(cond, 'exit_code == 1{Enter}');
+
+    await waitFor(() => expect(screen.queryByText('The event is required.')).toBeNull());
+    expect(event).not.toHaveClass('bad');
+    expect(event).toHaveValue('tests.ok');
   });
 
   it('shows only the target select for the transition of an Initial step', async () => {
@@ -183,6 +204,7 @@ describe('SettingsTab with a selected transition', () => {
     const event = screen.getByLabelText('Event');
 
     await userEvent.clear(event);
+    await userEvent.keyboard('{Enter}');
 
     expect(callTool).toHaveBeenCalledWith('update_transition', { ...ids, state: 'test', index: 1, event: '' });
     const field = event.closest('.field') as HTMLElement;
@@ -203,6 +225,7 @@ describe('T17 acceptance', () => {
     renderTab({ type: 'transition', from: 'test', idx: 1 });
     const event = screen.getByLabelText('Event');
     await userEvent.clear(event);
+    await userEvent.keyboard('{Enter}');
 
     expect(await within(event.closest('.field') as HTMLElement).findByText('The event is required.')).toBeInTheDocument();
     expect(event).toHaveClass('bad');

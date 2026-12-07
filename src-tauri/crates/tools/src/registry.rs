@@ -278,7 +278,7 @@ fn add_state_schema() -> Value {
             "kind": kind("The kind of the new state; a level has exactly one Initial step, already there.", &NEW_KINDS),
             "name": text("The name of the new state, unique in the workflow in any case (Final steps of different levels may share one)."),
             "parent": text("The id of the state that holds the new one; the top level when missing."),
-            "position": position("The position of the new state, relative to the box of its parent."),
+            "position": position("The position of the new state, relative to the box of its parent; a free spot of the level when missing."),
         })),
         &["workspace", "workflow", "kind", "name"],
     )

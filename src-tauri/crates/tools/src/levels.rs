@@ -3,6 +3,7 @@
 
 use model::{Position, State, StateKind, Store, Transition, Workflow};
 
+use crate::layout::{BOX_INITIAL, free_spot, make_room};
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, to_json, unique_slug};
 
@@ -119,12 +120,29 @@ pub(crate) fn changeable<'a>(workflow: &'a Workflow, id: &str) -> Result<&'a Sta
 }
 
 /// The target of the transition of the Initial step of the level.
-pub(crate) fn first_step(level: &[State]) -> Option<&str> {
+fn first_step(level: &[State]) -> Option<&str> {
     level
         .iter()
         .find(|state| state.kind == StateKind::Initial)
         .and_then(|initial| initial.transitions.first())
         .map(|transition| transition.target.as_str())
+}
+
+/// The error of taking the first step `id` out of its level, unless the level is inside a state (`inside_state`)
+/// and `id` is its last state other than its Initial and Final steps: the whole level then goes with it.
+pub(crate) fn check_first_step(
+    level: &[State],
+    inside_state: bool,
+    id: &str,
+) -> Result<(), String> {
+    let last_inner_state = inside_state
+        && level.iter().all(|state| {
+            state.id == id || matches!(state.kind, StateKind::Initial | StateKind::Final)
+        });
+    if first_step(level) == Some(id) && !last_inner_state {
+        return Err(FIRST_STEP.to_string());
+    }
+    Ok(())
 }
 
 /// Whether `id` is the only Final step of its level.
@@ -140,12 +158,14 @@ pub(crate) fn free_id(workflow: &Workflow, name: &str, reserved: &[&str]) -> Str
     })
 }
 
-/// Adds `state` to the level under `parent`. A state that gets its first child gets an Initial step that
-/// targets this child and a Final step "End" too.
+/// Adds `state` to the level under `parent`, at `position`, or on a free spot of the level when `None`. A state
+/// that gets its first child gets an Initial step that targets this child and a Final step "End" too; a box
+/// that grows pushes aside the states it would cover.
 pub(crate) fn add_to_level(
     workflow: &mut Workflow,
     parent: Option<&str>,
     state: State,
+    position: Option<Position>,
 ) -> Result<(), String> {
     let opens_level = level(workflow, parent).ok_or(NO_STATE)?.is_empty() && parent.is_some();
     let steps = opens_level.then(|| {
@@ -159,29 +179,33 @@ pub(crate) fn add_to_level(
                 target: state.id.clone(),
                 cond: String::new(),
             }],
-            ..step(
-                initial_id,
-                "Initial",
-                StateKind::Initial,
-                Position { x: 20.0, y: 60.0 },
-            )
+            ..step(initial_id, "Initial", StateKind::Initial, BOX_INITIAL)
         };
         (
             initial,
-            step(
-                end_id,
-                END_NAME,
-                StateKind::Final,
-                Position { x: 400.0, y: 60.0 },
-            ),
+            step(end_id, END_NAME, StateKind::Final, BOX_INITIAL),
         )
     });
     let level = level_mut(workflow, parent).ok_or(NO_STATE)?;
+    let top_level = parent.is_none();
     match steps {
-        Some((initial, end)) => level.extend([initial, state, end]),
-        None => level.push(state),
+        Some((initial, end)) => {
+            level.push(initial);
+            place(level, state, position, top_level);
+            place(level, end, None, top_level);
+        }
+        None => place(level, state, position, top_level),
+    }
+    if let Some(parent_id) = parent {
+        make_room(workflow, parent_id);
     }
     Ok(())
+}
+
+/// Adds `state` to `level` at `position`, or on a free spot of the level when `None`.
+fn place(level: &mut Vec<State>, mut state: State, position: Option<Position>, top_level: bool) {
+    state.position = position.unwrap_or_else(|| free_spot(level.iter(), &state, top_level));
+    level.push(state);
 }
 
 /// The ids of `state` and of every state under it.
@@ -221,13 +245,11 @@ pub fn move_state(
     if is_last_final(former_level, state_id) {
         return Err(NEED_FINAL.to_string());
     }
-    if first_step(former_level) == Some(state_id) {
-        return Err(FIRST_STEP.to_string());
-    }
+    check_first_step(former_level, former_parent.is_some(), state_id)?;
 
     let state = detach(&mut workflow, former_parent.as_deref(), state_id)?;
-    let result = to_json(&state)?;
-    add_to_level(&mut workflow, parent, state)?;
+    add_to_level(&mut workflow, parent, state, None)?;
+    let result = to_json(find(&workflow.states, state_id).ok_or(NO_STATE)?)?;
     save(store, workspace_id, workflow)?;
     Ok(result)
 }

@@ -11,9 +11,31 @@ const ADDABLE: { kind: StateKind; label: string; name: string }[] = [
   { kind: 'final', label: '+ Final', name: 'End' },
 ];
 
+/** Every state at every depth, with whether it is at the top level. */
+function allStates(states: State[], topLevel = true): { state: State; topLevel: boolean }[] {
+  return states.flatMap((state) => [{ state, topLevel }, ...allStates(state.children, false)]);
+}
+
+/**
+ * The first name "<base>", "<base> 2", ... that no state of the workflow takes in any case, for a new state of
+ * the top level; Final steps of different levels may share a name.
+ */
+export function freeName(states: State[], base: string, kind: StateKind): string {
+  const taken = new Set(
+    allStates(states)
+      .filter(({ state, topLevel }) => !(kind === 'final' && state.kind === 'final' && !topLevel))
+      .map(({ state }) => state.name.toLowerCase()),
+  );
+  let name = base;
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+  return name;
+}
+
 interface ToolbarProps {
   workspace: string;
   workflow: string;
+  /** The states of the workflow (its top level, holding the others), whose names the new states must not take. */
+  states: State[];
   /** Called with the id of the new state, to select it and focus its name field. */
   onAdded: (id: string) => void;
   /** Called with the message of a failed `add_state`. */
@@ -22,11 +44,11 @@ interface ToolbarProps {
   children?: ReactNode;
 }
 
-/** The toolbar of the graph column: one button per kind of state, each adds a state at the top level. */
-export default function Toolbar({ workspace, workflow, onAdded, onError, children }: ToolbarProps) {
+/** The toolbar of the graph column: one button per kind of state, each adds a state at the top level, on a free spot. */
+export default function Toolbar({ workspace, workflow, states, onAdded, onError, children }: ToolbarProps) {
   async function add(kind: StateKind, name: string) {
     try {
-      const state = await callTool<State>('add_state', { workspace, workflow, kind, name });
+      const state = await callTool<State>('add_state', { workspace, workflow, kind, name: freeName(states, name, kind) });
       onAdded(state.id);
     } catch (error) {
       onError?.(error instanceof Error ? error.message : String(error));

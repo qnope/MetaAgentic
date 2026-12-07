@@ -46,6 +46,14 @@ export function stateAt(states: State[], point: Point, excluded: string, origin:
   return null;
 }
 
+/** The canvas place of the top-left corner of the level that holds the state `id`. */
+function levelOrigin(states: State[], id: string): Point {
+  const parent = parentOf(states, id);
+  if (!parent) return ORIGIN;
+  const origin = levelOrigin(states, parent.id);
+  return { x: origin.x + parent.position.x, y: origin.y + parent.position.y };
+}
+
 interface Pressed {
   state: State;
   start: Point;
@@ -83,8 +91,10 @@ export function useGraphDrag(states: State[], svgRef: RefObject<SVGSVGElement | 
       const canvas = svgRef.current?.getBoundingClientRect() ?? { left: 0, top: 0 };
       const point = { x: event.clientX - canvas.left, y: event.clientY - canvas.top };
       const { states: current, onDrop: drop } = latest.current;
-      const target = stateAt(current, point, pressed.state.id)?.id ?? null;
       const parent = parentOf(current, pressed.state.id)?.id ?? null;
+      // Released over its own place, the state only moved a little: what lies under that place was hidden by it.
+      const overItsPlace = contains(pressed.state, levelOrigin(current, pressed.state.id), point);
+      const target = overItsPlace ? parent : (stateAt(current, point, pressed.state.id)?.id ?? null);
       drop({ state: pressed.state, ...delta(event), parent: target === parent ? undefined : target });
     };
 

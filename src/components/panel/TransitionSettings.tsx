@@ -2,7 +2,7 @@
 // only the target for the transition of an Initial step.
 import { siblingsOf } from '../../tree';
 import type { Selection, State, Workflow } from '../../types';
-import { Field, SavedInput } from '../ModelInput';
+import { ButtonError, Field, SavedInput } from '../ModelInput';
 import { RichText } from '../RichText';
 import type { PanelTools } from './SettingsTab';
 
@@ -26,7 +26,7 @@ export function TransitionSettings({ workflow, source, index, onSelect, tools }:
   if (source.kind === 'initial') return <div className="grid">{target}</div>;
 
   async function deleteTransition() {
-    if (await tools.run(null, 'delete_transition', { state: source.id, index })) {
+    if (await tools.run('delete', 'delete_transition', { state: source.id, index })) {
       onSelect({ type: 'state', id: source.id });
     }
   }
@@ -66,6 +66,7 @@ export function TransitionSettings({ workflow, source, index, onSelect, tools }:
         <button className="btn danger" onClick={() => void deleteTransition()}>
           Delete transition
         </button>
+        <ButtonError message={tools.error('delete')} />
       </div>
     </div>
   );

@@ -21,8 +21,11 @@ describe('ModelInput', () => {
 
     await userEvent.clear(input);
     await userEvent.type(input, 'llama3');
+    expect(onSave).not.toHaveBeenCalled();
+    await userEvent.tab();
 
     expect(input).toHaveValue('llama3');
+    expect(onSave).toHaveBeenCalledTimes(1);
     expect(onSave).toHaveBeenLastCalledWith('llama3');
   });
 });
