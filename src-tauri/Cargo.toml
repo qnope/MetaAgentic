@@ -16,3 +16,22 @@ description = "Desktop app to build agentic workflows by chatting and with a vis
 version.workspace = true
 edition.workspace = true
 publish = false
+
+[lib]
+name = "metaagentic_lib"
+path = "src/lib.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+agent = { path = "crates/agent" }
+model = { path = "crates/model" }
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tools = { path = "crates/tools" }
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+tempfile.workspace = true
