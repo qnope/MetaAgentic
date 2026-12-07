@@ -7,6 +7,7 @@ use model::{Mode, Position, State, StateKind, Store, Transition, Workflow, Workf
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::dependencies::{check_unused, workflow_ref};
 use crate::levels::step;
 use crate::workspace_tools::load_workspace;
 use crate::{ToolResult, file_error, now, required_name, same_name, to_json, unique_slug};
@@ -61,8 +62,11 @@ pub fn rename_workflow(
     save(store, workspace_id, workflow)
 }
 
+/// The file of the workflow removed, unless another workflow references it.
 pub fn delete_workflow(store: &Store, workspace_id: &str, workflow_id: &str) -> ToolResult {
     load_workflow(store, workspace_id, workflow_id)?;
+    let deleted = workflow_ref(workspace_id, workflow_id);
+    check_unused(store, |used| *used == deleted, |user| *user != deleted)?;
     let file = store.workflow_file(workspace_id, workflow_id);
     fs::remove_file(&file).map_err(|error| file_error(&file, error))?;
     Ok(json!({"deleted": workflow_id}))

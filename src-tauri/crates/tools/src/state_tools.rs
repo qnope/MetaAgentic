@@ -1,9 +1,10 @@
 //! The tools on the states of a workflow, at any depth: `add_state`, `update_state`, `delete_state`.
 
-use model::{Position, State, StateKind, Store, Workflow};
+use model::{Position, State, StateKind, Store, Workflow, WorkflowRef};
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::dependencies::check_cycle;
 use crate::levels::{
     self, FIRST_STEP, NEED_FINAL, NO_STATE, ONE_INITIAL, add_to_level, can_contain, cannot_contain,
     changeable, first_step, free_id, is_last_final, remove_from_level,
@@ -40,6 +41,8 @@ pub struct StateChanges {
     pub prompt: Option<String>,
     /// Saved on a state with children only.
     pub collapsed: Option<bool>,
+    /// The workflow that a sub-workflow state runs, by ids.
+    pub subworkflow: Option<WorkflowRef>,
 }
 
 /// A new state in the level under its parent, with the workflow default model for an agent or a tool.
@@ -78,7 +81,8 @@ pub fn add_state(
     Ok(added)
 }
 
-/// The state with the changes given; a state that becomes a Final step loses its transitions.
+/// The state with the changes given; a state that becomes a Final step loses its transitions. A reference to
+/// a workflow that does not exist or that would close a cycle of references is refused.
 pub fn update_state(
     store: &Store,
     workspace_id: &str,
@@ -96,6 +100,9 @@ pub fn update_state(
     if kind != current.kind {
         check_kind_change(&workflow, current, kind, parent.as_deref())?;
     }
+    if let Some(target) = &changes.subworkflow {
+        load_workflow(store, &target.workspace, &target.workflow)?;
+    }
 
     let state = levels::find_mut(&mut workflow.states, state_id).ok_or(NO_STATE)?;
     state.name = name;
@@ -104,6 +111,8 @@ pub fn update_state(
         state.transitions.clear();
     }
     apply_settings(state, changes);
+    let state = levels::find(&workflow.states, state_id).ok_or(NO_STATE)?;
+    check_cycle(store, workspace_id, &workflow, state)?;
     let updated = to_json(state)?;
     save(store, workspace_id, workflow)?;
     Ok(updated)
@@ -194,6 +203,9 @@ fn apply_settings(state: &mut State, changes: &StateChanges) {
     }
     if let Some(prompt) = &changes.prompt {
         state.prompt = prompt.clone();
+    }
+    if let Some(subworkflow) = &changes.subworkflow {
+        state.subworkflow = Some(subworkflow.clone());
     }
     if let Some(collapsed) = changes.collapsed.filter(|_| !state.children.is_empty()) {
         state.collapsed = collapsed;

@@ -5,6 +5,7 @@ use std::fs;
 use model::{Store, Workspace};
 use serde_json::json;
 
+use crate::dependencies::check_unused;
 use crate::{ToolResult, file_error, required_name, same_name, to_json, unique_slug};
 
 /// Every workspace as `{id, name, workflows}`, each workflow with all its fields.
@@ -44,9 +45,15 @@ pub fn rename_workspace(store: &Store, workspace_id: &str, name: &str) -> ToolRe
     to_json(&workspace)
 }
 
-/// The folder of the workspace removed with all its workflows.
+/// The folder of the workspace removed with all its workflows, unless a workflow of another workspace
+/// references one of them.
 pub fn delete_workspace(store: &Store, workspace_id: &str) -> ToolResult {
     load_workspace(store, workspace_id)?;
+    check_unused(
+        store,
+        |used| used.workspace == workspace_id,
+        |user| user.workspace != workspace_id,
+    )?;
     let folder = store.workspace_folder(workspace_id);
     fs::remove_dir_all(&folder).map_err(|error| file_error(&folder, error))?;
     Ok(json!({"deleted": workspace_id}))
