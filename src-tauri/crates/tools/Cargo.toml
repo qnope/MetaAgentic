@@ -1,0 +1,14 @@
+[package]
+name = "tools"
+description = "Editing tools of MetaAgentic: the only code that changes the workspace and workflow files"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+model = { path = "../model" }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
