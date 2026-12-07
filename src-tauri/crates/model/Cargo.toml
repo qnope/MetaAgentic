@@ -1,0 +1,13 @@
+[package]
+name = "model"
+description = "Workflow data model of MetaAgentic and its JSON storage"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
