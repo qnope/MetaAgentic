@@ -3,11 +3,11 @@
 //! with text alone; the user message and the answer saved in the chat messages of the workflow.
 
 use genai::chat::{ChatMessage, ChatRequest, Tool, ToolCall, ToolResponse};
-use model::{Message, Role, State, Store, Workflow};
+use model::{Effort, Message, Role, State, Store, Workflow};
 use serde::Deserialize;
 use tools::registry;
 
-use crate::config::assistant_model;
+use crate::config::{assistant_effort, assistant_model};
 use crate::llm::LlmClient;
 
 /// The rounds of tool calls allowed in one answer.
@@ -51,19 +51,21 @@ pub struct Reply {
     pub tools_changed_data: bool,
 }
 
-/// The chat assistant: an LLM and the model chosen in the environment.
+/// The chat assistant: an LLM, and the model and the reasoning effort chosen in the environment.
 pub struct Assistant<L> {
     llm: L,
     model: Result<String, String>,
+    effort: Result<Option<Effort>, String>,
 }
 
 impl<L: LlmClient> Assistant<L> {
-    /// The assistant on `llm` with the model of `METAAGENTIC_MODEL`, read by `lookup`
-    /// (as `|name| std::env::var(name).ok()` does).
+    /// The assistant on `llm` with the model of `METAAGENTIC_MODEL` and the effort of `METAAGENTIC_EFFORT`,
+    /// read by `lookup` (as `|name| std::env::var(name).ok()` does).
     pub fn new(llm: L, lookup: impl Fn(&str) -> Option<String>) -> Self {
         Self {
             llm,
-            model: assistant_model(lookup),
+            model: assistant_model(&lookup),
+            effort: assistant_effort(&lookup),
         }
     }
 
@@ -78,12 +80,12 @@ impl<L: LlmClient> Assistant<L> {
             .load_workflow(&message.workspace, &message.workflow)
             .map_err(|error| error.to_string())?;
         let mut tools_changed_data = false;
-        let answer = match &self.model {
-            Err(error) => chat_message(Role::Error, error),
-            Ok(model) => {
+        let answer = match (&self.model, &self.effort) {
+            (Err(error), _) | (_, Err(error)) => chat_message(Role::Error, error),
+            (Ok(model), Ok(effort)) => {
                 let request = first_request(&workflow, message);
                 match self
-                    .answer(store, model, request, &mut tools_changed_data)
+                    .answer(store, model, *effort, request, &mut tools_changed_data)
                     .await
                 {
                     Ok(text) => chat_message(Role::Assistant, &text),
@@ -100,16 +102,17 @@ impl<L: LlmClient> Assistant<L> {
     }
 
     /// The text of the LLM once it calls no more tools, after running its tool calls for at most `MAX_ROUNDS`
-    /// rounds; the error of the LLM.
+    /// rounds, each with `effort`; the error of the LLM.
     async fn answer(
         &self,
         store: &Store,
         model: &str,
+        effort: Option<Effort>,
         mut request: ChatRequest,
         tools_changed_data: &mut bool,
     ) -> Result<String, String> {
         for _ in 0..MAX_ROUNDS {
-            let content = self.llm.chat(model, request.clone()).await?;
+            let content = self.llm.chat(model, request.clone(), effort).await?;
             let calls: Vec<ToolCall> = content.tool_calls().into_iter().cloned().collect();
             if calls.is_empty() {
                 return Ok(content.joined_texts().unwrap_or_default());

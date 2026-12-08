@@ -8,5 +8,5 @@ pub mod llm;
 pub use genai;
 
 pub use agent_loop::{Assistant, Reply, Selection, UserMessage};
-pub use config::{MISSING_MODEL, assistant_model, model_suggestions};
+pub use config::{MISSING_MODEL, assistant_effort, assistant_model, model_suggestions};
 pub use llm::{GenaiClient, LlmClient};

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use agent::genai::chat::{ChatRequest, MessageContent, ToolCall};
 use agent::{Assistant, LlmClient, UserMessage};
 use metaagentic_lib::{commands, with_commands};
-use model::{Message, Role, Store};
+use model::{Effort, Message, Role, Store};
 use serde_json::{Value, json};
 use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
@@ -137,7 +137,12 @@ impl FakeLlm {
 }
 
 impl LlmClient for FakeLlm {
-    async fn chat(&self, _model: &str, _request: ChatRequest) -> Result<MessageContent, String> {
+    async fn chat(
+        &self,
+        _model: &str,
+        _request: ChatRequest,
+        _effort: Option<Effort>,
+    ) -> Result<MessageContent, String> {
         let mut rounds = self.rounds.lock().unwrap();
         *rounds += 1;
         Ok((self.answer)(*rounds - 1))
