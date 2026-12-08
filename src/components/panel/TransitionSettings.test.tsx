@@ -231,3 +231,24 @@ describe('T17 acceptance', () => {
     expect(event).toHaveClass('bad');
   });
 });
+
+describe('SettingsTab transition event back to its saved value (B61)', () => {
+  it('clears "The event is required." once the saved event is typed back, calling no other tool', async () => {
+    callTool.mockImplementation(async (_tool: string, args: { event?: string }) => {
+      if (args.event === '') throw new Error('The event is required.');
+    });
+    renderTab({ type: 'transition', from: 'test', idx: 1 });
+    const event = screen.getByLabelText('Event');
+    await userEvent.clear(event);
+    await userEvent.tab();
+    expect(await screen.findByText('The event is required.')).toBeInTheDocument();
+
+    await userEvent.type(event, 'tests.ok');
+    await userEvent.tab();
+
+    expect(screen.queryByText('The event is required.')).toBeNull();
+    expect(event).not.toHaveClass('bad');
+    expect(event).toHaveValue('tests.ok');
+    expect(callTool).toHaveBeenCalledTimes(1);
+  });
+});

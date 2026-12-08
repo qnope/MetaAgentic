@@ -33,7 +33,13 @@ export function WorkflowSettings({ workflow, models, tools }: WorkflowSettingsPr
     <div className="grid">
       <label htmlFor="w-title">Workflow name</label>
       <Field error={tools.error('name')}>
-        <SavedInput id="w-title" value={workflow.name} onSave={rename} invalid={tools.invalid('name')} />
+        <SavedInput
+          id="w-title"
+          value={workflow.name}
+          onSave={rename}
+          invalid={tools.invalid('name')}
+          onRestore={() => tools.clearError('name')}
+        />
       </Field>
 
       <label htmlFor="w-model">Default model</label>
@@ -44,6 +50,7 @@ export function WorkflowSettings({ workflow, models, tools }: WorkflowSettingsPr
           suggestions={models}
           onSave={(model) => save('default_model', model)}
           invalid={tools.invalid('default_model')}
+          onRestore={() => tools.clearError('default_model')}
         />
       </Field>
 
@@ -56,6 +63,7 @@ export function WorkflowSettings({ workflow, models, tools }: WorkflowSettingsPr
           value={String(settings.max_iterations)}
           onSave={saveMaxIterations}
           invalid={tools.invalid('max_iterations')}
+          onRestore={() => tools.clearError('max_iterations')}
         />
       </Field>
 

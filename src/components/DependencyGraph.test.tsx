@@ -199,3 +199,25 @@ describe('DependencyGraph routes (B54)', () => {
     }
   });
 });
+
+describe('DependencyGraph labels (B54)', () => {
+  it('draws each state name on a label background, over its arrow, styled as the labels of the workflow graph', () => {
+    const { container } = render(<DependencyGraph graph={graph} open={null} onOpen={() => {}} />);
+
+    const labels = Array.from(container.querySelectorAll('.edge-label'));
+    expect(labels.map((label) => label.textContent)).toEqual(['Fix']);
+    const label = labels[0];
+    const background = label.querySelector('rect.bg')!;
+    const text = label.querySelector('text')!;
+    const [x, y] = ['x', 'y'].map((name) => Number(text.getAttribute(name)));
+    const [left, top, width, height] = ['x', 'y', 'width', 'height'].map((name) => Number(background.getAttribute(name)));
+    // The background holds the whole text, a generous 6.2 px per character of the 11 px font.
+    expect(left).toBeLessThanOrEqual(x - (text.textContent!.length * 6.2) / 2);
+    expect(left + width).toBeGreaterThanOrEqual(x + (text.textContent!.length * 6.2) / 2);
+    expect(y).toBeGreaterThan(top);
+    expect(y).toBeLessThanOrEqual(top + height);
+    // Drawn after the line of its arrow, so that the line does not run through the text.
+    const line = container.querySelector('.edge path.line')!;
+    expect(line.compareDocumentPosition(label) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

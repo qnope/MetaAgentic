@@ -27,6 +27,8 @@ export interface SavedInputProps extends Omit<InputHTMLAttributes<HTMLInputEleme
   onSave: (text: string) => void;
   /** Marks the input `bad` and keeps the typed text, which was not saved. */
   invalid?: boolean;
+  /** Called when the saved value is committed again, which saves nothing: the field holds a valid value again. */
+  onRestore?: () => void;
 }
 
 /**
@@ -38,6 +40,7 @@ export function SavedInput({
   value,
   onSave,
   invalid = false,
+  onRestore,
   className,
   onBlur,
   onKeyDown,
@@ -53,6 +56,7 @@ export function SavedInput({
   }, [invalid, value]);
 
   function commit() {
+    if (typed === value) onRestore?.();
     if (typed === null || typed === value || typed === committed.current) return;
     committed.current = typed;
     onSave(typed);

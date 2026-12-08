@@ -103,8 +103,12 @@ impl Rect {
 
     /// The length of the shortest line between the two rectangles; 0 when they overlap.
     fn distance_to(&self, other: &Rect) -> f64 {
-        let dx = (other.x - self.right()).max(self.x - other.right()).max(0.0);
-        let dy = (other.y - self.bottom()).max(self.y - other.bottom()).max(0.0);
+        let dx = (other.x - self.right())
+            .max(self.x - other.right())
+            .max(0.0);
+        let dy = (other.y - self.bottom())
+            .max(self.y - other.bottom())
+            .max(0.0);
         dx.hypot(dy)
     }
 
@@ -126,7 +130,7 @@ fn size(state: &State) -> (f64, f64) {
     if state.kind == StateKind::Initial {
         return (INITIAL_SIZE, INITIAL_SIZE);
     }
-    if state.children.is_empty() {
+    if state.children.is_empty() || state.collapsed {
         return (NODE_WIDTH, NODE_HEIGHT);
     }
     let (right, bottom) =
@@ -306,7 +310,20 @@ fn pull_back(level: &mut [State], box_id: &str, old: Rect, new: Rect) -> bool {
                 })
                 .map(|other| other.bottom() + SPACING_Y)
                 .fold(new.y, f64::max);
-            Position { x: rect.x, y }
+            // Once up, it also slides left next to the state that now lies on its left, if any.
+            let risen = Rect { y, ..rect };
+            let x = obstacles(level, index)
+                .filter(|other| {
+                    other.right() <= rect.x
+                        && other.y - SPACING_Y < risen.bottom()
+                        && risen.y < other.bottom() + SPACING_Y
+                })
+                .map(|other| other.right() + SPACING_X)
+                .fold(f64::NEG_INFINITY, f64::max);
+            Position {
+                x: if x.is_finite() { x.min(rect.x) } else { rect.x },
+                y,
+            }
         } else {
             continue;
         };
@@ -346,20 +363,38 @@ pub(crate) fn place_initial(level: &mut [State], top_level: bool) {
     let top = if top_level { 0.0 } else { BOX_HEADER };
     let middle_x = first.x + (first.width - INITIAL_SIZE) / 2.0;
     let middle_y = first.y + (first.height - INITIAL_SIZE) / 2.0;
-    let candidates = [
-        Position {
-            x: first.x - INITIAL_ARROW - INITIAL_SIZE,
-            y: middle_y,
-        },
-        Position {
-            x: middle_x,
-            y: first.y - INITIAL_ARROW - INITIAL_SIZE,
-        },
-        Position {
-            x: middle_x,
-            y: first.y + first.height + INITIAL_ARROW,
-        },
-    ];
+    let arrows = arrows(level);
+    let (above, below) = (
+        first.y - INITIAL_ARROW - INITIAL_SIZE,
+        first.y + first.height + INITIAL_ARROW,
+    );
+    let left = first.x - INITIAL_ARROW - INITIAL_SIZE;
+    // Left of the first step, level with it, then above, under, and the corners, ever farther.
+    let candidates = [0.0, 1.0, 2.0].into_iter().flat_map(|more| {
+        let (dx, dy) = (more * 40.0, more * 40.0);
+        [
+            Position {
+                x: left - dx,
+                y: middle_y,
+            },
+            Position {
+                x: middle_x,
+                y: above - dy,
+            },
+            Position {
+                x: middle_x,
+                y: below + dy,
+            },
+            Position {
+                x: left - dx,
+                y: above - dy,
+            },
+            Position {
+                x: left - dx,
+                y: below + dy,
+            },
+        ]
+    });
     let spot = candidates
         .into_iter()
         .find(|spot| {
@@ -369,6 +404,9 @@ pub(crate) fn place_initial(level: &mut [State], top_level: bool) {
                 && others
                     .iter()
                     .all(|other| !way.overlaps(other, INITIAL_CLEARANCE, INITIAL_CLEARANCE))
+                && !arrows
+                    .iter()
+                    .any(|arrow| arrow.hit_by_initial(*spot, target, &first))
         })
         .unwrap_or_else(|| {
             free_spot(
@@ -391,4 +429,110 @@ fn initial_way(spot: Position, first: &Rect) -> Rect {
         y: spot.y.clamp(first.y, first.y + first.height - INITIAL_SIZE),
     };
     circle.union(&Rect::at(contact, (INITIAL_SIZE, INITIAL_SIZE)))
+}
+
+type Point = (f64, f64);
+
+/// The arrow of a transition between two states of a level, drawn straight from the border of its source to the
+/// border of its target, with its label around its middle.
+struct Arrow {
+    target: String,
+    start: Point,
+    end: Point,
+    label: Rect,
+}
+
+fn center(rect: &Rect) -> Point {
+    (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+}
+
+/// Where the line from the center of `rect` towards (dx, dy) leaves it.
+fn border(rect: &Rect, dx: f64, dy: f64) -> Point {
+    let reach = |half: f64, delta: f64| {
+        if delta == 0.0 {
+            f64::INFINITY
+        } else {
+            half / delta.abs()
+        }
+    };
+    let t = reach(rect.width / 2.0, dx).min(reach(rect.height / 2.0, dy));
+    let (cx, cy) = center(rect);
+    (cx + dx * t, cy + dy * t)
+}
+
+/// The width of a character of the label of an arrow, a little more than drawn.
+const LABEL_CHAR: f64 = 6.5;
+const LABEL_HEIGHT: f64 = 16.0;
+
+fn arrows(level: &[State]) -> Vec<Arrow> {
+    level
+        .iter()
+        .filter(|source| source.kind != StateKind::Initial)
+        .flat_map(|source| {
+            source.transitions.iter().filter_map(move |transition| {
+                let target = level.iter().find(|state| state.id == transition.target)?;
+                let (from, to) = (Rect::of(source), Rect::of(target));
+                let ((ax, ay), (bx, by)) = (center(&from), center(&to));
+                let start = border(&from, bx - ax, by - ay);
+                let end = border(&to, ax - bx, ay - by);
+                let text = transition.event.chars().count()
+                    + if transition.cond.is_empty() {
+                        0
+                    } else {
+                        transition.cond.chars().count() + 3
+                    };
+                let width = text as f64 * LABEL_CHAR + 8.0;
+                let (mx, my) = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
+                Some(Arrow {
+                    target: target.id.clone(),
+                    start,
+                    end,
+                    label: Rect {
+                        x: mx - width / 2.0,
+                        y: my - LABEL_HEIGHT / 2.0,
+                        width,
+                        height: LABEL_HEIGHT,
+                    },
+                })
+            })
+        })
+        .collect()
+}
+
+fn orientation(a: Point, b: Point, c: Point) -> f64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+fn segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool {
+    orientation(a, b, c) * orientation(a, b, d) < 0.0
+        && orientation(c, d, a) * orientation(c, d, b) < 0.0
+}
+
+/// Whether the segment from `a` to `b` runs through `rect`, grown by `gap`.
+fn segment_hits(a: Point, b: Point, rect: &Rect, gap: f64) -> bool {
+    (0..=100).any(|step| {
+        let t = f64::from(step) / 100.0;
+        let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        x > rect.x - gap && x < rect.right() + gap && y > rect.y - gap && y < rect.bottom() + gap
+    })
+}
+
+impl Arrow {
+    /// Whether an Initial step at `spot`, with its arrow to `first`, lies on this arrow or its label, crosses
+    /// it, or ends where it ends.
+    fn hit_by_initial(&self, spot: Position, first_id: &str, first: &Rect) -> bool {
+        let circle = Rect::at(spot, (INITIAL_SIZE, INITIAL_SIZE));
+        let from = center(&circle);
+        let (fx, fy) = center(first);
+        let to = border(first, from.0 - fx, from.1 - fy);
+        segment_hits(self.start, self.end, &circle, INITIAL_CLEARANCE / 2.0)
+            || circle.overlaps(
+                &self.label,
+                INITIAL_CLEARANCE / 2.0,
+                INITIAL_CLEARANCE / 2.0,
+            )
+            || segment_hits(from, to, &self.label, INITIAL_CLEARANCE / 2.0)
+            || segments_cross(from, to, self.start, self.end)
+            || (self.target == first_id && (self.end.0 - to.0).hypot(self.end.1 - to.1) < 24.0)
+    }
 }

@@ -104,10 +104,15 @@ pub fn update_state(
         load_workflow(store, &target.workspace, &target.workflow)?;
     }
 
-    let boxes = parent
-        .as_deref()
-        .filter(|_| changes.position.is_some())
-        .map(|parent_id| boxes_around(&workflow, parent_id));
+    // A box that is collapsed or expanded changes size like one whose content changes.
+    let boxes = if changes.collapsed.is_some() {
+        Some(boxes_around(&workflow, state_id))
+    } else {
+        parent
+            .as_deref()
+            .filter(|_| changes.position.is_some())
+            .map(|parent_id| boxes_around(&workflow, parent_id))
+    };
     let state = levels::find_mut(&mut workflow.states, state_id).ok_or(NO_STATE)?;
     state.name = name;
     state.kind = kind;

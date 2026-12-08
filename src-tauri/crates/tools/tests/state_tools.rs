@@ -732,7 +732,10 @@ fn deleting_the_child_that_grew_a_box_pulls_back_the_states_it_pushed_aside() {
         top_level_mut(workflow, "end").position = Position { x: 580.0, y: 40.0 };
     });
     let write_test = fixture.added(StateKind::Agent, "Write test", Some(&developer));
-    assert_ne!(fixture.state("end").position, Position { x: 580.0, y: 40.0 });
+    assert_ne!(
+        fixture.state("end").position,
+        Position { x: 580.0, y: 40.0 }
+    );
 
     fixture.delete(&write_test).unwrap();
 
@@ -740,7 +743,10 @@ fn deleting_the_child_that_grew_a_box_pulls_back_the_states_it_pushed_aside() {
         fixture.state(&validation).position,
         Position { x: 330.0, y: 40.0 }
     );
-    assert_eq!(fixture.state("end").position, Position { x: 580.0, y: 40.0 });
+    assert_eq!(
+        fixture.state("end").position,
+        Position { x: 580.0, y: 40.0 }
+    );
 }
 
 /// The width of the graph view of the UI in a small window: the new states must show there without scrolling.

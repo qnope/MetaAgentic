@@ -91,7 +91,7 @@ const LABEL_PADDING = 4;
 const LABEL_INSET = 4;
 
 /** The size of the label of an arrow with its background. */
-function labelSize(label: string): Size {
+export function labelSize(label: string): Size {
   return { width: label.length * SMALL_CHAR_WIDTH + 2 * LABEL_PADDING, height: LABEL_HEIGHT };
 }
 

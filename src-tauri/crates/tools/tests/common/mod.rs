@@ -9,12 +9,13 @@ const INITIAL_SIZE: f64 = 20.0;
 const BOX_HEADER: f64 = 34.0;
 const BOX_MARGIN: f64 = 24.0;
 
-/// The width and height of the element of a state drawn expanded: a circle, a node or a box around its children.
+/// The width and height of the element of a state: a circle, a node (also a collapsed box) or a box around its
+/// children.
 fn size(state: &State) -> (f64, f64) {
     if state.kind == StateKind::Initial {
         return (INITIAL_SIZE, INITIAL_SIZE);
     }
-    if state.children.is_empty() {
+    if state.children.is_empty() || state.collapsed {
         return (NODE_WIDTH, NODE_HEIGHT);
     }
     let (right, bottom) = state
@@ -63,7 +64,7 @@ pub fn inside_box(state: &State) -> bool {
 }
 
 /// The rectangle of the element of a state: x, y, width, height.
-fn rect(state: &State) -> (f64, f64, f64, f64) {
+pub fn rect(state: &State) -> (f64, f64, f64, f64) {
     let (width, height) = size(state);
     (state.position.x, state.position.y, width, height)
 }
@@ -138,4 +139,139 @@ pub fn misplaced_initial(level: &[State]) -> Option<String> {
             other.name, other.position, first.name
         )
     })
+}
+
+type Point = (f64, f64);
+
+fn center((x, y, width, height): (f64, f64, f64, f64)) -> Point {
+    (x + width / 2.0, y + height / 2.0)
+}
+
+/// The point where the line from the center of `rect` towards (dx, dy) leaves it, as `clip` of the UI.
+fn border((x, y, width, height): (f64, f64, f64, f64), dx: f64, dy: f64) -> Point {
+    let t = (if dx == 0.0 {
+        f64::INFINITY
+    } else {
+        width / 2.0 / dx.abs()
+    })
+    .min(if dy == 0.0 {
+        f64::INFINITY
+    } else {
+        height / 2.0 / dy.abs()
+    });
+    let (cx, cy) = center((x, y, width, height));
+    (cx + dx * t, cy + dy * t)
+}
+
+fn inside((px, py): Point, (x, y, width, height): (f64, f64, f64, f64)) -> bool {
+    px > x && px < x + width && py > y && py < y + height
+}
+
+/// Whether the segment from `a` to `b` runs through the rectangle.
+fn crosses_rect(a: Point, b: Point, rect: (f64, f64, f64, f64)) -> bool {
+    (0..=200).any(|step| {
+        let t = f64::from(step) / 200.0;
+        inside((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t), rect)
+    })
+}
+
+fn orientation(a: Point, b: Point, c: Point) -> f64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+/// Whether the two segments cross each other.
+fn crosses_segment(a: Point, b: Point, c: Point, d: Point) -> bool {
+    orientation(a, b, c) * orientation(a, b, d) < 0.0
+        && orientation(c, d, a) * orientation(c, d, b) < 0.0
+}
+
+/// The arrow of a transition of a level drawn straight, as the UI draws it: from the border of its source to the
+/// border of its target, with its label `<event>` or `<event> [<cond>]` on a background around its middle.
+struct Arrow {
+    name: String,
+    target: String,
+    start: Point,
+    end: Point,
+    label: (f64, f64, f64, f64),
+}
+
+fn arrows(level: &[State]) -> Vec<Arrow> {
+    level
+        .iter()
+        .filter(|source| source.kind != StateKind::Initial)
+        .flat_map(|source| {
+            source.transitions.iter().filter_map(move |transition| {
+                let target = level.iter().find(|state| state.id == transition.target)?;
+                let (from, to) = (rect(source), rect(target));
+                let ((ax, ay), (bx, by)) = (center(from), center(to));
+                let start = border(from, bx - ax, by - ay);
+                let end = border(to, ax - bx, ay - by);
+                let text = if transition.cond.is_empty() {
+                    transition.event.clone()
+                } else {
+                    format!("{} [{}]", transition.event, transition.cond)
+                };
+                let width = text.chars().count() as f64 * 6.2 + 8.0;
+                let middle = ((start.0 + end.0) / 2.0, (start.1 + end.1) / 2.0);
+                Some(Arrow {
+                    name: format!("{} -> {} \"{text}\"", source.name, target.name),
+                    target: target.id.clone(),
+                    start,
+                    end,
+                    label: (middle.0 - width / 2.0, middle.1 - 8.0, width, 16.0),
+                })
+            })
+        })
+        .collect()
+}
+
+/// Why the Initial step of `level` or its arrow lies on another arrow of the level or on its label, or ends on
+/// the same point of the first step as another arrow; empty when it does not.
+pub fn initial_on_arrows(level: &[State]) -> Vec<String> {
+    let Some(initial) = level.iter().find(|state| state.kind == StateKind::Initial) else {
+        return vec![];
+    };
+    let Some(first) = initial
+        .transitions
+        .first()
+        .and_then(|transition| level.iter().find(|state| state.id == transition.target))
+    else {
+        return vec![];
+    };
+    let circle = rect(initial);
+    let (cx, cy) = center(circle);
+    let (fx, fy) = center(rect(first));
+    let end = border(rect(first), cx - fx, cy - fy);
+    let mut conflicts = Vec::new();
+    for arrow in arrows(level) {
+        if crosses_rect(arrow.start, arrow.end, circle) {
+            conflicts.push(format!(
+                "the arrow {} runs through the Initial step",
+                arrow.name
+            ));
+        }
+        let (lx, ly, lw, lh) = arrow.label;
+        let (ix, iy, iw, ih) = circle;
+        let circle_on_label = ix < lx + lw && lx < ix + iw && iy < ly + lh && ly < iy + ih;
+        if circle_on_label || crosses_rect((cx, cy), end, arrow.label) {
+            conflicts.push(format!(
+                "the Initial step or its arrow lies on the label of {}",
+                arrow.name
+            ));
+        }
+        if crosses_segment((cx, cy), end, arrow.start, arrow.end) {
+            conflicts.push(format!(
+                "the arrow of the Initial step crosses the arrow {}",
+                arrow.name
+            ));
+        }
+        let (ex, ey) = arrow.end;
+        if arrow.target == first.id && (ex - end.0).hypot(ey - end.1) < 16.0 {
+            conflicts.push(format!(
+                "the arrow of the Initial step ends where the arrow {} ends",
+                arrow.name
+            ));
+        }
+    }
+    conflicts
 }

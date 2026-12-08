@@ -32,7 +32,10 @@ pub struct StoreError {
 
 impl StoreError {
     fn new(path: &Path, cause: impl fmt::Display) -> Self {
-        Self { path: path.to_path_buf(), message: cause.to_string() }
+        Self {
+            path: path.to_path_buf(),
+            message: cause.to_string(),
+        }
     }
 }
 
@@ -79,7 +82,8 @@ impl Store {
     }
 
     pub fn workflow_file(&self, workspace_id: &str, workflow_id: &str) -> PathBuf {
-        self.workspace_folder(workspace_id).join(format!("{workflow_id}.json"))
+        self.workspace_folder(workspace_id)
+            .join(format!("{workflow_id}.json"))
     }
 
     /// Writes `workspace.json`, and creates the folder of the workspace when it does not exist.
@@ -94,7 +98,11 @@ impl Store {
         write_json(&self.workflow_file(workspace_id, &workflow.id), workflow)
     }
 
-    pub fn load_workflow(&self, workspace_id: &str, workflow_id: &str) -> Result<Workflow, StoreError> {
+    pub fn load_workflow(
+        &self,
+        workspace_id: &str,
+        workflow_id: &str,
+    ) -> Result<Workflow, StoreError> {
         read_json(&self.workflow_file(workspace_id, workflow_id))
     }
 
@@ -102,11 +110,17 @@ impl Store {
     pub fn load(&self) -> Loaded {
         let mut errors = Vec::new();
         let mut workspaces = Vec::new();
-        for folder in sorted_entries(&self.root, &mut errors).into_iter().filter(|path| path.is_dir()) {
+        for folder in sorted_entries(&self.root, &mut errors)
+            .into_iter()
+            .filter(|path| path.is_dir())
+        {
             match read_json(&folder.join(WORKSPACE_FILE)) {
                 Ok(workspace) => {
                     let workflows = load_workflows(&folder, &mut errors);
-                    workspaces.push(LoadedWorkspace { workspace, workflows });
+                    workspaces.push(LoadedWorkspace {
+                        workspace,
+                        workflows,
+                    });
                 }
                 Err(error) => errors.push(error),
             }
@@ -119,7 +133,10 @@ impl Store {
 fn load_workflows(folder: &Path, errors: &mut Vec<StoreError>) -> Vec<Workflow> {
     sorted_entries(folder, errors)
         .into_iter()
-        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
         .filter(|path| path.file_name().is_some_and(|name| name != WORKSPACE_FILE))
         .filter_map(|path| read_json(&path).map_err(|error| errors.push(error)).ok())
         .collect()
@@ -133,7 +150,10 @@ fn sorted_entries(folder: &Path, errors: &mut Vec<StoreError>) -> Vec<PathBuf> {
             return Vec::new();
         }
     };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .collect();
     paths.sort();
     paths
 }
@@ -144,7 +164,8 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T, StoreError> {
 }
 
 fn write_json(path: &Path, value: &impl Serialize) -> Result<(), StoreError> {
-    let mut text = serde_json::to_string_pretty(value).map_err(|cause| StoreError::new(path, cause))?;
+    let mut text =
+        serde_json::to_string_pretty(value).map_err(|cause| StoreError::new(path, cause))?;
     text.push('\n');
     fs::write(path, text).map_err(|cause| StoreError::new(path, cause))
 }

@@ -42,6 +42,8 @@ export interface PanelTools {
   invalid: (field: string) => boolean;
   /** Shows an error found before any call, such as a required field left empty. */
   setError: (field: string, message: string) => void;
+  /** Clears the error of a field that holds its saved value again. */
+  clearError: (field: string) => void;
 }
 
 const selectionKey = (selection: Selection) =>
@@ -126,5 +128,5 @@ function usePanelTools(workspace: string, workflow: string): PanelTools {
   }
 
   const error = (field: string) => errors[field] ?? '';
-  return { run, setError, error, invalid: (field) => error(field) !== '' };
+  return { run, setError, clearError: (field) => setError(field, ''), error, invalid: (field) => error(field) !== '' };
 }

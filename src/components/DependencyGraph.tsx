@@ -1,3 +1,4 @@
+import { labelSize } from '../graphLayout';
 import type { WorkflowRef } from '../types';
 
 /** A workflow of the result of the `dependency_graph` tool. */
@@ -213,12 +214,24 @@ export default function DependencyGraph({ graph, open, onOpen }: Props) {
         {graph.edges.map((edge, i) => {
           const route = routes[i];
           if (!route) return null;
+          const size = labelSize(edge.state);
           return (
             <g key={i} className="edge">
               <path className="line" d={route.d} markerEnd="url(#dep-arr)" />
-              <text x={route.label.x} y={route.label.y + 4} textAnchor="middle">
-                {edge.state}
-              </text>
+              {/* On a background that hides the line under it, as the labels of the workflow graph. */}
+              <g className="edge-label">
+                <rect
+                  className="bg"
+                  x={route.label.x - size.width / 2}
+                  y={route.label.y - size.height / 2}
+                  width={size.width}
+                  height={size.height}
+                  rx={4}
+                />
+                <text x={route.label.x} y={route.label.y + 4} textAnchor="middle">
+                  {edge.state}
+                </text>
+              </g>
             </g>
           );
         })}

@@ -5,5 +5,6 @@ pub mod workflow;
 
 pub use store::{Loaded, LoadedWorkspace, Store, StoreError, root_folder};
 pub use workflow::{
-    Message, Mode, Position, Role, State, StateKind, Transition, Workflow, WorkflowRef, WorkflowSettings, Workspace,
+    Message, Mode, Position, Role, State, StateKind, Transition, Workflow, WorkflowRef,
+    WorkflowSettings, Workspace,
 };

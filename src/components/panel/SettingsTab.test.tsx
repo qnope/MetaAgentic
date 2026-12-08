@@ -411,3 +411,57 @@ describe('SettingsTab errors', () => {
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'lint', model: 'llama3' });
   });
 });
+
+describe('SettingsTab fields back to their saved value (B61)', () => {
+  it('clears the error of the state name once the saved name is typed back, calling no tool', async () => {
+    callTool.mockImplementation(async (_tool: string, args: { name?: string }) => {
+      if (args.name === 'Planner') throw new Error('A state named "Planner" already exists.');
+    });
+    renderTab({ type: 'state', id: 'reviewer' });
+    const name = screen.getByLabelText('Name');
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Planner{Enter}');
+    expect(await screen.findByText('A state named "Planner" already exists.')).toBeInTheDocument();
+
+    await userEvent.clear(name);
+    await userEvent.type(name, 'Reviewer');
+    await userEvent.tab();
+
+    expect(screen.queryByText('A state named "Planner" already exists.')).toBeNull();
+    expect(name).not.toHaveClass('bad');
+    expect(name).toHaveValue('Reviewer');
+    expect(callTool).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears "The workflow name is required." once the saved name is typed back', async () => {
+    renderTab(null);
+    const name = screen.getByLabelText('Workflow name');
+    await userEvent.clear(name);
+    await userEvent.tab();
+    expect(screen.getByText('The workflow name is required.')).toBeInTheDocument();
+
+    await userEvent.type(name, 'TDD');
+    await userEvent.tab();
+
+    expect(screen.queryByText('The workflow name is required.')).toBeNull();
+    expect(name).not.toHaveClass('bad');
+    expect(name).toHaveValue('TDD');
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('clears a refused temperature once the saved temperature is typed back', async () => {
+    callTool.mockRejectedValue(new Error('The temperature must be between 0 and 1.'));
+    renderTab({ type: 'state', id: 'reviewer' });
+    const temperature = screen.getByLabelText('Temperature');
+    fireEvent.change(temperature, { target: { value: '0.9' } });
+    fireEvent.blur(temperature);
+    expect(await screen.findByText('The temperature must be between 0 and 1.')).toBeInTheDocument();
+
+    fireEvent.change(temperature, { target: { value: '0.2' } });
+    fireEvent.blur(temperature);
+
+    expect(screen.queryByText('The temperature must be between 0 and 1.')).toBeNull();
+    expect(temperature).not.toHaveClass('bad');
+    expect(callTool).toHaveBeenCalledTimes(1);
+  });
+});

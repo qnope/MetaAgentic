@@ -40,6 +40,7 @@ export function TransitionSettings({ workflow, source, index, onSelect, tools }:
           value={transition.event}
           onSave={(event) => update('event', event.trim())}
           invalid={tools.invalid('event')}
+          onRestore={() => tools.clearError('event')}
         />
       </Field>
 
@@ -51,6 +52,7 @@ export function TransitionSettings({ workflow, source, index, onSelect, tools }:
           placeholder="e.g. exit_code == 0"
           onSave={(cond) => update('cond', cond.trim())}
           invalid={tools.invalid('cond')}
+          onRestore={() => tools.clearError('cond')}
         />
       </Field>
 

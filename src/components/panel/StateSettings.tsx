@@ -70,7 +70,13 @@ export function StateSettings({ workflow, state, onSelect, workspaces, models, t
     <div className="grid">
       <label htmlFor="f-name">Name</label>
       <Field error={tools.error('name')}>
-        <SavedInput id="f-name" value={state.name} onSave={(name) => update('name', name)} invalid={invalid('name')} />
+        <SavedInput
+          id="f-name"
+          value={state.name}
+          onSave={(name) => update('name', name)}
+          invalid={invalid('name')}
+          onRestore={() => tools.clearError('name')}
+        />
       </Field>
 
       <label htmlFor="f-kind">Kind</label>
@@ -119,6 +125,7 @@ export function StateSettings({ workflow, state, onSelect, workspaces, models, t
               suggestions={models}
               onSave={(model) => update('model', model)}
               invalid={invalid('model')}
+              onRestore={() => tools.clearError('model')}
             />
           </Field>
 
@@ -133,6 +140,7 @@ export function StateSettings({ workflow, state, onSelect, workspaces, models, t
               value={state.temperature === null ? '' : String(state.temperature)}
               onSave={(text) => saveNumber('temperature', text, Number.isFinite)}
               invalid={invalid('temperature')}
+              onRestore={() => tools.clearError('temperature')}
             />
           </Field>
 
@@ -161,6 +169,7 @@ export function StateSettings({ workflow, state, onSelect, workspaces, models, t
               value={state.max_turns === null ? '' : String(state.max_turns)}
               onSave={(text) => saveNumber('max_turns', text, (turns) => Number.isInteger(turns) && turns >= 1)}
               invalid={invalid('max_turns')}
+              onRestore={() => tools.clearError('max_turns')}
             />
           </Field>
         </>

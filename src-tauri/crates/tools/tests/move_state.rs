@@ -461,7 +461,10 @@ fn a_box_that_shrinks_again_pulls_back_the_states_it_pushed_aside() {
     let fixture = Fixture::new();
     let (developer, validation, write_test) = row_of_three(&fixture);
     fixture.move_to(&write_test, Some(&developer)).unwrap();
-    assert_ne!(fixture.state("end").position, Position { x: 580.0, y: 40.0 });
+    assert_ne!(
+        fixture.state("end").position,
+        Position { x: 580.0, y: 40.0 }
+    );
 
     fixture.move_to(&write_test, None).unwrap();
 
@@ -470,7 +473,10 @@ fn a_box_that_shrinks_again_pulls_back_the_states_it_pushed_aside() {
         fixture.state(&validation).position,
         Position { x: 330.0, y: 40.0 }
     );
-    assert_eq!(fixture.state("end").position, Position { x: 580.0, y: 40.0 });
+    assert_eq!(
+        fixture.state("end").position,
+        Position { x: 580.0, y: 40.0 }
+    );
     assert_eq!(
         common::overlapping(&fixture.on_disk().states),
         Vec::<(String, String)>::new()
