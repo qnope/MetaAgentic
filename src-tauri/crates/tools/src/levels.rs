@@ -339,6 +339,7 @@ pub(crate) fn step(id: String, name: &str, kind: StateKind, position: Position) 
         position,
         model: None,
         temperature: None,
+        effort: None,
         tools: vec![],
         max_turns: None,
         prompt: String::new(),

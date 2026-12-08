@@ -44,6 +44,7 @@ pub fn create_workflow(store: &Store, workspace_id: &str, name: &str) -> ToolRes
             default_model: DEFAULT_MODEL.to_string(),
             max_iterations: DEFAULT_MAX_ITERATIONS,
             mode: Mode::Sequential,
+            default_effort: None,
         },
         states: first_level(),
         messages: vec![],

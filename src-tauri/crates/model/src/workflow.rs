@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::effort::Effort;
+
 /// A folder of workflows. Its id is the name of its folder; its name is free text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
@@ -30,6 +32,9 @@ pub struct WorkflowSettings {
     pub default_model: String,
     pub max_iterations: u32,
     pub mode: Mode,
+    /// The effort of each agent or tool state that has none of its own; absent in older files.
+    #[serde(default)]
+    pub default_effort: Option<Effort>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +66,9 @@ pub struct State {
     pub position: Position,
     pub model: Option<String>,
     pub temperature: Option<f64>,
+    /// The reasoning effort; none uses the default effort of the workflow. Absent in older files.
+    #[serde(default)]
+    pub effort: Option<Effort>,
     /// The tools the agent may use.
     pub tools: Vec<String>,
     pub max_turns: Option<u32>,
