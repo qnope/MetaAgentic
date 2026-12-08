@@ -13,7 +13,13 @@ use tauri::{AppHandle, Runtime};
 pub const WORKFLOW_CHANGED: &str = "workflow-changed";
 
 /// The tools that only read: a call of any other tool that succeeds changes data.
-const READ_ONLY_TOOLS: [&str; 3] = ["list_workspaces", "get_workflow", "dependency_graph"];
+const READ_ONLY_TOOLS: [&str; 5] = [
+    "list_workspaces",
+    "get_workflow",
+    "dependency_graph",
+    "read_python_tools",
+    "list_python_tools",
+];
 
 /// The payload of the event `workflow-changed`: the ids of the changed workspace and workflow, the workflow
 /// empty when the change is that of a workspace.

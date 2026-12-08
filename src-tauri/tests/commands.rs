@@ -238,6 +238,27 @@ fn call_tool_of_a_tool_that_only_reads_emits_nothing() {
 }
 
 #[test]
+fn call_tool_write_python_tools_emits_the_workflow_and_reading_them_emits_nothing() {
+    let app = MockApp::new();
+    let (workspace, workflow) = app.workflow();
+    let flow = json!({"workspace": workspace, "workflow": workflow});
+
+    app.call_tool("read_python_tools", flow.clone()).unwrap();
+    app.call_tool("list_python_tools", flow.clone()).unwrap();
+    assert_eq!(app.take_events(), Vec::<Value>::new());
+
+    app.call_tool(
+        "write_python_tools",
+        json!({"workspace": workspace, "workflow": workflow, "text": "def a():\n    pass\n"}),
+    )
+    .unwrap();
+    assert_eq!(
+        app.take_events(),
+        vec![json!({"workspace": workspace, "workflow": workflow})]
+    );
+}
+
+#[test]
 fn send_message_with_a_tool_that_adds_a_state_returns_the_new_messages_and_emits_one_event() {
     let app = MockApp::new();
     let (workspace, workflow) = app.workflow();

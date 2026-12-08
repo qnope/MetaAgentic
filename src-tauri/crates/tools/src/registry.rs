@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use crate::ToolResult;
 use crate::dependencies::dependency_graph;
 use crate::levels::move_state;
+use crate::position_tools::{StatePosition, set_positions};
+use crate::python_tools::{list_python_tools, read_python_tools, write_python_tools};
 use crate::state_tools::{NewState, StateChanges, add_state, delete_state, update_state};
 use crate::transition_tools::{
     TransitionChanges, add_transition, delete_transition, update_transition,
@@ -87,6 +89,20 @@ struct WorkspaceNameArgs {
 struct WorkflowArgs {
     workspace: String,
     workflow: String,
+}
+
+#[derive(Deserialize)]
+struct PositionsArgs {
+    workspace: String,
+    workflow: String,
+    positions: Vec<StatePosition>,
+}
+
+#[derive(Deserialize)]
+struct PythonToolsTextArgs {
+    workspace: String,
+    workflow: String,
+    text: String,
 }
 
 #[derive(Deserialize)]
@@ -207,6 +223,15 @@ fn kind(description: &str, kinds: &[&str]) -> Value {
     json!({"type": "string", "description": description, "enum": kinds})
 }
 
+/// The reasoning effort, or null for none of its own.
+fn effort(description: &str) -> Value {
+    json!({
+        "type": ["string", "null"],
+        "description": description,
+        "enum": ["minimal", "low", "medium", "high", "max", null],
+    })
+}
+
 const NEW_KINDS: [&str; 5] = ["agent", "tool", "human", "subworkflow", "final"];
 const ALL_KINDS: [&str; 6] = ["initial", "agent", "tool", "human", "subworkflow", "final"];
 
@@ -267,6 +292,7 @@ fn update_workflow_settings_schema() -> Value {
                 "enum": ["sequential", "parallel"],
                 "description": "Whether the states run one after the other or at the same time.",
             },
+            "default_effort": effort("The reasoning effort of the agent and tool states that have none of their own; null for the default of the model."),
         })),
         &["workspace", "workflow"],
     )
@@ -293,10 +319,11 @@ fn update_state_schema() -> Value {
             "position": position("The new position, relative to the box of its parent."),
             "model": text("The LLM model of an agent or tool state."),
             "temperature": {"type": "number", "description": "The sampling temperature of the model."},
+            "effort": effort("The reasoning effort of an agent or tool state; null to use the default effort of the workflow."),
             "tools": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "The names of the tools the agent may use.",
+                "description": "The names of the tools the agent may use: built-in tools, run_start, run_event, run_status, and the Python tools of the workflow (list_python_tools).",
             },
             "max_turns": {
                 "type": "integer",
@@ -371,6 +398,36 @@ fn delete_transition_schema() -> Value {
             "index": {"type": "integer", "minimum": 0, "description": INDEX},
         })),
         &["workspace", "workflow", "state", "index"],
+    )
+}
+
+fn set_positions_schema() -> Value {
+    object(
+        in_workflow(json!({
+            "positions": {
+                "type": "array",
+                "description": "The new positions, one per state, each relative to the box of its parent.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "state": text(STATE),
+                        "x": {"type": "number", "description": "Horizontal coordinate, in pixels."},
+                        "y": {"type": "number", "description": "Vertical coordinate, in pixels."},
+                    },
+                    "required": ["state", "x", "y"],
+                },
+            },
+        })),
+        &["workspace", "workflow", "positions"],
+    )
+}
+
+fn write_python_tools_schema() -> Value {
+    object(
+        in_workflow(json!({
+            "text": text("The whole new text of the Python tools file: its public top-level functions, with a docstring and typed parameters, are the tools."),
+        })),
+        &["workspace", "workflow", "text"],
     )
 }
 
@@ -555,5 +612,41 @@ const TOOLS: &[Tool] = &[
         description: "Returns every workflow as a node and one edge per sub-workflow state that references another workflow.",
         schema: no_arguments,
         run: |store, _| dependency_graph(store),
+    },
+    Tool {
+        name: "set_positions",
+        description: "Saves the positions of several states, at any depth, in one write; an unknown state saves nothing.",
+        schema: set_positions_schema,
+        run: |store, args| {
+            let args: PositionsArgs = parse("set_positions", args)?;
+            set_positions(store, &args.workspace, &args.workflow, &args.positions)
+        },
+    },
+    Tool {
+        name: "read_python_tools",
+        description: "Returns the text of the Python tools file of a workflow (<workspace folder>/<workflow id>.py), or an empty text when it does not exist.",
+        schema: workflow_schema,
+        run: |store, args| {
+            let args: WorkflowArgs = parse("read_python_tools", args)?;
+            read_python_tools(store, &args.workspace, &args.workflow)
+        },
+    },
+    Tool {
+        name: "write_python_tools",
+        description: "Writes the whole text of the Python tools file of a workflow; read it first to keep its other functions.",
+        schema: write_python_tools_schema,
+        run: |store, args| {
+            let args: PythonToolsTextArgs = parse("write_python_tools", args)?;
+            write_python_tools(store, &args.workspace, &args.workflow, &args.text)
+        },
+    },
+    Tool {
+        name: "list_python_tools",
+        description: "Returns the names of the Python tools of a workflow: the public top-level functions of its tools file, in file order.",
+        schema: workflow_schema,
+        run: |store, args| {
+            let args: WorkflowArgs = parse("list_python_tools", args)?;
+            list_python_tools(store, &args.workspace, &args.workflow)
+        },
     },
 ];

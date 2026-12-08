@@ -16,7 +16,13 @@ const MAX_ROUNDS: usize = 25;
 const TOO_MANY_TOOL_CALLS: &str = "Stopped: too many tool calls in one answer.";
 
 /// The tools that only read: a call of any other tool that succeeds changes data.
-const READ_ONLY_TOOLS: [&str; 3] = ["list_workspaces", "get_workflow", "dependency_graph"];
+const READ_ONLY_TOOLS: [&str; 5] = [
+    "list_workspaces",
+    "get_workflow",
+    "dependency_graph",
+    "read_python_tools",
+    "list_python_tools",
+];
 
 /// The element selected in the UI, as it sends it: `{type: "state", id}` or `{type: "transition", from, idx}`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -184,6 +190,12 @@ Rules of levels:
 - A level has at least one Final step.
 - A transition links two siblings only: two states of the same level.
 - A state id is unique in the workflow, at all depths.
+
+Python tools: the Python tools of the workflow live in its tools file \"{workflow_id}.py\", next to its JSON file \
+in the folder of the workspace. Each public top-level function, with a docstring and typed parameters, is a \
+tool. Manage them with read_python_tools, write_python_tools (it writes the whole text: read it first to keep \
+the other functions) and list_python_tools; then give a tool to an agent or tool state by adding its name to the \
+tools of the state with update_state.
 
 Selection: {selection}
 
