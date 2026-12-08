@@ -1,0 +1,229 @@
+//! The tools on the states of a workflow, at any depth: `add_state`, `update_state`, `delete_state`.
+
+use model::{Position, State, StateKind, Store, Workflow, WorkflowRef};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::dependencies::check_cycle;
+use crate::layout::{boxes_around, make_room};
+use crate::levels::{
+    self, NEED_FINAL, NO_STATE, ONE_INITIAL, UNPLACED, add_to_level, can_contain, cannot_contain,
+    changeable, check_first_step, free_id, is_last_final, remove_from_level,
+};
+use crate::workflow_tools::{load_workflow, save};
+use crate::{ToolResult, required_name, same_name, to_json};
+
+/// The state that `add_state` creates.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct NewState {
+    pub kind: StateKind,
+    pub name: String,
+    /// The id of the state that holds the new one; the top level when missing.
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub position: Option<Position>,
+}
+
+/// The fields that `update_state` changes; a missing one keeps its value.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct StateChanges {
+    pub name: Option<String>,
+    pub kind: Option<StateKind>,
+    pub position: Option<Position>,
+    pub model: Option<String>,
+    pub temperature: Option<f64>,
+    pub tools: Option<Vec<String>>,
+    pub max_turns: Option<u32>,
+    pub prompt: Option<String>,
+    /// Saved on a state with children only.
+    pub collapsed: Option<bool>,
+    /// The workflow that a sub-workflow state runs, by ids.
+    pub subworkflow: Option<WorkflowRef>,
+}
+
+/// A new state in the level under its parent, with the workflow default model for an agent or a tool; returns
+/// it as saved, at the place it got.
+pub fn add_state(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+    new_state: &NewState,
+) -> ToolResult {
+    let mut workflow = load_workflow(store, workspace_id, workflow_id)?;
+    if new_state.kind == StateKind::Initial {
+        return Err(ONE_INITIAL.to_string());
+    }
+    let parent = new_state.parent.as_deref();
+    if let Some(parent_id) = parent {
+        let parent_state = levels::find(&workflow.states, parent_id).ok_or(NO_STATE)?;
+        if !can_contain(parent_state.kind) {
+            return Err(cannot_contain(parent_state.kind));
+        }
+    }
+    let name = free_state_name(&workflow, &new_state.name, new_state.kind, parent, None)?;
+    let model = matches!(new_state.kind, StateKind::Agent | StateKind::Tool)
+        .then(|| workflow.settings.default_model.clone());
+    let state = State {
+        model,
+        ..levels::step(
+            free_id(&workflow, name, &[]),
+            name,
+            new_state.kind,
+            UNPLACED,
+        )
+    };
+    let id = state.id.clone();
+    add_to_level(&mut workflow, parent, state, new_state.position)?;
+    let added = to_json(levels::find(&workflow.states, &id).ok_or(NO_STATE)?)?;
+    save(store, workspace_id, workflow)?;
+    Ok(added)
+}
+
+/// The state with the changes given; a state that becomes a Final step loses its transitions. A reference to
+/// a workflow that does not exist or that would close a cycle of references is refused.
+pub fn update_state(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+    state_id: &str,
+    changes: &StateChanges,
+) -> ToolResult {
+    let mut workflow = load_workflow(store, workspace_id, workflow_id)?;
+    let parent = levels::parent_of(&workflow.states, state_id).ok_or(NO_STATE)?;
+    let current = changeable(&workflow, state_id)?;
+    let kind = changes.kind.unwrap_or(current.kind);
+    if kind != current.kind {
+        check_kind_change(&workflow, current, kind, parent.as_deref())?;
+    }
+    let name = changes.name.as_deref().unwrap_or(&current.name);
+    let name =
+        free_state_name(&workflow, name, kind, parent.as_deref(), Some(state_id))?.to_string();
+    if let Some(target) = &changes.subworkflow {
+        load_workflow(store, &target.workspace, &target.workflow)?;
+    }
+
+    // A box that is collapsed or expanded changes size like one whose content changes.
+    let boxes = if changes.collapsed.is_some() {
+        Some(boxes_around(&workflow, state_id))
+    } else {
+        parent
+            .as_deref()
+            .filter(|_| changes.position.is_some())
+            .map(|parent_id| boxes_around(&workflow, parent_id))
+    };
+    let state = levels::find_mut(&mut workflow.states, state_id).ok_or(NO_STATE)?;
+    state.name = name;
+    state.kind = kind;
+    if kind == StateKind::Final {
+        state.transitions.clear();
+    }
+    apply_settings(state, changes);
+    if let Some(boxes) = &boxes {
+        make_room(&mut workflow, boxes);
+    }
+    let state = levels::find(&workflow.states, state_id).ok_or(NO_STATE)?;
+    check_cycle(store, workspace_id, &workflow, state)?;
+    let updated = to_json(state)?;
+    save(store, workspace_id, workflow)?;
+    Ok(updated)
+}
+
+/// The state and its subtree removed, with every transition that targets one of them.
+pub fn delete_state(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+    state_id: &str,
+) -> ToolResult {
+    let mut workflow = load_workflow(store, workspace_id, workflow_id)?;
+    changeable(&workflow, state_id)?;
+    let parent = levels::parent_of(&workflow.states, state_id).ok_or(NO_STATE)?;
+    let level = levels::level(&workflow, parent.as_deref()).ok_or(NO_STATE)?;
+    if is_last_final(level, state_id) {
+        return Err(NEED_FINAL.to_string());
+    }
+    check_first_step(level, parent.is_some(), state_id)?;
+    let boxes = parent
+        .as_deref()
+        .map(|parent_id| boxes_around(&workflow, parent_id));
+    remove_from_level(&mut workflow, parent.as_deref(), state_id)?;
+    if let Some(boxes) = &boxes {
+        make_room(&mut workflow, boxes);
+    }
+    save(store, workspace_id, workflow)?;
+    Ok(json!({"deleted": state_id}))
+}
+
+/// The name, trimmed, when no other state of the workflow has it in any case; Final steps of different levels
+/// may share a name.
+fn free_state_name<'name>(
+    workflow: &Workflow,
+    name: &'name str,
+    kind: StateKind,
+    parent: Option<&str>,
+    renamed: Option<&str>,
+) -> Result<&'name str, String> {
+    let name = required_name(name)?;
+    let used = levels::all_states(&workflow.states)
+        .into_iter()
+        .any(|(other, other_parent)| {
+            let finals_of_different_levels = kind == StateKind::Final
+                && other.kind == StateKind::Final
+                && other_parent != parent;
+            Some(other.id.as_str()) != renamed
+                && same_name(&other.name, name)
+                && !finals_of_different_levels
+        });
+    if used {
+        return Err(format!(r#"A state named "{name}" already exists."#));
+    }
+    Ok(name)
+}
+
+fn check_kind_change(
+    workflow: &Workflow,
+    current: &State,
+    kind: StateKind,
+    parent: Option<&str>,
+) -> Result<(), String> {
+    if kind == StateKind::Initial {
+        return Err(ONE_INITIAL.to_string());
+    }
+    if !current.children.is_empty() && !can_contain(kind) {
+        return Err(cannot_contain(kind));
+    }
+    let level = levels::level(workflow, parent).ok_or(NO_STATE)?;
+    if current.kind == StateKind::Final && is_last_final(level, &current.id) {
+        return Err(NEED_FINAL.to_string());
+    }
+    Ok(())
+}
+
+fn apply_settings(state: &mut State, changes: &StateChanges) {
+    if let Some(position) = changes.position {
+        state.position = position;
+    }
+    if let Some(model) = &changes.model {
+        state.model = Some(model.clone());
+    }
+    if let Some(temperature) = changes.temperature {
+        state.temperature = Some(temperature);
+    }
+    if let Some(tools) = &changes.tools {
+        state.tools = tools.clone();
+    }
+    if let Some(max_turns) = changes.max_turns {
+        state.max_turns = Some(max_turns);
+    }
+    if let Some(prompt) = &changes.prompt {
+        state.prompt = prompt.clone();
+    }
+    if let Some(subworkflow) = &changes.subworkflow {
+        state.subworkflow = Some(subworkflow.clone());
+    }
+    if let Some(collapsed) = changes.collapsed.filter(|_| !state.children.is_empty()) {
+        state.collapsed = collapsed;
+    }
+}

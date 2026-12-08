@@ -1,0 +1,160 @@
+/* The styles of `prototype/workflow-editor.html` (same colors and sizes), with the window filling the screen,
+   plus the elements the prototype does not have: boxes, context menu, rename input, view toggle, banners. */
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body { margin: 0; background: #0b0d12; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #d7dbe4; }
+.app { height: 100%; overflow: hidden; background: #12151c; display: flex; flex-direction: column; }
+.titlebar { height: 36px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px; background: #0f1218; border-bottom: 1px solid #222733; }
+.dot { width: 12px; height: 12px; border-radius: 50%; }
+.titlebar .t { flex: 1; text-align: center; color: #8a92a5; font-size: 12px; margin-right: 60px; }
+.cols { flex: 1; display: flex; min-height: 0; }
+
+/* Column 1: workspaces */
+.side { width: 250px; flex: none; background: #0f1218; border-right: 1px solid #222733; display: flex; flex-direction: column; }
+.side h2 { margin: 0; padding: 14px 14px 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #6c7488; display: flex; justify-content: space-between; align-items: center; }
+.side-list { flex: 1; overflow: auto; padding: 0 8px 8px; }
+.proj { margin-bottom: 4px; }
+.proj-h { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border-radius: 6px; cursor: pointer; color: #c3c9d6; font-weight: 600; }
+.proj-h:hover { background: #181c25; }
+.proj-h .caret { width: 10px; color: #6c7488; font-size: 10px; }
+.proj-h .add { margin-left: auto; opacity: 0; color: #8a92a5; padding: 0 4px; border-radius: 4px; }
+.proj-h:hover .add { opacity: 1; }
+.proj-h .add:hover { background: #262b36; color: #fff; }
+.conv { padding: 6px 8px 6px 26px; border-radius: 6px; cursor: pointer; color: #9aa2b4; display: flex; flex-direction: column; }
+.conv:hover { background: #181c25; }
+.conv.active { background: #1f2533; color: #fff; }
+.conv small { color: #5f677a; font-size: 11px; }
+.side-foot { padding: 10px; border-top: 1px solid #222733; }
+
+/* Column 2: chat */
+.chat { width: 420px; flex: none; border-right: 1px solid #222733; display: flex; flex-direction: column; background: #12151c; }
+.chat-h { padding: 12px 16px; border-bottom: 1px solid #222733; }
+.chat-h .title { font-weight: 600; color: #fff; font-size: 14px; }
+.ctx { margin-top: 4px; font-size: 12px; color: #7d8597; }
+.msgs { flex: 1; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.msg { max-width: 92%; padding: 9px 12px; border-radius: 10px; white-space: pre-wrap; }
+.msg.user { align-self: flex-end; background: #2a3550; color: #eef1f7; border-bottom-right-radius: 3px; }
+.msg.assistant { align-self: flex-start; background: #1a1e28; border: 1px solid #252a36; border-bottom-left-radius: 3px; }
+.msg.system { align-self: center; font-size: 12px; color: #7fcf9b; background: transparent; padding: 2px; }
+.msg .who { font-size: 11px; color: #7d8597; margin-bottom: 2px; }
+.typing { color: #7d8597; font-style: italic; }
+.empty { margin: auto; text-align: center; color: #6c7488; max-width: 280px; }
+.composer { border-top: 1px solid #222733; padding: 12px; }
+.composer textarea { width: 100%; height: 74px; resize: none; background: #0f1218; border: 1px solid #2a303d; border-radius: 8px; color: #e6e9f0; padding: 9px 10px; font: inherit; }
+.composer textarea:focus { outline: none; border-color: #5b7cfa; }
+.composer .row { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; color: #6c7488; font-size: 11px; }
+
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 10px; font-size: 12px; background: #232a3a; border: 1px solid #34405a; color: #b9c6ff; cursor: pointer; white-space: nowrap; }
+.chip:hover { border-color: #5b7cfa; color: #fff; }
+.chip.sel { background: #33427a; border-color: #5b7cfa; color: #fff; }
+.chip.gone { text-decoration: line-through; opacity: .5; cursor: default; }
+
+/* Column 3: graph + panel */
+.right { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.toolbar { height: 44px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 1px solid #222733; background: #10131a; }
+.toolbar .sep { width: 1px; height: 20px; background: #2a303d; margin: 0 4px; }
+.toolbar .status { margin-left: auto; color: #7d8597; font-size: 12px; }
+.graph { flex: 1; position: relative; min-height: 0; overflow: auto; background: #12151c; background-image: radial-gradient(#232836 1px, transparent 1px); background-size: 18px 18px; }
+.graph svg { display: block; user-select: none; }
+/* Sized to its states, at least the graph area, which scrolls to the farthest ones. */
+.graph svg.workflow-graph { min-width: 100%; min-height: 100%; }
+.graph .empty-g { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; color: #6c7488; pointer-events: none; }
+.node { cursor: grab; }
+.node rect.body { fill: #1a1f2b; stroke: #343b4c; stroke-width: 1.5; }
+.node:hover rect.body { stroke: #56607a; }
+.node.sel rect.body { stroke: #5b7cfa; stroke-width: 2.5; filter: drop-shadow(0 0 6px rgba(91,124,250,.55)); }
+.node.initial.sel circle { filter: drop-shadow(0 0 6px rgba(91,124,250,.55)); }
+.node text.name { fill: #eef1f7; font-size: 13px; font-weight: 600; }
+.node text.sub { fill: #7d8597; font-size: 11px; }
+.edge path.line { fill: none; stroke: #4a5266; stroke-width: 1.6; }
+.edge path.hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.edge:hover path.line { stroke: #7d8aa8; }
+.edge.sel path.line { stroke: #5b7cfa; stroke-width: 2.4; }
+/* The label of an arrow, over the states of its level, on a background that hides the lines under it. */
+.edge-label { cursor: pointer; }
+.edge-label rect.bg { fill: #12151c; fill-opacity: .92; }
+.edge-label text { fill: #9aa2b4; font-size: 11px; }
+.edge-label:hover text { fill: #c3cad8; }
+.edge-label.sel rect.bg { stroke: #5b7cfa; stroke-width: 1; }
+.edge-label.sel text { fill: #b9c6ff; }
+
+.panel { height: 310px; flex: none; border-top: 1px solid #2a303d; display: flex; flex-direction: column; background: #0f1218; }
+.panel-h { display: flex; align-items: center; gap: 2px; padding: 0 10px; border-bottom: 1px solid #222733; height: 38px; flex: none; }
+.tab { padding: 0 12px; height: 38px; display: flex; align-items: center; cursor: pointer; color: #8a92a5; border-bottom: 2px solid transparent; }
+.tab:hover { color: #d7dbe4; }
+.tab.on { color: #fff; border-bottom-color: #5b7cfa; }
+.panel-h .pick { margin-left: auto; display: flex; align-items: center; gap: 6px; color: #7d8597; font-size: 12px; }
+.panel-b { flex: 1; overflow: auto; padding: 14px 16px; }
+.grid { display: grid; grid-template-columns: 150px 1fr 150px 1fr; gap: 10px 14px; align-items: start; }
+.grid label { color: #8a92a5; padding-top: 6px; }
+.field { display: flex; flex-direction: column; gap: 3px; }
+.err { color: #ff7a7a; font-size: 12px; min-height: 0; }
+input[type=text], input[type=number], select, textarea.prompt { background: #151924; border: 1px solid #2a303d; color: #e6e9f0; border-radius: 6px; padding: 6px 8px; font: inherit; width: 100%; }
+input:focus, select:focus, textarea.prompt:focus { outline: none; border-color: #5b7cfa; }
+.pick select { width: 200px; padding: 4px 6px; }
+textarea.prompt { height: 100%; min-height: 210px; resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.55; }
+.tools { display: flex; flex-wrap: wrap; gap: 6px 14px; padding-top: 5px; }
+.tools label { color: #c3c9d6; padding: 0; display: flex; gap: 5px; align-items: center; }
+.btn { background: #1c2130; border: 1px solid #2f3647; color: #d7dbe4; border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+.btn:hover { background: #252b3c; border-color: #44506a; }
+.btn.primary { background: #4561e0; border-color: #4561e0; color: #fff; }
+.btn.primary:hover { background: #5470ee; }
+.btn.primary:disabled { background: #2a3150; border-color: #2a3150; color: #7d8597; cursor: default; }
+.btn.danger { color: #ff8b8b; }
+.trs { display: flex; flex-direction: column; gap: 4px; padding-top: 4px; }
+.tr { display: flex; align-items: center; gap: 6px; }
+.tr .x { margin-left: auto; color: #6c7488; cursor: pointer; padding: 0 5px; }
+.tr .x:hover { color: #ff8b8b; }
+.banner { background: #2a1719; border: 1px solid #5a2a2e; color: #ff9a9a; padding: 7px 10px; border-radius: 6px; margin-bottom: 10px; }
+.kv { display: grid; grid-template-columns: 170px 1fr; gap: 6px 12px; }
+.kv dt { color: #8a92a5; } .kv dd { margin: 0; }
+.muted { color: #6c7488; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+h4 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: #6c7488; }
+pre.scxml { margin: 0; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: #9aa2b4; }
+pre.scxml .ln { display: block; padding: 0 6px; border-radius: 3px; cursor: pointer; }
+pre.scxml .ln:hover { background: #181c25; }
+pre.scxml .ln.hl { background: #1f2847; color: #dfe5ff; }
+pre.scxml .tag { color: #7aa2ff; } pre.scxml .attr { color: #e0b45a; } pre.scxml .val { color: #8fd19e; }
+.prompt-wrap { display: flex; flex-direction: column; height: 100%; gap: 6px; }
+.prompt-wrap .meta { display: flex; justify-content: space-between; color: #6c7488; font-size: 12px; }
+
+/* Boxes: the states with children, drawn expanded in the workflow graph. */
+.box .box-h { cursor: grab; }
+.box .frame { transition: stroke-width .1s; }
+.box.sel > .frame { stroke: #5b7cfa; stroke-width: 2.5; filter: drop-shadow(0 0 6px rgba(91,124,250,.55)); }
+.box .box-h:hover .head { filter: brightness(1.25); }
+.node .toggle:hover, .box .toggle:hover { fill: #fff; }
+
+/* Banners: the tool errors of the sidebar, the graph and the panel. */
+.side .banner { margin: 0 8px 8px; font-size: 12px; }
+/* Out of the scrolling graph, so that it stays in view whatever the scroll. */
+.graph-view { flex: 1; position: relative; min-height: 0; display: flex; flex-direction: column; }
+.graph-view > .banner { position: absolute; top: 10px; left: 12px; right: 12px; z-index: 1; margin: 0; }
+.err:empty { display: none; }
+input.bad, select.bad, textarea.bad { border-color: #ff6b6b; background: #2a1719; }
+
+/* Context menu of the sidebar ("Rename" / "Delete"). */
+.menu { z-index: 10; min-width: 130px; padding: 4px; display: flex; flex-direction: column; background: #1a1e28; border: 1px solid #2f3647; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.menu button { background: none; border: 0; border-radius: 5px; color: #d7dbe4; font: inherit; text-align: left; padding: 6px 10px; cursor: pointer; }
+.menu button:hover { background: #252b3c; color: #fff; }
+
+/* Rename input of a row of the sidebar. */
+input.rename { flex: 1; min-width: 0; background: #151924; border: 1px solid #5b7cfa; color: #e6e9f0; border-radius: 4px; padding: 1px 5px; font: inherit; }
+input.rename:focus { outline: none; }
+
+/* "Workflow | Dependencies" toggle of the graph column. */
+.view-toggle { display: inline-flex; }
+.view-toggle .btn { border-radius: 0; padding: 4px 10px; }
+.view-toggle .btn:first-child { border-radius: 6px 0 0 6px; }
+.view-toggle .btn:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+.view-toggle .btn.on { background: #2a3550; border-color: #5b7cfa; color: #fff; }
+
+/* Dependency graph: one box per workspace. */
+.ws-box .node.sel rect.body { stroke: #5b7cfa; stroke-width: 2.5; filter: drop-shadow(0 0 6px rgba(91,124,250,.55)); }
+.node.initial.sel circle { filter: drop-shadow(0 0 6px rgba(91,124,250,.55)); }
+
+/* Panel bodies. */
+.settings { display: flex; flex-direction: column; }
+.actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.panel-b .chip { margin: 1px 2px; }

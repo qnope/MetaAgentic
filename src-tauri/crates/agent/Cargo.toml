@@ -1,0 +1,17 @@
+[package]
+name = "agent"
+description = "Chat assistant of MetaAgentic: the LLM loop that edits a workflow through the tools library"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+genai = "0.7.7"
+model = { path = "../model" }
+serde.workspace = true
+serde_json.workspace = true
+tools = { path = "../tools" }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { version = "1", features = ["macros", "rt"] }

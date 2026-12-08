@@ -1,6 +1,6 @@
 # MetaAgentic
 
-MetaAgentic is a desktop app for developers to create agentic workflows (skills, agents, hooks, chains of steps) by chatting and with a visual editor, then run and monitor them on their projects. It runs its own agent loop and works with any LLM provider, so it does not depend on Claude Code, Cursor or any other tool.
+MetaAgentic is a desktop app for developers to create agentic workflows (skills, agents, hooks, chains of steps) by chatting and with a visual editor. It runs its own agent loop and works with any LLM provider, so it does not depend on Claude Code, Cursor or any other tool.
 
 ## Technology
 1. Tauri 2 desktop app
