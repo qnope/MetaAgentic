@@ -1,7 +1,7 @@
 //! The tools on the states of a workflow, at any depth: `add_state`, `update_state`, `delete_state`.
 
-use model::{Position, State, StateKind, Store, Workflow, WorkflowRef};
-use serde::Deserialize;
+use model::{Effort, Position, State, StateKind, Store, Workflow, WorkflowRef};
+use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
 use crate::dependencies::check_cycle;
@@ -34,6 +34,9 @@ pub struct StateChanges {
     pub position: Option<Position>,
     pub model: Option<String>,
     pub temperature: Option<f64>,
+    /// `Some(None)` for an explicit null: the state then uses the default effort of the workflow.
+    #[serde(deserialize_with = "change_to_null")]
+    pub effort: Option<Option<Effort>>,
     pub tools: Option<Vec<String>>,
     pub max_turns: Option<u32>,
     pub prompt: Option<String>,
@@ -211,6 +214,9 @@ fn apply_settings(state: &mut State, changes: &StateChanges) {
     if let Some(temperature) = changes.temperature {
         state.temperature = Some(temperature);
     }
+    if let Some(effort) = changes.effort {
+        state.effort = effort;
+    }
     if let Some(tools) = &changes.tools {
         state.tools = tools.clone();
     }
@@ -226,4 +232,13 @@ fn apply_settings(state: &mut State, changes: &StateChanges) {
     if let Some(collapsed) = changes.collapsed.filter(|_| !state.children.is_empty()) {
         state.collapsed = collapsed;
     }
+}
+
+/// A field that may be cleared: absent gives `None` (with `#[serde(default)]`), null gives `Some(None)`.
+pub(crate) fn change_to_null<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }

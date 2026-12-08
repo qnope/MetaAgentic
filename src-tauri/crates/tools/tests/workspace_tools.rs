@@ -298,6 +298,7 @@ fn update_workflow_settings_saves_the_new_values() {
         default_model: Some("gpt-5".into()),
         max_iterations: Some(12),
         mode: Some(Mode::Parallel),
+        default_effort: None,
     };
 
     update_workflow_settings(&store, &development, &id, &changes).unwrap();
@@ -323,6 +324,7 @@ fn update_workflow_settings_keeps_the_values_not_given() {
         default_model: Some("gpt-5".into()),
         max_iterations: None,
         mode: None,
+        default_effort: None,
     };
 
     update_workflow_settings(&store, &development, &id, &changes).unwrap();
@@ -391,6 +393,7 @@ fn development_workspace_with_two_workflows_renamed_and_set() {
         default_model: Some("gpt-5".into()),
         max_iterations: None,
         mode: None,
+        default_effort: None,
     };
     update_workflow_settings(&store, &development, &bugfix, &changes).unwrap();
 
