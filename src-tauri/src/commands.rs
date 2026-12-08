@@ -1,6 +1,8 @@
 //! The work of the Tauri commands, apart from the window so that the tests run it: each command runs the tools
 //! library or the assistant, and tells the UI what changed. No business logic lives here.
 
+use std::path::Path;
+
 use agent::{Assistant, LlmClient, UserMessage};
 use model::{Message, Store};
 use serde::Serialize;
@@ -87,4 +89,14 @@ pub async fn send_message<L: LlmClient>(
 /// The models suggested in the model fields, read from the environment by `lookup`.
 pub fn model_suggestions(lookup: impl Fn(&str) -> Option<String>) -> Vec<String> {
     agent::model_suggestions(lookup)
+}
+
+/// The `mcpServers` JSON that starts the workflow server `server` for the workflow.
+pub fn mcp_config(
+    store: &Store,
+    server: &Path,
+    workspace: &str,
+    workflow: &str,
+) -> Result<Value, String> {
+    crate::mcp_config::mcp_config(store, server, workspace, workflow)
 }
