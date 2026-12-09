@@ -11,6 +11,7 @@ import {
   shortName,
   stateSize,
 } from './graphLayout';
+import type { Edge } from './graphLayout';
 import type { State, StateKind, Transition } from './types';
 
 function state(
@@ -30,6 +31,7 @@ function state(
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions,
@@ -155,11 +157,11 @@ function quadratic(d: string) {
   return { start: { x: x0, y: y0 }, control: { x: cx, y: cy }, end: { x: x2, y: y2 } };
 }
 
-/** Points along a path `M x0,y0 Q cx,cy x2,y2`, its ends excluded. */
-function along(d: string): { x: number; y: number }[] {
+/** `steps - 1` points along a path `M x0,y0 Q cx,cy x2,y2`, its ends excluded. */
+function along(d: string, steps = 20): { x: number; y: number }[] {
   const { start, control, end } = quadratic(d);
-  return Array.from({ length: 19 }, (_, i) => {
-    const t = (i + 1) / 20;
+  return Array.from({ length: steps - 1 }, (_, i) => {
+    const t = (i + 1) / steps;
     const u = 1 - t;
     return {
       x: u * u * start.x + 2 * u * t * control.x + t * t * end.x,
@@ -296,5 +298,53 @@ describe('levelEdges labels of a pair of reverse transitions (B48)', () => {
     const middle = midpoint(approved.d);
     expect(approved.lx).toBeCloseTo(middle.x);
     expect(approved.ly).toBeCloseTo(middle.y);
+  });
+});
+
+describe('levelEdges around a sibling in the way (B31)', () => {
+  // The remark: Research above the box Implement above Approve, and the back transition Approve -> Research
+  // ("no"), drawn as a straight line through the whole box.
+  const implement = state('implement', 'agent', 0, 120, [to('approve', 'done')], [
+    state('i-init', 'initial', 20, 50, [to('write-tests')]),
+    state('write-tests', 'agent', 70, 44, [to('write-code', 'written')]),
+    state('write-code', 'agent', 300, 44),
+    state('i-end', 'final', 300, 200),
+  ]);
+  const level = [
+    state('init', 'initial', 165, 0, [to('research')]),
+    state('research', 'agent', 100, 40, [to('implement', 'planned')]),
+    implement,
+    state('approve', 'human', 100, 480, [to('research', 'no'), to('end', 'yes')]),
+    state('end', 'final', 100, 600),
+  ];
+  const rects = Object.fromEntries(level.map((s) => [s.id, { ...s.position, ...stateSize(s) }]));
+  const edges = levelEdges(level);
+  const no = edges.find((edge) => edge.label === 'no')!;
+  const labelBox = (edge: Edge) => ({ x: edge.lx - edge.lw / 2, y: edge.ly - edge.lh / 2, width: edge.lw, height: edge.lh });
+  const overlap = (a: Box, b: Box) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+
+  it('routes the curve around the box between its two states', () => {
+    expect(rects.implement.y + rects.implement.height).toBeLessThan(480);
+    for (const point of along(no.d)) {
+      for (const id of ['implement', 'research', 'approve', 'init', 'end']) expect(inside(point, rects[id])).toBe(false);
+    }
+  });
+
+  it('keeps the curve off the labels of the other arrows', () => {
+    for (const other of edges.filter((edge) => edge.label && edge !== no)) {
+      for (const point of along(no.d, 200)) expect(inside(point, labelBox(other))).toBe(false);
+    }
+  });
+
+  it('puts its label on the middle of the curve, outside every state', () => {
+    expect(toBorder(midpoint(no.d), labelBox(no))).toBe(0);
+    for (const rect of Object.values(rects)) expect(overlap(labelBox(no), rect)).toBe(false);
+  });
+
+  it('keeps straight a transition with nothing in the way', () => {
+    const yes = edges.find((edge) => edge.label === 'yes')!;
+    const { start, control: middle, end } = quadratic(yes.d);
+    expect(middle.x).toBeCloseTo((start.x + end.x) / 2, 0);
   });
 });

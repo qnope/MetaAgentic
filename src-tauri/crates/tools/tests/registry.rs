@@ -64,6 +64,10 @@ fn definitions_give_each_tool_a_description_and_an_object_schema_with_its_requir
             vec!["workspace", "workflow", "state", "index"],
         ),
         ("dependency_graph", vec![]),
+        ("set_positions", vec!["workspace", "workflow", "positions"]),
+        ("read_python_tools", vec!["workspace", "workflow"]),
+        ("write_python_tools", vec!["workspace", "workflow", "text"]),
+        ("list_python_tools", vec!["workspace", "workflow"]),
     ]);
 
     let definitions = definitions();
@@ -72,7 +76,7 @@ fn definitions_give_each_tool_a_description_and_an_object_schema_with_its_requir
         .iter()
         .map(|definition| definition.name)
         .collect();
-    assert_eq!(names.len(), 17);
+    assert_eq!(names.len(), 21);
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(sorted, expected.keys().copied().collect::<Vec<_>>());
@@ -320,4 +324,180 @@ fn each_tool_runs_with_the_arguments_named_as_the_ui_sends_them() {
         call(&store, "list_workspaces", &json!({})).unwrap(),
         json!([])
     );
+}
+
+fn schema_of(name: &str) -> Value {
+    definitions()
+        .into_iter()
+        .find(|definition| definition.name == name)
+        .unwrap()
+        .schema
+}
+
+#[test]
+fn update_state_and_update_workflow_settings_take_an_effort_among_the_5_values_or_null() {
+    let allowed = json!(["minimal", "low", "medium", "high", "max", null]);
+    for (tool, property) in [
+        ("update_state", "effort"),
+        ("update_workflow_settings", "default_effort"),
+    ] {
+        let effort = &schema_of(tool)["properties"][property];
+        assert_eq!(effort["type"], json!(["string", "null"]), "{tool}");
+        assert_eq!(effort["enum"], allowed, "{tool}");
+    }
+}
+
+#[test]
+fn update_state_and_update_workflow_settings_save_the_effort_through_the_registry() {
+    let (_root, store) = empty_store();
+    let (workspace, workflow) = workflow(&store);
+    let flow = json!({"workspace": workspace, "workflow": workflow});
+    let plan = id_of(
+        &call(
+            &store,
+            "add_state",
+            &json!({"workspace": workspace, "workflow": workflow, "kind": "agent", "name": "Plan"}),
+        )
+        .unwrap(),
+    );
+
+    let state = call(
+        &store,
+        "update_state",
+        &json!({"workspace": workspace, "workflow": workflow, "state": plan, "effort": "high"}),
+    )
+    .unwrap();
+    let settings = call(
+        &store,
+        "update_workflow_settings",
+        &json!({"workspace": workspace, "workflow": workflow, "default_effort": "low"}),
+    )
+    .unwrap();
+
+    assert_eq!(state["effort"], "high");
+    assert_eq!(settings["settings"]["default_effort"], "low");
+    let saved = call(&store, "get_workflow", &flow).unwrap();
+    assert_eq!(saved["settings"]["default_effort"], "low");
+}
+
+/// The workflow of `workflow(store)` with the agent "Outer", "Inner" in it and "Deep" in "Inner".
+fn nested(store: &Store) -> (String, String) {
+    let (workspace, workflow) = workflow(store);
+    for (name, parent) in [
+        ("Outer", Value::Null),
+        ("Inner", json!("outer")),
+        ("Deep", json!("inner")),
+    ] {
+        call(
+            store,
+            "add_state",
+            &json!({"workspace": workspace, "workflow": workflow, "kind": "agent", "name": name, "parent": parent}),
+        )
+        .unwrap();
+    }
+    (workspace, workflow)
+}
+
+fn position_in(states: &Value, id: &str) -> Option<Value> {
+    states.as_array()?.iter().find_map(|state| {
+        if state["id"] == id {
+            Some(state["position"].clone())
+        } else {
+            position_in(&state["children"], id)
+        }
+    })
+}
+
+#[test]
+fn set_positions_saves_the_positions_of_3_states_at_different_depths() {
+    let (root, store) = empty_store();
+    let (workspace, workflow) = nested(&store);
+
+    call(
+        &store,
+        "set_positions",
+        &json!({"workspace": workspace, "workflow": workflow, "positions": [
+            {"state": "outer", "x": 11.0, "y": 12.0},
+            {"state": "inner", "x": 21.0, "y": 52.0},
+            {"state": "deep", "x": 31.0, "y": 62.0},
+        ]}),
+    )
+    .unwrap();
+
+    let file = root
+        .path()
+        .join(&workspace)
+        .join(format!("{workflow}.json"));
+    let saved: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    let states = &saved["states"];
+    assert_eq!(
+        position_in(states, "outer"),
+        Some(json!({"x": 11.0, "y": 12.0}))
+    );
+    assert_eq!(
+        position_in(states, "inner"),
+        Some(json!({"x": 21.0, "y": 52.0}))
+    );
+    assert_eq!(
+        position_in(states, "deep"),
+        Some(json!({"x": 31.0, "y": 62.0}))
+    );
+}
+
+#[test]
+fn the_python_tools_file_tools_run_through_the_registry() {
+    let (root, store) = empty_store();
+    let (workspace, workflow) = workflow(&store);
+    let flow = json!({"workspace": workspace, "workflow": workflow});
+    let text = "def greet(name: str) -> str:\n    \"\"\"Says hello.\"\"\"\n    return name\n";
+
+    assert_eq!(call(&store, "read_python_tools", &flow), Ok(json!("")));
+    call(
+        &store,
+        "write_python_tools",
+        &json!({"workspace": workspace, "workflow": workflow, "text": text}),
+    )
+    .unwrap();
+
+    let file = root.path().join(&workspace).join(format!("{workflow}.py"));
+    assert_eq!(fs::read_to_string(file).unwrap(), text);
+    assert_eq!(call(&store, "read_python_tools", &flow), Ok(json!(text)));
+    assert_eq!(
+        call(&store, "list_python_tools", &flow),
+        Ok(json!(["greet"]))
+    );
+}
+
+#[test]
+fn each_new_tool_with_a_missing_argument_is_an_error_that_names_the_tool_and_the_argument() {
+    let (_root, store) = empty_store();
+    let (workspace, workflow) = workflow(&store);
+    let cases = [
+        (
+            "set_positions",
+            json!({"workspace": workspace, "workflow": workflow}),
+            "positions",
+        ),
+        (
+            "read_python_tools",
+            json!({"workspace": workspace}),
+            "workflow",
+        ),
+        (
+            "write_python_tools",
+            json!({"workspace": workspace, "workflow": workflow}),
+            "text",
+        ),
+        (
+            "list_python_tools",
+            json!({"workflow": workflow}),
+            "workspace",
+        ),
+    ];
+
+    for (tool, args, missing) in cases {
+        let error = call(&store, tool, &args).unwrap_err();
+        assert!(error.contains(tool), "{error}");
+        assert!(error.contains(missing), "{error}");
+    }
 }

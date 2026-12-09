@@ -13,6 +13,7 @@ function state(id: string, name: string, kind: StateKind, children: State[] = []
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions: [],

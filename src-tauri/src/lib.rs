@@ -2,6 +2,7 @@
 //! startup in the root folder of the workflows.
 
 pub mod commands;
+pub mod mcp_config;
 
 use agent::{Assistant, GenaiClient, Selection, UserMessage};
 use model::{Message, Store};
@@ -43,6 +44,16 @@ async fn send_message<R: Runtime>(
 }
 
 #[tauri::command]
+fn mcp_config(
+    store: State<'_, Store>,
+    workspace: String,
+    workflow: String,
+) -> Result<Value, String> {
+    let server = mcp_config::server_path();
+    commands::mcp_config(&store, &server, &workspace, &workflow)
+}
+
+#[tauri::command]
 fn model_suggestions() -> Vec<String> {
     commands::model_suggestions(environment)
 }
@@ -54,6 +65,7 @@ pub fn with_commands<R: Runtime>(builder: Builder<R>, store: Store) -> Builder<R
         .invoke_handler(tauri::generate_handler![
             call_tool,
             send_message,
+            mcp_config,
             model_suggestions
         ])
 }

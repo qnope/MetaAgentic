@@ -1,5 +1,7 @@
-// The settings of the open workflow, shown when nothing is selected: name, default model, max iterations, mode.
+// The settings of the open workflow, shown when nothing is selected: name, default model, max iterations, mode,
+// default effort.
 import type { Mode, Workflow } from '../../types';
+import { EffortSelect } from '../EffortSelect';
 import { Field, ModelInput, SavedInput } from '../ModelInput';
 import type { PanelTools } from './SettingsTab';
 
@@ -81,6 +83,16 @@ export function WorkflowSettings({ workflow, models, tools }: WorkflowSettingsPr
             </option>
           ))}
         </select>
+      </Field>
+
+      <label htmlFor="w-effort">Default effort</label>
+      <Field error={tools.error('default_effort')}>
+        <EffortSelect
+          id="w-effort"
+          className={tools.invalid('default_effort') ? 'bad' : undefined}
+          value={settings.default_effort}
+          onChange={(effort) => save('default_effort', effort)}
+        />
       </Field>
     </div>
   );

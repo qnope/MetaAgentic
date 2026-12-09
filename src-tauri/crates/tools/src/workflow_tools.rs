@@ -3,12 +3,13 @@
 
 use std::fs;
 
-use model::{Mode, Position, State, StateKind, Store, Transition, Workflow, WorkflowSettings};
+use model::{Effort, Mode, Position, State, StateKind, Store, Transition, Workflow, WorkflowSettings};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::dependencies::{check_unused, workflow_ref};
 use crate::layout::place_initial;
+use crate::state_tools::change_to_null;
 use crate::levels::{UNPLACED, step};
 use crate::workspace_tools::load_workspace;
 use crate::{ToolResult, file_error, now, required_name, same_name, to_json, unique_slug};
@@ -24,6 +25,9 @@ pub struct SettingsChanges {
     pub default_model: Option<String>,
     pub max_iterations: Option<u32>,
     pub mode: Option<Mode>,
+    /// `Some(None)` for an explicit null: the workflow then has no default effort.
+    #[serde(default, deserialize_with = "change_to_null")]
+    pub default_effort: Option<Option<Effort>>,
 }
 
 pub fn get_workflow(store: &Store, workspace_id: &str, workflow_id: &str) -> ToolResult {
@@ -44,6 +48,7 @@ pub fn create_workflow(store: &Store, workspace_id: &str, name: &str) -> ToolRes
             default_model: DEFAULT_MODEL.to_string(),
             max_iterations: DEFAULT_MAX_ITERATIONS,
             mode: Mode::Sequential,
+            default_effort: None,
         },
         states: first_level(),
         messages: vec![],
@@ -89,6 +94,9 @@ pub fn update_workflow_settings(
     }
     if let Some(mode) = changes.mode {
         settings.mode = mode;
+    }
+    if let Some(default_effort) = changes.default_effort {
+        settings.default_effort = default_effort;
     }
     save(store, workspace_id, workflow)
 }

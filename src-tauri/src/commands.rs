@@ -1,6 +1,8 @@
 //! The work of the Tauri commands, apart from the window so that the tests run it: each command runs the tools
 //! library or the assistant, and tells the UI what changed. No business logic lives here.
 
+use std::path::Path;
+
 use agent::{Assistant, LlmClient, UserMessage};
 use model::{Message, Store};
 use serde::Serialize;
@@ -11,7 +13,13 @@ use tauri::{AppHandle, Runtime};
 pub const WORKFLOW_CHANGED: &str = "workflow-changed";
 
 /// The tools that only read: a call of any other tool that succeeds changes data.
-const READ_ONLY_TOOLS: [&str; 3] = ["list_workspaces", "get_workflow", "dependency_graph"];
+const READ_ONLY_TOOLS: [&str; 5] = [
+    "list_workspaces",
+    "get_workflow",
+    "dependency_graph",
+    "read_python_tools",
+    "list_python_tools",
+];
 
 /// The payload of the event `workflow-changed`: the ids of the changed workspace and workflow, the workflow
 /// empty when the change is that of a workspace.
@@ -87,4 +95,14 @@ pub async fn send_message<L: LlmClient>(
 /// The models suggested in the model fields, read from the environment by `lookup`.
 pub fn model_suggestions(lookup: impl Fn(&str) -> Option<String>) -> Vec<String> {
     agent::model_suggestions(lookup)
+}
+
+/// The `mcpServers` JSON that starts the workflow server `server` for the workflow.
+pub fn mcp_config(
+    store: &Store,
+    server: &Path,
+    workspace: &str,
+    workflow: &str,
+) -> Result<Value, String> {
+    crate::mcp_config::mcp_config(store, server, workspace, workflow)
 }

@@ -83,6 +83,7 @@ function SettingsForm({ workspace, workflow, selection, onSelect, workspaces, mo
     }
     return (
       <StateSettings
+        workspace={workspace}
         workflow={workflow}
         state={state}
         onSelect={onSelect}

@@ -3,9 +3,10 @@ use std::sync::{Arc, Mutex};
 use agent::genai::adapter::AdapterKind;
 use agent::genai::chat::{ChatRequest, ChatRole, MessageContent, ToolCall};
 use agent::{
-    Assistant, LlmClient, Reply, Selection, UserMessage, assistant_model, model_suggestions,
+    Assistant, LlmClient, Reply, Selection, UserMessage, assistant_effort, assistant_model,
+    model_suggestions,
 };
-use model::{Message, Role, Store, Workflow};
+use model::{Effort, Message, Role, Store, Workflow};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tools::registry::{call, definitions};
@@ -31,8 +32,8 @@ fn with_model() -> impl Fn(&str) -> Option<String> {
     env(&[("METAAGENTIC_MODEL", "test-model")])
 }
 
-/// The model and the request of each call to the fake LLM.
-type Calls = Arc<Mutex<Vec<(String, ChatRequest)>>>;
+/// The model, the request and the reasoning effort of each call to the fake LLM.
+type Calls = Arc<Mutex<Vec<(String, ChatRequest, Option<Effort>)>>>;
 
 /// An LLM that gives the answer of `answer` for the round number (from 0) and records every request.
 struct FakeLlm {
@@ -60,9 +61,14 @@ impl FakeLlm {
 }
 
 impl LlmClient for FakeLlm {
-    async fn chat(&self, model: &str, request: ChatRequest) -> Result<MessageContent, String> {
+    async fn chat(
+        &self,
+        model: &str,
+        request: ChatRequest,
+        effort: Option<Effort>,
+    ) -> Result<MessageContent, String> {
         let mut calls = self.calls.lock().unwrap();
-        calls.push((model.to_string(), request));
+        calls.push((model.to_string(), request, effort));
         (self.answer)(calls.len() - 1)
     }
 }
@@ -194,6 +200,32 @@ fn the_suggestions_without_metaagentic_models_hold_models_of_anthropic_openai_ge
     assert!(kinds.contains(&AdapterKind::Ollama), "{suggestions:?}");
 }
 
+#[test]
+fn the_effort_is_the_value_of_metaagentic_effort() {
+    assert_eq!(
+        assistant_effort(env(&[("METAAGENTIC_EFFORT", "high")])),
+        Ok(Some(Effort::High))
+    );
+}
+
+#[test]
+fn the_effort_is_none_when_metaagentic_effort_is_unset_or_blank() {
+    assert_eq!(assistant_effort(env(&[])), Ok(None));
+    assert_eq!(
+        assistant_effort(env(&[("METAAGENTIC_EFFORT", "  ")])),
+        Ok(None)
+    );
+}
+
+#[test]
+fn an_effort_outside_the_allowed_list_is_an_error_that_lists_the_allowed_values() {
+    let error = assistant_effort(env(&[("METAAGENTIC_EFFORT", "huge")])).unwrap_err();
+    for allowed in ["minimal", "low", "medium", "high", "max"] {
+        assert!(error.contains(allowed), "{error}");
+    }
+    assert!(error.contains("METAAGENTIC_EFFORT"), "{error}");
+}
+
 // The request
 
 /// The workflow "TDD" with the agent "Writer" holding the agent "Reviewer", and the transition "done" of
@@ -249,7 +281,7 @@ async fn the_request_goes_to_the_model_with_the_workflow_json_the_rules_and_the_
 
     let calls = calls.lock().unwrap();
     assert_eq!(calls.len(), 1);
-    let (model, request) = &calls[0];
+    let (model, request, _) = &calls[0];
     assert_eq!(model, "test-model");
     let system = request.system.clone().unwrap();
     assert!(
@@ -293,7 +325,7 @@ async fn the_request_holds_every_tool_definition() {
             )
         })
         .collect();
-    assert_eq!(sent.len(), 17);
+    assert_eq!(sent.len(), 21);
     assert_eq!(sent, expected);
 }
 
@@ -498,6 +530,74 @@ async fn without_metaagentic_model_the_answer_is_the_error_and_no_llm_is_called(
         text: MISSING_MODEL.to_string(),
     };
     assert_eq!(reply.messages, vec![user("Add a planner"), error]);
+    let saved = store.load_workflow(&workspace, &workflow).unwrap();
+    assert_eq!(saved.messages, reply.messages);
+}
+
+// The effort
+
+fn with_model_and_effort(effort: &str) -> impl Fn(&str) -> Option<String> + use<> {
+    env(&[
+        ("METAAGENTIC_MODEL", "test-model"),
+        ("METAAGENTIC_EFFORT", effort),
+    ])
+}
+
+#[tokio::test]
+async fn every_round_of_tool_calls_carries_the_effort_of_metaagentic_effort() {
+    let (_root, store, workspace, workflow) = store_with_workflow();
+    let (llm, calls) = FakeLlm::new(|round| match round {
+        0 => tool_calls(vec![tool_call("call-1", "list_workspaces", json!({}))]),
+        _ => Ok(MessageContent::from_text("Done.")),
+    });
+
+    Assistant::new(llm, with_model_and_effort("low"))
+        .send_message(&store, &message(&workspace, &workflow, "List", Value::Null))
+        .await
+        .unwrap();
+
+    let efforts: Vec<Option<Effort>> = calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, _, effort)| *effort)
+        .collect();
+    assert_eq!(efforts, vec![Some(Effort::Low), Some(Effort::Low)]);
+}
+
+#[tokio::test]
+async fn without_metaagentic_effort_the_request_carries_no_effort() {
+    let (_root, store, workspace, workflow) = store_with_workflow();
+    let (llm, calls) = FakeLlm::text("Done.");
+
+    send(&store, llm, &workspace, &workflow, "Hello").await;
+
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].2, None);
+}
+
+#[tokio::test]
+async fn an_invalid_effort_is_an_error_in_the_chat_and_no_llm_is_called() {
+    let (_root, store, workspace, workflow) = store_with_workflow();
+    let (llm, calls) = FakeLlm::text("Done.");
+
+    let reply = Assistant::new(llm, with_model_and_effort("huge"))
+        .send_message(
+            &store,
+            &message(&workspace, &workflow, "Hello", Value::Null),
+        )
+        .await
+        .unwrap();
+
+    assert!(calls.lock().unwrap().is_empty());
+    assert_eq!(reply.messages.len(), 2);
+    assert_eq!(reply.messages[0], user("Hello"));
+    assert_eq!(reply.messages[1].role, Role::Error);
+    assert_eq!(
+        Err(reply.messages[1].text.clone()),
+        assistant_effort(env(&[("METAAGENTIC_EFFORT", "huge")]))
+    );
     let saved = store.load_workflow(&workspace, &workflow).unwrap();
     assert_eq!(saved.messages, reply.messages);
 }

@@ -3,11 +3,11 @@
 //! with text alone; the user message and the answer saved in the chat messages of the workflow.
 
 use genai::chat::{ChatMessage, ChatRequest, Tool, ToolCall, ToolResponse};
-use model::{Message, Role, State, Store, Workflow};
+use model::{Effort, Message, Role, State, Store, Workflow};
 use serde::Deserialize;
 use tools::registry;
 
-use crate::config::assistant_model;
+use crate::config::{assistant_effort, assistant_model};
 use crate::llm::LlmClient;
 
 /// The rounds of tool calls allowed in one answer.
@@ -16,7 +16,13 @@ const MAX_ROUNDS: usize = 25;
 const TOO_MANY_TOOL_CALLS: &str = "Stopped: too many tool calls in one answer.";
 
 /// The tools that only read: a call of any other tool that succeeds changes data.
-const READ_ONLY_TOOLS: [&str; 3] = ["list_workspaces", "get_workflow", "dependency_graph"];
+const READ_ONLY_TOOLS: [&str; 5] = [
+    "list_workspaces",
+    "get_workflow",
+    "dependency_graph",
+    "read_python_tools",
+    "list_python_tools",
+];
 
 /// The element selected in the UI, as it sends it: `{type: "state", id}` or `{type: "transition", from, idx}`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -51,19 +57,21 @@ pub struct Reply {
     pub tools_changed_data: bool,
 }
 
-/// The chat assistant: an LLM and the model chosen in the environment.
+/// The chat assistant: an LLM, and the model and the reasoning effort chosen in the environment.
 pub struct Assistant<L> {
     llm: L,
     model: Result<String, String>,
+    effort: Result<Option<Effort>, String>,
 }
 
 impl<L: LlmClient> Assistant<L> {
-    /// The assistant on `llm` with the model of `METAAGENTIC_MODEL`, read by `lookup`
-    /// (as `|name| std::env::var(name).ok()` does).
+    /// The assistant on `llm` with the model of `METAAGENTIC_MODEL` and the effort of `METAAGENTIC_EFFORT`,
+    /// read by `lookup` (as `|name| std::env::var(name).ok()` does).
     pub fn new(llm: L, lookup: impl Fn(&str) -> Option<String>) -> Self {
         Self {
             llm,
-            model: assistant_model(lookup),
+            model: assistant_model(&lookup),
+            effort: assistant_effort(&lookup),
         }
     }
 
@@ -78,12 +86,12 @@ impl<L: LlmClient> Assistant<L> {
             .load_workflow(&message.workspace, &message.workflow)
             .map_err(|error| error.to_string())?;
         let mut tools_changed_data = false;
-        let answer = match &self.model {
-            Err(error) => chat_message(Role::Error, error),
-            Ok(model) => {
+        let answer = match (&self.model, &self.effort) {
+            (Err(error), _) | (_, Err(error)) => chat_message(Role::Error, error),
+            (Ok(model), Ok(effort)) => {
                 let request = first_request(&workflow, message);
                 match self
-                    .answer(store, model, request, &mut tools_changed_data)
+                    .answer(store, model, *effort, request, &mut tools_changed_data)
                     .await
                 {
                     Ok(text) => chat_message(Role::Assistant, &text),
@@ -100,16 +108,17 @@ impl<L: LlmClient> Assistant<L> {
     }
 
     /// The text of the LLM once it calls no more tools, after running its tool calls for at most `MAX_ROUNDS`
-    /// rounds; the error of the LLM.
+    /// rounds, each with `effort`; the error of the LLM.
     async fn answer(
         &self,
         store: &Store,
         model: &str,
+        effort: Option<Effort>,
         mut request: ChatRequest,
         tools_changed_data: &mut bool,
     ) -> Result<String, String> {
         for _ in 0..MAX_ROUNDS {
-            let content = self.llm.chat(model, request.clone()).await?;
+            let content = self.llm.chat(model, request.clone(), effort).await?;
             let calls: Vec<ToolCall> = content.tool_calls().into_iter().cloned().collect();
             if calls.is_empty() {
                 return Ok(content.joined_texts().unwrap_or_default());
@@ -181,6 +190,12 @@ Rules of levels:
 - A level has at least one Final step.
 - A transition links two siblings only: two states of the same level.
 - A state id is unique in the workflow, at all depths.
+
+Python tools: the Python tools of the workflow live in its tools file \"{workflow_id}.py\", next to its JSON file \
+in the folder of the workspace. Each public top-level function, with a docstring and typed parameters, is a \
+tool. Manage them with read_python_tools, write_python_tools (it writes the whole text: read it first to keep \
+the other functions) and list_python_tools; then give a tool to an agent or tool state by adding its name to the \
+tools of the state with update_state.
 
 Selection: {selection}
 

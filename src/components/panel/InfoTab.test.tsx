@@ -14,6 +14,7 @@ function state(id: string, name: string, kind: StateKind, extra: Partial<State> 
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions: [],
@@ -32,7 +33,7 @@ function workflow(id: string, name: string, states: State[]): Workflow {
     id,
     name,
     updated: 0,
-    settings: { default_model: 'claude-sonnet-5-5', max_iterations: 10, mode: 'sequential' },
+    settings: { default_model: 'claude-sonnet-5-5', max_iterations: 10, mode: 'sequential', default_effort: null },
     states,
     messages: [],
   };

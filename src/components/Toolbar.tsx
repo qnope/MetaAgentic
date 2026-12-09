@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { callTool } from '../api';
 import type { State, StateKind } from '../types';
+import { arrange } from '../useAutoLayout';
 
 /** The kinds the toolbar adds, with the label of the button and the name of the new state. No Initial step: a level has exactly one. */
 const ADDABLE: { kind: StateKind; label: string; name: string }[] = [
@@ -38,22 +39,30 @@ interface ToolbarProps {
   states: State[];
   /** Called with the id of the new state, to select it and focus its name field. */
   onAdded: (id: string) => void;
-  /** Called with the message of a failed `add_state`. */
+  /** Called with the message of a failed `add_state` or `set_positions`. */
   onError?: (message: string) => void;
   /** Shown at the right end of the toolbar, e.g. the status bar. */
   children?: ReactNode;
 }
 
-/** The toolbar of the graph column: one button per kind of state, each adds a state at the top level, on a free spot. */
+/**
+ * The toolbar of the graph column: one button per kind of state, each adds a state at the top level, on a free
+ * spot, and "Arrange", which lays out the whole workflow again.
+ */
 export default function Toolbar({ workspace, workflow, states, onAdded, onError, children }: ToolbarProps) {
-  async function add(kind: StateKind, name: string) {
+  async function reportingErrors(action: () => Promise<void>) {
     try {
-      const state = await callTool<State>('add_state', { workspace, workflow, kind, name: freeName(states, name, kind) });
-      onAdded(state.id);
+      await action();
     } catch (error) {
       onError?.(error instanceof Error ? error.message : String(error));
     }
   }
+
+  const add = (kind: StateKind, name: string) =>
+    reportingErrors(async () => {
+      const state = await callTool<State>('add_state', { workspace, workflow, kind, name: freeName(states, name, kind) });
+      onAdded(state.id);
+    });
 
   return (
     <div className="toolbar">
@@ -62,6 +71,9 @@ export default function Toolbar({ workspace, workflow, states, onAdded, onError,
           {label}
         </button>
       ))}
+      <button className="btn" onClick={() => reportingErrors(() => arrange({ workspace, workflow }, states))}>
+        Arrange
+      </button>
       {children}
     </div>
   );

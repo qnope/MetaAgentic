@@ -28,6 +28,7 @@ function state(id: string, name: string, kind: StateKind, extra: Partial<State> 
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions: [],
@@ -45,7 +46,7 @@ function mainWorkflow(): Workflow {
     id: 'main',
     name: 'Main flow',
     updated: Date.now(),
-    settings: { default_model: 'claude-sonnet-5-5', max_iterations: 20, mode: 'sequential' },
+    settings: { default_model: 'claude-sonnet-5-5', max_iterations: 20, mode: 'sequential', default_effort: null },
     states: [
       state('initial', 'Initial', 'initial', { transitions: [to('research')] }),
       state('research', 'Research', 'agent', { position: { x: 100, y: 40 }, transitions: [to('team', 'done')] }),
@@ -89,6 +90,7 @@ beforeEach(() => {
     }
     if (name === 'get_workflow') return getWorkflow(args);
     if (name === 'dependency_graph') return Promise.resolve(graph);
+    if (name === 'list_python_tools') return Promise.resolve([]);
     return Promise.resolve({});
   });
   onWorkflowChangedMock.mockReset();
@@ -127,6 +129,7 @@ describe('App', () => {
       'Info',
       'System prompt',
       'SCXML',
+      'MCP',
     ]);
     expect(within(elementSelect()).getAllByRole('option').map((o) => o.textContent)).toEqual([
       '— Workflow —',

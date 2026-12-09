@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use agent::genai::chat::{ChatRequest, MessageContent, ToolCall};
 use agent::{Assistant, LlmClient, UserMessage};
 use metaagentic_lib::{commands, with_commands};
-use model::{Message, Role, Store};
+use model::{Effort, Message, Role, Store};
 use serde_json::{Value, json};
 use tauri::test::{
     INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets,
@@ -137,7 +137,12 @@ impl FakeLlm {
 }
 
 impl LlmClient for FakeLlm {
-    async fn chat(&self, _model: &str, _request: ChatRequest) -> Result<MessageContent, String> {
+    async fn chat(
+        &self,
+        _model: &str,
+        _request: ChatRequest,
+        _effort: Option<Effort>,
+    ) -> Result<MessageContent, String> {
         let mut rounds = self.rounds.lock().unwrap();
         *rounds += 1;
         Ok((self.answer)(*rounds - 1))
@@ -230,6 +235,27 @@ fn call_tool_of_a_tool_that_only_reads_emits_nothing() {
 
     assert_eq!(workspaces[0]["id"], "dev");
     assert_eq!(app.take_events(), Vec::<Value>::new());
+}
+
+#[test]
+fn call_tool_write_python_tools_emits_the_workflow_and_reading_them_emits_nothing() {
+    let app = MockApp::new();
+    let (workspace, workflow) = app.workflow();
+    let flow = json!({"workspace": workspace, "workflow": workflow});
+
+    app.call_tool("read_python_tools", flow.clone()).unwrap();
+    app.call_tool("list_python_tools", flow.clone()).unwrap();
+    assert_eq!(app.take_events(), Vec::<Value>::new());
+
+    app.call_tool(
+        "write_python_tools",
+        json!({"workspace": workspace, "workflow": workflow, "text": "def a():\n    pass\n"}),
+    )
+    .unwrap();
+    assert_eq!(
+        app.take_events(),
+        vec![json!({"workspace": workspace, "workflow": workflow})]
+    );
 }
 
 #[test]

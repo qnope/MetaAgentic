@@ -1,14 +1,18 @@
 // The settings of a selected state other than an Initial step: name, kind, parent, the model fields of
-// agent and tool states, the workflow of a sub-workflow state, the outgoing transitions and "Delete state".
+// agent and tool states (with their effort and allowed tools), the workflow of a sub-workflow state, the outgoing transitions and "Delete state".
 import { useState } from 'react';
 import { KINDS } from '../../kinds';
 import { parentOf, siblingsOf } from '../../tree';
 import type { Selection, State, StateKind, Workflow } from '../../types';
+import { EffortSelect } from '../EffortSelect';
 import { ButtonError, Field, ModelInput, SavedInput } from '../ModelInput';
 import { RichText } from '../RichText';
 import type { PanelTools, WorkspaceChoice } from './SettingsTab';
+import { ToolChecklist } from './ToolChecklist';
 
 interface StateSettingsProps {
+  /** The id of the workspace of the open workflow. */
+  workspace: string;
   workflow: Workflow;
   state: State;
   onSelect: (selection: Selection) => void;
@@ -22,8 +26,6 @@ const KIND_CHOICES: StateKind[] = ['agent', 'tool', 'human', 'subworkflow', 'fin
 
 /** The kinds of state that can contain states. */
 const CONTAINER_KINDS: StateKind[] = ['agent', 'tool', 'human'];
-
-const ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git'];
 
 const NEW_EVENT = 'new.event';
 
@@ -46,7 +48,7 @@ function freeEvent(state: State): string {
 
 const refKey = (workspace: string, workflow: string) => `${workspace}/${workflow}`;
 
-export function StateSettings({ workflow, state, onSelect, workspaces, models, tools }: StateSettingsProps) {
+export function StateSettings({ workspace, workflow, state, onSelect, workspaces, models, tools }: StateSettingsProps) {
   const update = (field: string, value: unknown) =>
     void tools.run(field, 'update_state', { state: state.id, [field]: value });
   const { invalid } = tools;
@@ -56,10 +58,6 @@ export function StateSettings({ workflow, state, onSelect, workspaces, models, t
   function saveNumber(field: string, text: string, isValid: (value: number) => boolean) {
     const value = Number(text);
     if (text !== '' && isValid(value)) update(field, value);
-  }
-
-  function toggleTool(tool: string, checked: boolean) {
-    update('tools', checked ? [...state.tools, tool] : state.tools.filter((name) => name !== tool));
   }
 
   async function deleteState() {
@@ -144,20 +142,24 @@ export function StateSettings({ workflow, state, onSelect, workspaces, models, t
             />
           </Field>
 
+          <label htmlFor="f-effort">Effort</label>
+          <Field error={tools.error('effort')}>
+            <EffortSelect
+              id="f-effort"
+              className={badClass('effort')}
+              value={state.effort}
+              onChange={(effort) => update('effort', effort)}
+            />
+          </Field>
+
           <label>Allowed tools</label>
           <Field error={tools.error('tools')}>
-            <div className="tools">
-              {ALLOWED_TOOLS.map((tool) => (
-                <label key={tool}>
-                  <input
-                    type="checkbox"
-                    checked={state.tools.includes(tool)}
-                    onChange={(event) => toggleTool(tool, event.target.checked)}
-                  />
-                  {tool}
-                </label>
-              ))}
-            </div>
+            <ToolChecklist
+              workspace={workspace}
+              workflow={workflow.id}
+              tools={state.tools}
+              onChange={(checked) => update('tools', checked)}
+            />
           </Field>
 
           <label htmlFor="f-turns">Max turns</label>

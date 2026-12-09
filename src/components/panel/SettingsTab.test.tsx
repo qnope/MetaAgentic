@@ -4,7 +4,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Selection, State, StateKind, Workflow } from '../../types';
 
 const { callTool } = vi.hoisted(() => ({ callTool: vi.fn() }));
-vi.mock('../../api', () => ({ callTool }));
+// The Python tools of the workflow come from their own call, out of the calls checked by the tests.
+const PYTHON_TOOLS = ['lint_code'];
+vi.mock('../../api', () => ({
+  callTool: (tool: string, args: Record<string, unknown>) =>
+    tool === 'list_python_tools' ? Promise.resolve(PYTHON_TOOLS) : callTool(tool, args),
+}));
 
 import { SettingsTab } from './SettingsTab';
 
@@ -18,6 +23,7 @@ function state(id: string, name: string, kind: StateKind, extra: Partial<State> 
     temperature: kind === 'agent' || kind === 'tool' ? 0.2 : null,
     tools: kind === 'agent' || kind === 'tool' ? ['Read'] : [],
     max_turns: kind === 'agent' || kind === 'tool' ? 8 : null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions: [],
@@ -31,20 +37,23 @@ const workflow: Workflow = {
   id: 'tdd',
   name: 'TDD',
   updated: 0,
-  settings: { default_model: 'claude-sonnet-5-5', max_iterations: 10, mode: 'sequential' },
+  settings: { default_model: 'claude-sonnet-5-5', max_iterations: 10, mode: 'sequential', default_effort: 'medium' },
   states: [
     state('start', 'Start', 'initial', { transitions: [{ event: '', target: 'dev', cond: '' }] }),
     state('dev', 'Developer', 'agent', {
       transitions: [{ event: 'done', target: 'end', cond: '' }],
       children: [
         state('inner-start', 'Start', 'initial', { transitions: [{ event: '', target: 'reviewer', cond: '' }] }),
-        state('reviewer', 'Reviewer', 'agent', { transitions: [{ event: 'done', target: 'planner', cond: '' }] }),
+        state('reviewer', 'Reviewer', 'agent', {
+          effort: 'low',
+          transitions: [{ event: 'done', target: 'planner', cond: '' }],
+        }),
         state('planner', 'Planner', 'agent'),
         state('check', 'Check', 'human'),
         state('inner-end', 'Done', 'final'),
       ],
     }),
-    state('lint', 'Lint', 'tool'),
+    state('lint', 'Lint', 'tool', { effort: 'max' }),
     state('sub', 'Review step', 'subworkflow', { subworkflow: { workspace: 'lib', workflow: 'review' } }),
     state('end', 'End', 'final'),
   ],
@@ -80,6 +89,9 @@ function renderTab(selection: Selection) {
 
 const ids = { workspace: 'dev', workflow: 'tdd' };
 const optionTexts = (select: HTMLElement) => within(select).getAllByRole('option').map((option) => option.textContent);
+const boxNames = () => screen.getAllByRole('checkbox').map((box) => box.parentElement!.textContent);
+const ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git', 'run_start', 'run_event', 'run_status', 'lint_code'];
+const EFFORT_CHOICES = ['Default', 'minimal', 'low', 'medium', 'high', 'max'];
 const indent = (depth: number) => '  '.repeat(depth);
 
 beforeEach(() => {
@@ -142,7 +154,7 @@ describe('SettingsTab with no selection', () => {
 });
 
 describe('SettingsTab with a selected agent', () => {
-  it('shows its name, kind without Initial, parent, model, temperature, the 6 tools and max turns', () => {
+  it('shows its name, kind without Initial, parent, model, temperature, the allowed tools and max turns', async () => {
     renderTab({ type: 'state', id: 'reviewer' });
 
     expect(screen.getByLabelText('Name')).toHaveValue('Reviewer');
@@ -152,10 +164,11 @@ describe('SettingsTab with a selected agent', () => {
     expect(screen.getByLabelText('Parent')).toHaveValue('dev');
     expect(screen.getByLabelText('Model')).toHaveValue('claude-sonnet-5-5');
     expect(screen.getByLabelText('Temperature')).toHaveValue(0.2);
-    for (const tool of ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git']) {
-      expect((screen.getByRole('checkbox', { name: tool }) as HTMLInputElement).checked).toBe(tool === 'Read');
+    await screen.findByRole('checkbox', { name: 'lint_code' });
+    expect(boxNames()).toEqual(ALLOWED_TOOLS);
+    for (const box of screen.getAllByRole('checkbox')) {
+      expect((box as HTMLInputElement).checked).toBe(box.parentElement!.textContent === 'Read');
     }
-    expect(screen.getAllByRole('checkbox')).toHaveLength(6);
     expect(screen.getByLabelText('Max turns')).toHaveValue(8);
   });
 
@@ -463,5 +476,67 @@ describe('SettingsTab fields back to their saved value (B61)', () => {
     expect(screen.queryByText('The temperature must be between 0 and 1.')).toBeNull();
     expect(temperature).not.toHaveClass('bad');
     expect(callTool).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SettingsTab effort', () => {
+  it('B9: shows an "Effort" select with Default and the 5 efforts, showing the effort of an agent or tool state', () => {
+    const { unmount } = renderTab({ type: 'state', id: 'reviewer' });
+    const agentEffort = screen.getByLabelText('Effort');
+    expect(optionTexts(agentEffort)).toEqual(EFFORT_CHOICES);
+    expect(agentEffort).toHaveValue('low');
+    unmount();
+
+    renderTab({ type: 'state', id: 'lint' });
+    expect(screen.getByLabelText('Effort')).toHaveValue('max');
+  });
+
+  it('B9: shows "Default" for a state with no effort of its own', () => {
+    renderTab({ type: 'state', id: 'planner' });
+
+    const effort = screen.getByLabelText('Effort') as HTMLSelectElement;
+    expect(effort.selectedOptions[0].textContent).toBe('Default');
+  });
+
+  it.each(['check', 'sub', 'inner-end'])('B10: shows no "Effort" select for the state %s', (id) => {
+    renderTab({ type: 'state', id });
+
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Effort')).toBeNull();
+  });
+
+  it('A1: saves high, then null for Default, with update_state', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+
+    await userEvent.selectOptions(screen.getByLabelText('Effort'), 'high');
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'reviewer', effort: 'high' });
+
+    await userEvent.selectOptions(screen.getByLabelText('Effort'), 'Default');
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'reviewer', effort: null });
+  });
+
+  it('B11: shows a "Default effort" select of the workflow and saves low with update_workflow_settings', async () => {
+    renderTab(null);
+    const effort = screen.getByLabelText('Default effort');
+    expect(optionTexts(effort)).toEqual(EFFORT_CHOICES);
+    expect(effort).toHaveValue('medium');
+
+    await userEvent.selectOptions(effort, 'low');
+    expect(callTool).toHaveBeenLastCalledWith('update_workflow_settings', { ...ids, default_effort: 'low' });
+
+    await userEvent.selectOptions(effort, 'Default');
+    expect(callTool).toHaveBeenLastCalledWith('update_workflow_settings', { ...ids, default_effort: null });
+  });
+});
+
+describe('SettingsTab allowed tools (B37)', () => {
+  it('A2: checking run_event saves the tools of the state with it, with update_state', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+
+    await userEvent.click(screen.getByRole('checkbox', { name: 'run_event' }));
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'reviewer', tools: ['Read', 'run_event'] });
+
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'lint_code' }));
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'reviewer', tools: ['Read', 'lint_code'] });
   });
 });

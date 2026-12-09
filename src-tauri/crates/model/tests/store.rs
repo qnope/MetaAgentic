@@ -22,6 +22,7 @@ fn step(id: &str, name: &str, kind: StateKind, x: f64, y: f64) -> State {
         position: Position { x, y },
         model: None,
         temperature: None,
+        effort: None,
         tools: vec![],
         max_turns: None,
         prompt: String::new(),
@@ -108,6 +109,7 @@ fn tdd_development() -> Workflow {
             default_model: "claude-sonnet-5-5".into(),
             max_iterations: 30,
             mode: Mode::Parallel,
+            default_effort: None,
         },
         states: vec![
             State {

@@ -18,6 +18,7 @@ function state(id: string, name: string, kind: State['kind'], extra: Partial<Sta
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions: [],
@@ -33,7 +34,7 @@ function codeReview(messages: Message[] = []): Workflow {
     id: 'code-review',
     name: 'Code review',
     updated: 0,
-    settings: { default_model: 'claude-sonnet-4-5', max_iterations: 10, mode: 'sequential' },
+    settings: { default_model: 'claude-sonnet-4-5', max_iterations: 10, mode: 'sequential', default_effort: null },
     states: [
       state('start', 'Start', 'initial', { transitions: [{ event: '', target: 'planner', cond: '' }] }),
       state('planner', 'Planner', 'agent', { transitions: [{ event: 'plan.ready', target: 'developer', cond: '' }] }),

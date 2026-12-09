@@ -17,6 +17,7 @@ function state(id: string, kind: StateKind, transitions: Transition[] = [], chil
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions,
@@ -30,7 +31,7 @@ function workflow(states: State[]): Workflow {
     id: 'tdd',
     name: 'TDD',
     updated: 0,
-    settings: { default_model: 'claude-sonnet-4-5', max_iterations: 10, mode: 'sequential' },
+    settings: { default_model: 'claude-sonnet-4-5', max_iterations: 10, mode: 'sequential', default_effort: null },
     states,
     messages: [],
   };

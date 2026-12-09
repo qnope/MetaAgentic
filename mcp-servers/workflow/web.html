@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Workflow runs</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='1' width='6' height='5' rx='1' fill='%23257de0'/%3E%3Crect x='9' y='10' width='6' height='5' rx='1' fill='%23f47230'/%3E%3C/svg%3E">
+<style>
+/* One block per project, one card per run in progress: the whole graph of its workflow, drawn from the positions
+   saved in the workflow file, with the current state and the boxes that hold it highlighted. */
+:root {
+  color-scheme: light;
+  --plane: #f2f4f7;
+  --surface: #ffffff;
+  --well: #e7ebf0;
+  --ink: #17202a;
+  --ink-2: #566270;
+  --line: rgba(23, 32, 42, .14);
+  --edge: #8a96a3;
+  --current: #257de0;
+  --critical: #dc3c3d;
+  --good: #0aac23;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --plane: #0b1015;
+    --surface: #161d25;
+    --well: #121920;
+    --ink: #e9eef3;
+    --ink-2: #9aa6b3;
+    --line: rgba(255, 255, 255, .12);
+    --edge: #6b7784;
+    --current: #338ced;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--plane); color: var(--ink); font: 14px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
+.page { max-width: 1440px; margin: 0 auto; padding: 20px 16px 48px; display: flex; flex-direction: column; gap: 28px; }
+h1, h2, h3, p { margin: 0; }
+.mono { font-family: var(--mono); font-size: .93em; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; }
+.brand { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.brand h1 { font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+.brand .folder { color: var(--ink-2); overflow-wrap: anywhere; }
+.live { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); }
+.live .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-2); }
+.live.on .dot { background: var(--good); }
+.live.off .dot { background: var(--critical); }
+.empty { padding: 32px; border-radius: 14px; border: 1px dashed var(--line); background: var(--surface); text-align: center; color: var(--ink-2); }
+.empty strong { display: block; color: var(--ink); font-size: 16px; margin-bottom: 4px; }
+.project { display: flex; flex-direction: column; gap: 12px; }
+.project h2 { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2); }
+.project .none { color: var(--ink-2); }
+.runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: start; }
+.run { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--surface); min-width: 0; }
+.run-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.run-head strong { font-size: 15px; font-weight: 650; }
+.run-head .workflow { color: var(--ink-2); }
+.run-head .at { margin-left: auto; color: var(--current); font-weight: 600; }
+.error { color: var(--critical); overflow-wrap: anywhere; }
+.graph { overflow: auto; background: var(--well); border-radius: 10px; }
+.graph svg { display: block; }
+.graph text { font: 12px var(--sans); fill: var(--ink); }
+.graph .state rect, .graph .state circle { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+.graph .state.initial circle { fill: var(--ink-2); stroke: none; }
+.graph .state.final rect { stroke-width: 3; stroke: var(--ink-2); }
+.graph .box > rect { fill: color-mix(in srgb, var(--surface) 55%, transparent); }
+.graph .box .header { font-weight: 600; }
+.graph .edge path { fill: none; stroke: var(--edge); stroke-width: 1.4; }
+.graph .edge text { fill: var(--ink-2); font-size: 11px; }
+.graph .edge rect.label { fill: var(--well); fill-opacity: .9; stroke: none; }
+.graph .highlight > rect, .graph .highlight > circle { stroke: var(--current); stroke-width: 2.5; }
+.graph .highlight.current > rect { fill: color-mix(in srgb, var(--current) 18%, var(--surface)); stroke-width: 3; }
+.graph .highlight.box > rect { fill: color-mix(in srgb, var(--current) 7%, var(--surface)); }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="top">
+    <div class="brand"><h1>Workflow runs</h1><span class="folder mono" id="folder"></span></div>
+    <span class="live" id="live"><span class="dot"></span><span id="live-text">Connecting…</span></span>
+  </header>
+  <main id="main"></main>
+</div>
+<script>
+'use strict';
+const PAD = 16;
+const SVG = 'http://www.w3.org/2000/svg';
+
+function element(tag, attributes = {}, text) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function svg(tag, attributes = {}, text) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/** Every state with its rectangle in the coordinates of the whole graph: a position is relative to its parent box. */
+function place(states, dx, dy, depth, out) {
+  for (const state of states) {
+    const rect = { x: dx + state.x, y: dy + state.y, width: state.width, height: state.height };
+    out.push({ state, rect, depth, siblings: states, origin: { x: dx, y: dy } });
+    place(state.children, rect.x, rect.y, depth + 1, out);
+  }
+  return out;
+}
+
+// The arrows have the geometry of the editor (src/graphLayout.ts: edgeGeom, levelEdges): from border to border,
+// bent by REVERSE_BEND px when the reverse transition exists or farther around the other states of the level in its
+// way, with the label on the middle of its own curve.
+const REVERSE_BEND = 30;
+const SMALL_CHAR_WIDTH = 6.2;
+const LABEL_HEIGHT = 16;
+const LABEL_PADDING = 4;
+const LABEL_INSET = 4;
+
+function center(rect) {
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+/** The point where the line from the center of `shape` towards (dx, dy) leaves the shape grown by `pad`. */
+function clip(shape, dx, dy, pad) {
+  const middle = center(shape);
+  const t = shape.round
+    ? (shape.width / 2 + pad) / (Math.hypot(dx, dy) || 1)
+    : Math.min(dx ? (shape.width / 2 + pad) / Math.abs(dx) : Infinity,
+               dy ? (shape.height / 2 + pad) / Math.abs(dy) : Infinity);
+  return { x: middle.x + dx * t, y: middle.y + dy * t };
+}
+
+/** The size of the label of an arrow with its background. */
+function labelSize(label) {
+  return { width: label.length * SMALL_CHAR_WIDTH + 2 * LABEL_PADDING, height: LABEL_HEIGHT };
+}
+
+/**
+ * The center of a label of `size` on the middle of a curve bent towards `normal` (a unit vector): centered on a
+ * straight line, on the outer side of a curve, its border just past the middle of the curve.
+ */
+function labelCenter(middle, normal, bent, size) {
+  if (!bent) return middle;
+  const across = { x: Math.abs(normal.x), y: Math.abs(normal.y) };
+  const sideways = LABEL_INSET * across.x + (size.height / 2) * across.y;
+  const upOrDown = LABEL_INSET * across.y + (size.width / 2) * across.x;
+  return sideways <= upOrDown
+    ? { x: middle.x + Math.sign(normal.x) * (size.width / 2 - LABEL_INSET), y: middle.y }
+    : { x: middle.x, y: middle.y + Math.sign(normal.y) * (size.height / 2 - LABEL_INSET) };
+}
+
+// A curve that crosses another state of its level bends farther, to the side that clears them all with the
+// smallest detour, by steps of DETOUR_STEP px, and keeps CLEARANCE px from them.
+const CLEARANCE = 8;
+const DETOUR_STEP = 8;
+const DETOUR_LIMIT = 4000;
+const SAMPLES = 40;
+
+/** The curve from shape `a` to shape `b`, bent by `bend` px to the left of its direction, and its label center. */
+function curve(a, b, bend, size) {
+  const ca = center(a), cb = center(b);
+  const dx = cb.x - ca.x, dy = cb.y - ca.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const leave = clip(a, dx, dy, 0);
+  const enter = clip(b, -dx, -dy, 0);
+  const control = { x: (leave.x + enter.x) / 2 + (-dy / length) * bend,
+                    y: (leave.y + enter.y) / 2 + (dx / length) * bend };
+  const p0 = clip(a, control.x - ca.x, control.y - ca.y, 1);
+  const p2 = clip(b, control.x - cb.x, control.y - cb.y, 5);
+  const middle = { x: 0.25 * p0.x + 0.5 * control.x + 0.25 * p2.x, y: 0.25 * p0.y + 0.5 * control.y + 0.25 * p2.y };
+  const normal = { x: (-dy / length) * Math.sign(bend), y: (dx / length) * Math.sign(bend) };
+  return { p0, control, p2, bend, label: labelCenter(middle, normal, bend !== 0, size) };
+}
+
+function grow(rect, by) {
+  return { x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by };
+}
+
+function strictlyInside(p, r) {
+  return p.x > r.x && p.x < r.x + r.width && p.y > r.y && p.y < r.y + r.height;
+}
+
+function overlap(a, b) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+/** Whether a point of the curve, its ends excluded, is inside one of the rectangles. */
+function crosses(c, rects) {
+  for (let i = 1; i < SAMPLES; i++) {
+    const t = i / SAMPLES, u = 1 - t;
+    const point = { x: u * u * c.p0.x + 2 * u * t * c.control.x + t * t * c.p2.x,
+                    y: u * u * c.p0.y + 2 * u * t * c.control.y + t * t * c.p2.y };
+    if (rects.some((rect) => strictlyInside(point, rect))) return true;
+  }
+  return false;
+}
+
+/** The curve around the `obstacles`, only to the side of `bend` when it is not 0, with its label outside every state. */
+function detour(a, b, bend, size, obstacles) {
+  const grown = obstacles.map((rect) => grow(rect, CLEARANCE));
+  const states = [...obstacles, a, b];
+  let best;
+  for (const side of bend ? [Math.sign(bend)] : [1, -1]) {
+    for (let amount = Math.max(Math.abs(bend), DETOUR_STEP); amount <= DETOUR_LIMIT; amount += DETOUR_STEP) {
+      const c = curve(a, b, side * amount, size);
+      const box = { x: c.label.x - size.width / 2, y: c.label.y - size.height / 2, ...size };
+      if (crosses(c, grown) || states.some((rect) => overlap(box, rect))) continue;
+      if (!best || amount < best.amount) best = { amount, curve: c };
+      break;
+    }
+  }
+  return best && best.curve;
+}
+
+/** The arrow from shape `a` to shape `b`, bent by `bend` px, or farther around the `obstacles` in its way. */
+function edgeGeom(a, b, bend, size, obstacles) {
+  let c = curve(a, b, bend, size);
+  if (crosses(c, obstacles)) c = detour(a, b, bend, size, obstacles) || c;
+  const { p0, control, p2 } = c;
+  const d = c.bend ? `M${p0.x},${p0.y} Q${control.x},${control.y} ${p2.x},${p2.y}` : `M${p0.x},${p0.y} L${p2.x},${p2.y}`;
+  return { d, lx: c.label.x, ly: c.label.y };
+}
+
+/** The shape of a placed state: the circle of an Initial step, else its rectangle. */
+function shapeOf(item) {
+  return { ...item.rect, round: item.state.kind === 'initial' };
+}
+
+function shortName(name) {
+  return name.length > 20 ? `${name.slice(0, 19)}…` : name;
+}
+
+function drawGraph(run) {
+  const placed = place(run.states, PAD, PAD, 0, []);
+  const width = Math.max(200, ...placed.map((item) => item.rect.x + item.rect.width)) + PAD;
+  const height = Math.max(80, ...placed.map((item) => item.rect.y + item.rect.height)) + PAD;
+  const root = svg('svg', { width, height, viewBox: `0 0 ${width} ${height}`, role: 'img',
+                            'aria-label': `Graph of ${run.workflow}` });
+  const defs = svg('defs');
+  const marker = svg('marker', { id: `arrow-${run.key}`, viewBox: '0 0 10 10', refX: 9, refY: 5,
+                                 markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse' });
+  marker.append(svg('path', { d: 'M0,0 L10,5 L0,10 z', fill: 'var(--edge)' }));
+  defs.append(marker);
+  root.append(defs);
+  const lit = new Set([run.current, ...run.boxes]);
+  // Boxes first, outer ones before inner ones, then the nodes, then the arrows on top.
+  const ordered = [...placed].sort((a, b) => (b.state.box - a.state.box) || (a.depth - b.depth));
+  for (const { state, rect } of ordered) {
+    const classes = ['state', state.kind];
+    if (state.box) classes.push('box');
+    if (state.id === run.current) classes.push('current');
+    if (lit.has(state.id)) classes.push('highlight');
+    const group = svg('g', { class: classes.join(' '), 'data-state': state.id });
+    group.append(svg('title', {}, state.name));
+    if (state.kind === 'initial') {
+      group.append(svg('circle', { cx: rect.x + rect.width / 2, cy: rect.y + rect.height / 2, r: rect.width / 2 }));
+    } else {
+      group.append(svg('rect', { x: rect.x, y: rect.y, width: rect.width, height: rect.height, rx: 10 }));
+      group.append(state.box
+        ? svg('text', { class: 'header', x: rect.x + 12, y: rect.y + 21 }, shortName(state.name))
+        : svg('text', { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 + 4, 'text-anchor': 'middle' },
+              shortName(state.name)));
+    }
+    root.append(group);
+  }
+  const byId = new Map(placed.map((item) => [item.state.id, item]));
+  for (const from of placed) {
+    for (const transition of from.state.transitions) {
+      const to = byId.get(transition.target);
+      if (!to) continue;
+      const reverse = to.state.transitions.some((back) => back.target === from.state.id);
+      const size = labelSize(transition.event);
+      const obstacles = placed
+        .filter((item) => item.siblings === from.siblings && item !== from && item !== to)
+        .map((item) => item.rect);
+      const edge = edgeGeom(shapeOf(from), shapeOf(to), reverse ? REVERSE_BEND : 0, size, obstacles);
+      const group = svg('g', { class: 'edge' });
+      group.append(svg('path', { d: edge.d, 'marker-end': `url(#arrow-${run.key})` }));
+      if (transition.event) {
+        group.append(svg('rect', { class: 'label', x: edge.lx - size.width / 2, y: edge.ly - size.height / 2,
+                                   width: size.width, height: size.height, rx: 4 }));
+        group.append(svg('text', { x: edge.lx, y: edge.ly + 4, 'text-anchor': 'middle' }, transition.event));
+      }
+      root.append(group);
+    }
+  }
+  return root;
+}
+
+function drawRun(run, index) {
+  run.key = `${index}`;
+  const card = element('article', { class: 'run', 'data-run': run.run });
+  const head = element('div', { class: 'run-head' });
+  head.append(element('strong', {}, run.run), element('span', { class: 'workflow mono' }, run.workflow));
+  if (run.current) head.append(element('span', { class: 'at' }, run.current));
+  card.append(head);
+  if (run.error) {
+    card.append(element('p', { class: 'error' }, run.error));
+  } else {
+    const graph = element('div', { class: 'graph' });
+    graph.append(drawGraph(run));
+    card.append(graph);
+  }
+  return card;
+}
+
+function draw(data) {
+  document.getElementById('folder').textContent = data.folder;
+  const main = document.getElementById('main');
+  const blocks = [];
+  if (!data.running) {
+    const empty = element('div', { class: 'empty' });
+    empty.append(element('strong', {}, 'No workflow is running'), element('span', { class: 'mono' }, data.message));
+    blocks.push(empty);
+  }
+  let index = 0;
+  for (const project of data.projects) {
+    const block = element('section', { class: 'project' });
+    block.append(element('h2', {}, project.project));
+    if (!project.runs.length) block.append(element('p', { class: 'none' }, 'No run in progress.'));
+    const runs = element('div', { class: 'runs' });
+    for (const run of project.runs) runs.append(drawRun(run, index++));
+    block.append(runs);
+    blocks.push(block);
+  }
+  main.replaceChildren(...blocks);
+}
+
+function live(on, text) {
+  document.getElementById('live').className = `live ${on ? 'on' : 'off'}`;
+  document.getElementById('live-text').textContent = text;
+}
+
+let last = null;
+async function poll() {
+  try {
+    const answer = await fetch('/api/runs', { cache: 'no-store' });
+    if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+    const text = await answer.text();
+    if (text !== last) {
+      last = text;
+      draw(JSON.parse(text));
+    }
+    live(true, `Live · ${new Date().toLocaleTimeString()}`);
+  } catch (error) {
+    live(false, `Disconnected (${error.message})`);
+  }
+}
+
+// The page asks the JSON of the runs every second and draws it again: no reload is needed.
+poll();
+setInterval(poll, 1000);
+</script>
+</body>
+</html>
