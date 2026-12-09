@@ -18,7 +18,8 @@ from runs import Runs  # noqa: E402
 HERE = Path(__file__).resolve().parent
 JSDOM = HERE.parent.parent / "node_modules" / "jsdom"
 
-# Runs the script of web.html in jsdom on the JSON given, then prints the classes of each `g` of a state, by run.
+# Runs the script of web.html in jsdom on the JSON given, then prints, by run, the classes of each `g` of a state
+# and the path and the label box of each arrow.
 RENDER = r"""
 const fs = require('fs');
 const { JSDOM } = require(process.argv[2]);
@@ -38,7 +39,20 @@ setTimeout(() => {
     for (const group of card.querySelectorAll('g[data-state]')) {
       states[group.getAttribute('data-state')] = group.getAttribute('class').split(' ');
     }
-    out[card.getAttribute('data-run')] = states;
+    const edges = [];
+    for (const group of card.querySelectorAll('g.edge')) {
+      const path = group.querySelector('path');
+      const box = group.querySelector('rect');
+      const text = group.querySelector('text');
+      edges.push({
+        d: path && path.getAttribute('d'),
+        label: text && text.textContent,
+        text: text && { x: Number(text.getAttribute('x')), y: Number(text.getAttribute('y')) },
+        box: box && ['x', 'y', 'width', 'height'].reduce(
+          (rect, key) => ({ ...rect, [key]: Number(box.getAttribute(key)) }), {}),
+      });
+    }
+    out[card.getAttribute('data-run')] = { states, edges };
   }
   process.stdout.write(JSON.stringify(out));
 }, 200);
@@ -228,9 +242,8 @@ class WebTest(unittest.TestCase):
         delays = [int(delay) for delay in re.findall(r"setInterval\([^,]+,\s*(\d+)\s*\)", page)]
         self.assertTrue(delays and min(delays) <= 2000, delays)
 
-    # B31
-    def test_the_page_highlights_the_current_state_and_its_boxes(self):
-        self.two_projects()
+    def render(self):
+        """The drawing of each run by the script of web.html in jsdom: {run: {"states": ..., "edges": ...}}."""
         snapshot = self.base / "snapshot.json"
         snapshot.write_text(json.dumps(web.snapshot(self.home)))
         render = self.base / "render.js"
@@ -239,7 +252,66 @@ class WebTest(unittest.TestCase):
             ["node", str(render), str(JSDOM), str(HERE / "web.html"), str(snapshot)],
             capture_output=True, text=True, timeout=60, check=True,
         )
-        classes = json.loads(drawn.stdout)
+        return json.loads(drawn.stdout)
+
+    def edges_of_loop(self):
+        """The drawn arrows of a run of Initial -> Write -> Run, with "written" Write -> Run and "fail" Run -> Write."""
+        workflow = {
+            "id": "loop", "name": "Loop", "updated": 0, "settings": {}, "messages": [],
+            "states": [
+                state("start", "initial", 65, 0, [("", "write")]),
+                state("write", x=0, y=60, transitions=[("written", "run")]),
+                state("run", x=0, y=200, transitions=[("fail", "write"), ("pass", "end")]),
+                state("end", "final", x=0, y=340),
+            ],
+        }
+        runs, _ = self.runs_of(workflow, "alpha")
+        runs.start("first")
+        return {edge["label"]: edge for edge in self.render()["first"]["edges"] if edge["label"]}
+
+    # B31
+    def test_two_reverse_transitions_are_two_separate_curves(self):
+        edges = self.edges_of_loop()
+        written, fail = edges["written"], edges["fail"]
+        self.assertIn("Q", written["d"])
+        self.assertIn("Q", fail["d"])
+        self.assertNotEqual(written["d"], fail["d"])
+        # The two curves do not have the same points in reverse order: they bend to two sides.
+        points = lambda d: re.findall(r"-?[\d.]+,-?[\d.]+", d)
+        self.assertNotEqual(points(written["d"]), list(reversed(points(fail["d"]))))
+        # A transition with no reverse one is a straight line, with no curve.
+        self.assertNotIn("Q", edges["pass"]["d"])
+
+    # B31
+    def test_the_labels_of_two_reverse_transitions_do_not_overlap(self):
+        edges = self.edges_of_loop()
+        written, fail = edges["written"]["box"], edges["fail"]["box"]
+        self.assertNotEqual((written["x"], written["y"]), (fail["x"], fail["y"]))
+        apart = (written["x"] + written["width"] <= fail["x"] or fail["x"] + fail["width"] <= written["x"]
+                 or written["y"] + written["height"] <= fail["y"] or fail["y"] + fail["height"] <= written["y"])
+        self.assertTrue(apart, (written, fail))
+        # Each label text is inside its own box.
+        for name in ("written", "fail"):
+            box, text = edges[name]["box"], edges[name]["text"]
+            self.assertTrue(box["x"] <= text["x"] <= box["x"] + box["width"], name)
+            self.assertTrue(box["y"] <= text["y"] <= box["y"] + box["height"], name)
+
+    # B31
+    def test_the_label_is_on_the_middle_of_its_own_curve(self):
+        edges = self.edges_of_loop()
+        for name in ("written", "fail"):
+            numbers = [float(n) for n in re.findall(r"-?[\d.]+", edges[name]["d"])]
+            (x0, y0, cx, cy, x2, y2) = numbers
+            middle = (0.25 * x0 + 0.5 * cx + 0.25 * x2, 0.25 * y0 + 0.5 * cy + 0.25 * y2)
+            box = edges[name]["box"]
+            # The middle of the curve is on the border of the label box, or inside it.
+            self.assertTrue(box["x"] - 0.5 <= middle[0] <= box["x"] + box["width"] + 0.5, (name, middle, box))
+            self.assertTrue(box["y"] - 0.5 <= middle[1] <= box["y"] + box["height"] + 0.5, (name, middle, box))
+
+    # B31
+    def test_the_page_highlights_the_current_state_and_its_boxes(self):
+        self.two_projects()
+        classes = {run: drawing["states"] for run, drawing in self.render().items()}
         self.assertEqual(set(classes), {"first", "second"})
         first = classes["first"]
         self.assertEqual(set(first), {"init", "plan", "plan_init", "draft", "edit", "review", "final"})

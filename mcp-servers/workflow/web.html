@@ -72,6 +72,7 @@ h1, h2, h3, p { margin: 0; }
 .graph .box .header { font-weight: 600; }
 .graph .edge path { fill: none; stroke: var(--edge); stroke-width: 1.4; }
 .graph .edge text { fill: var(--ink-2); font-size: 11px; }
+.graph .edge rect.label { fill: var(--well); fill-opacity: .9; stroke: none; }
 .graph .highlight > rect, .graph .highlight > circle { stroke: var(--current); stroke-width: 2.5; }
 .graph .highlight.current > rect { fill: color-mix(in srgb, var(--current) 18%, var(--surface)); stroke-width: 3; }
 .graph .highlight.box > rect { fill: color-mix(in srgb, var(--current) 7%, var(--surface)); }
@@ -114,18 +115,68 @@ function place(states, dx, dy, depth, out) {
   return out;
 }
 
-/** The point where the line from the center of `rect` towards (tx, ty) leaves the rectangle (or the circle). */
-function clip(rect, round, tx, ty) {
-  const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2;
-  const dx = tx - cx, dy = ty - cy;
-  const t = round
-    ? (rect.width / 2) / (Math.hypot(dx, dy) || 1)
-    : Math.min(dx ? (rect.width / 2) / Math.abs(dx) : Infinity, dy ? (rect.height / 2) / Math.abs(dy) : Infinity);
-  return { x: cx + dx * t, y: cy + dy * t };
-}
+// The arrows have the geometry of the editor (src/graphLayout.ts: edgeGeom, levelEdges): from border to border,
+// bent by REVERSE_BEND px when the reverse transition exists, with the label on the middle of its own curve.
+const REVERSE_BEND = 30;
+const SMALL_CHAR_WIDTH = 6.2;
+const LABEL_HEIGHT = 16;
+const LABEL_PADDING = 4;
+const LABEL_INSET = 4;
 
 function center(rect) {
   return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+}
+
+/** The point where the line from the center of `shape` towards (dx, dy) leaves the shape grown by `pad`. */
+function clip(shape, dx, dy, pad) {
+  const middle = center(shape);
+  const t = shape.round
+    ? (shape.width / 2 + pad) / (Math.hypot(dx, dy) || 1)
+    : Math.min(dx ? (shape.width / 2 + pad) / Math.abs(dx) : Infinity,
+               dy ? (shape.height / 2 + pad) / Math.abs(dy) : Infinity);
+  return { x: middle.x + dx * t, y: middle.y + dy * t };
+}
+
+/** The size of the label of an arrow with its background. */
+function labelSize(label) {
+  return { width: label.length * SMALL_CHAR_WIDTH + 2 * LABEL_PADDING, height: LABEL_HEIGHT };
+}
+
+/**
+ * The center of a label of `size` on the middle of a curve bent towards `normal` (a unit vector): centered on a
+ * straight line, on the outer side of a curve, its border just past the middle of the curve.
+ */
+function labelCenter(middle, normal, bent, size) {
+  if (!bent) return middle;
+  const across = { x: Math.abs(normal.x), y: Math.abs(normal.y) };
+  const sideways = LABEL_INSET * across.x + (size.height / 2) * across.y;
+  const upOrDown = LABEL_INSET * across.y + (size.width / 2) * across.x;
+  return sideways <= upOrDown
+    ? { x: middle.x + Math.sign(normal.x) * (size.width / 2 - LABEL_INSET), y: middle.y }
+    : { x: middle.x, y: middle.y + Math.sign(normal.y) * (size.height / 2 - LABEL_INSET) };
+}
+
+/** The curve from shape `a` to shape `b`, bent by `bend` px to the left of its direction, and its label center. */
+function edgeGeom(a, b, bend, size) {
+  const ca = center(a), cb = center(b);
+  const dx = cb.x - ca.x, dy = cb.y - ca.y;
+  const length = Math.hypot(dx, dy) || 1;
+  const leave = clip(a, dx, dy, 0);
+  const enter = clip(b, -dx, -dy, 0);
+  const cx = (leave.x + enter.x) / 2 + (-dy / length) * bend;
+  const cy = (leave.y + enter.y) / 2 + (dx / length) * bend;
+  const p0 = clip(a, cx - ca.x, cy - ca.y, 1);
+  const p2 = clip(b, cx - cb.x, cy - cb.y, 5);
+  const middle = { x: 0.25 * p0.x + 0.5 * cx + 0.25 * p2.x, y: 0.25 * p0.y + 0.5 * cy + 0.25 * p2.y };
+  const normal = { x: (-dy / length) * Math.sign(bend), y: (dx / length) * Math.sign(bend) };
+  const label = labelCenter(middle, normal, bend !== 0, size);
+  const d = bend ? `M${p0.x},${p0.y} Q${cx},${cy} ${p2.x},${p2.y}` : `M${p0.x},${p0.y} L${p2.x},${p2.y}`;
+  return { d, lx: label.x, ly: label.y };
+}
+
+/** The shape of a placed state: the circle of an Initial step, else its rectangle. */
+function shapeOf(item) {
+  return { ...item.rect, round: item.state.kind === 'initial' };
 }
 
 function shortName(name) {
@@ -170,14 +221,15 @@ function drawGraph(run) {
     for (const transition of from.state.transitions) {
       const to = byId.get(transition.target);
       if (!to) continue;
-      const a = center(from.rect), b = center(to.rect);
-      const start = clip(from.rect, from.state.kind === 'initial', b.x, b.y);
-      const end = clip(to.rect, to.state.kind === 'initial', a.x, a.y);
+      const reverse = to.state.transitions.some((back) => back.target === from.state.id);
+      const size = labelSize(transition.event);
+      const edge = edgeGeom(shapeOf(from), shapeOf(to), reverse ? REVERSE_BEND : 0, size);
       const group = svg('g', { class: 'edge' });
-      group.append(svg('path', { d: `M${start.x},${start.y} L${end.x},${end.y}`,
-                                 'marker-end': `url(#arrow-${run.key})` }));
+      group.append(svg('path', { d: edge.d, 'marker-end': `url(#arrow-${run.key})` }));
       if (transition.event) {
-        group.append(svg('text', { x: (start.x + end.x) / 2 + 6, y: (start.y + end.y) / 2 - 4 }, transition.event));
+        group.append(svg('rect', { class: 'label', x: edge.lx - size.width / 2, y: edge.ly - size.height / 2,
+                                   width: size.width, height: size.height, rx: 4 }));
+        group.append(svg('text', { x: edge.lx, y: edge.ly + 4, 'text-anchor': 'middle' }, transition.event));
       }
       root.append(group);
     }
