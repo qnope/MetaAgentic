@@ -20,5 +20,4 @@ MetaAgentic is a desktop app for developers to create agentic workflows (skills,
 
 ## Rules
 - Write every feature test first with the tdd-loop workflow
-- Keep the UI the same as the approved prototype in `prototype/`
 - Never commit secrets or API keys

@@ -1,4 +1,4 @@
-// The geometry of the workflow graph, as in `prototype/workflow-editor.html`.
+// The geometry of the workflow graph.
 // A position is the top-left corner of its element, relative to the box of the parent state
 // (or to the canvas for the top level).
 import type { State, Transition } from './types';

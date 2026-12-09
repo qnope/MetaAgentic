@@ -127,6 +127,7 @@ describe('App', () => {
       'Info',
       'System prompt',
       'SCXML',
+      'MCP',
     ]);
     expect(within(elementSelect()).getAllByRole('option').map((o) => o.textContent)).toEqual([
       '— Workflow —',

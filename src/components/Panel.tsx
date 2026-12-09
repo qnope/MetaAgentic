@@ -4,17 +4,19 @@ import { findState } from '../tree';
 import type { Selection, State, Workflow } from '../types';
 import type { DependencyGraphResult } from './DependencyGraph';
 import { InfoTab } from './panel/InfoTab';
+import { McpTab } from './panel/McpTab';
 import { PromptTab } from './panel/PromptTab';
 import { ScxmlTab } from './panel/ScxmlTab';
 import { SettingsTab, type WorkspaceChoice } from './panel/SettingsTab';
 
-export type PanelTab = 'settings' | 'info' | 'prompt' | 'scxml';
+export type PanelTab = 'settings' | 'info' | 'prompt' | 'scxml' | 'mcp';
 
 const TABS: { tab: PanelTab; label: string }[] = [
   { tab: 'settings', label: 'Settings' },
   { tab: 'info', label: 'Info' },
   { tab: 'prompt', label: 'System prompt' },
   { tab: 'scxml', label: 'SCXML' },
+  { tab: 'mcp', label: 'MCP' },
 ];
 
 /** The value of the option of the selected transition, that selects nothing. */
@@ -118,5 +120,7 @@ function PanelBody({ workspace, workflow, selection, onSelect, tab, workspaces, 
       return <PromptTab workspace={workspace} workflow={workflow} selection={selection} />;
     case 'scxml':
       return <ScxmlTab workflow={workflow} selection={selection} onSelect={onSelect} />;
+    case 'mcp':
+      return <McpTab workspace={workspace} workflow={workflow.id} />;
   }
 }
