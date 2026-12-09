@@ -15,9 +15,13 @@ transition, innermost first, whose condition holds. A state whose `foreach` is a
 "for each" state: entering it opens one branch per item that the call returns, its id being the `id` field of the
 item, or the item itself when it is text. No event and no `next` leaves it while a branch is open.
 
+The `settings` of the workflow file rule the runs: a move into a step that the run has already entered
+`max_iterations` times is refused, and in the `mode` "sequential" a "for each" state opens one branch at a time, the
+next one when the open one is done. A workflow file with no settings has no limit and opens every branch at once.
+
 API:
 - `Runs(workflow_file, project_root=None, home=None, call=None, functions=None)`: `start(run)`, `event(run, event)`, `next(run)`,
-  `branch_done(run, branch)`, `status(run)`. Each returns the status of the run (see `Runs.status`) and raises
+  `branch_done(run, branch)`, `cancel(run)`, `status(run)`. Each returns the status of the run (see `Runs.status`) and raises
   `RunError` on a wrong request, leaving the run file unchanged. `functions`, when given, are the names of the
   Python tools: a condition or a "for each" call of another function is an error that shows the allowed form.
 - `runs_folder(home=None)`: the folder that holds the runs of every project.
@@ -70,6 +74,7 @@ class Runs:
             "workflow_file": str(self.workflow_file),
             "current": None,
             "finished": False,
+            "cancelled": False,
             "branches": None,
             "history": [],
         }
@@ -128,13 +133,25 @@ class Runs:
                            f'{_ids(branches["open"]) or "none"}')
         branches["open"].remove(done)
         branches["done"].append(done)
-        self._open_new_branches(branches, _path_to(workflow["states"], data["current"])[-1])
+        self._open_new_branches(workflow, branches, _path_to(workflow["states"], data["current"])[-1])
+        self._save(self._path(workflow, run), data)
+        return self._status(workflow, data)
+
+    def cancel(self, run):
+        """Abandons `run`: marks it finished and cancelled, with a last history entry whose event is `cancelled`."""
+        workflow = self._workflow()
+        data = self._load(workflow, run)
+        if data["finished"]:
+            raise RunError(f'the run "{run}" is finished')
+        data["finished"] = True
+        data["cancelled"] = True
+        data["history"].append({"state": data["current"], "event": "cancelled", "time": _now()})
         self._save(self._path(workflow, run), data)
         return self._status(workflow, data)
 
     def status(self, run):
-        """The current state, the boxes that hold it from the outside in, the possible events, `finished`, the
-        conditions evaluated by the last move, the branches (`{"open": [...], "done": [...]}`, each `{"id", "item"}`,
+        """The current state, the boxes that hold it from the outside in, the possible events, `finished`,
+        `cancelled`, the conditions evaluated by the last move, the branches (`{"open": [...], "done": [...]}`, each `{"id", "item"}`,
         or None outside a "for each" state) and the history oldest first."""
         workflow = self._workflow()
         return self._status(workflow, self._load(workflow, run))
@@ -150,6 +167,7 @@ class Runs:
             "boxes": [box["id"] for box in _path_to(workflow["states"], current)[:-1]],
             "events": [] if data["finished"] else self._events(workflow, current),
             "finished": data["finished"],
+            "cancelled": data.get("cancelled", False),
             "conditions": data["history"][-1].get("conditions", []),
             "branches": data.get("branches"),
             "history": data["history"],
@@ -179,6 +197,7 @@ class Runs:
 
     def _follow(self, workflow, data, transition, level, conditions):
         target = self._enter_state(self._state_in(level, transition["target"]))
+        self._check_iterations(workflow, data, target)
         self._move(workflow, data, target, transition["event"] or None, conditions)
         self._save(self._path(workflow, data["run"]), data)
 
@@ -189,19 +208,33 @@ class Runs:
         state = _path_to(workflow["states"], current)[-1]
         if state.get("foreach"):
             data["branches"] = {"open": [], "done": []}
-            self._open_new_branches(data["branches"], state)
+            self._open_new_branches(workflow, data["branches"], state)
         move = {"state": current, "event": event, "time": _now()}
         if conditions:
             move["conditions"] = list(conditions)
         data["history"].append(move)
         self._finish_if_final(workflow, data)
 
+    def _check_iterations(self, workflow, data, target):
+        """Refuses a move into `target` when the run has already entered it `max_iterations` times."""
+        limit = _settings(workflow).get("max_iterations")
+        if not limit:
+            return
+        entries = sum(1 for move in data["history"] if move["state"] == target)
+        if entries >= limit:
+            raise RunError(f'the run "{data["run"]}" has already entered the state "{target}" {entries} times: '
+                           f"the limit max_iterations is {limit}")
+
     # Python tools
 
-    def _open_new_branches(self, branches, state):
-        """Makes the `foreach` call of `state` and opens one branch per item whose id has no branch yet."""
+    def _open_new_branches(self, workflow, branches, state):
+        """Makes the `foreach` call of `state` and opens one branch per item whose id has no branch yet; in the mode
+        "sequential", only while no branch is open."""
+        sequential = _settings(workflow).get("mode") == "sequential"
         known = {branch["id"] for branch in branches["open"] + branches["done"]}
         for branch in self._branches_of(state):
+            if sequential and branches["open"]:
+                break
             if branch["id"] not in known:
                 branches["open"].append(branch)
                 known.add(branch["id"])
@@ -295,6 +328,11 @@ class Runs:
         temporary = path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         temporary.replace(path)  # Atomic: a reader never sees a half-written run.
+
+
+def _settings(workflow):
+    """The settings of the workflow file: empty when it has none."""
+    return workflow.get("settings") or {}
 
 
 def _path_to(states, state_id):
