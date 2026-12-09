@@ -94,6 +94,14 @@ describe('McpTab', () => {
     expect(writeText).toHaveBeenCalledWith(formatted);
   });
 
+  it('draws "Copy" as a button of the app, with the class btn', async () => {
+    invoke.mockResolvedValue(config);
+    render(<McpTab workspace="dev" workflow="tdd-loop" />);
+    await screen.findByText(formatted, exact);
+
+    expect(screen.getByRole('button', { name: 'Copy' })).toHaveClass('btn');
+  });
+
   it('shows the error when mcp_config fails', async () => {
     invoke.mockRejectedValue('The workflow tdd-loop does not exist in the workspace dev');
     render(<McpTab workspace="dev" workflow="tdd-loop" />);

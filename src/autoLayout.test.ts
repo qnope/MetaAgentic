@@ -73,6 +73,37 @@ describe('autoLayout', () => {
     for (const id of ['initial', 'a', 'b', 'c']) expect(r.get('end')!.y).toBeGreaterThanOrEqual(bottom(r.get(id)!));
   });
 
+  it('puts a Final step with no incoming transition on the bottom row, below the Initial step (B12)', async () => {
+    const level = [
+      state('initial', 'initial', [['', 'a']]),
+      state('a', 'agent', [['done', 'end']]),
+      state('end', 'final'),
+      state('end-2', 'final'),
+    ];
+
+    const r = rectsById(await autoLayout(level));
+
+    expect(r.get('end-2')!.y).toBe(r.get('end')!.y);
+    for (const end of ['end', 'end-2'])
+      for (const id of ['initial', 'a']) expect(r.get(end)!.y).toBeGreaterThanOrEqual(bottom(r.get(id)!));
+  });
+
+  it('puts the Final step of a box with no incoming transition on the bottom row of the box (B13)', async () => {
+    const box = state('box', 'agent', [['done', 'final']], [
+      state('in-initial', 'initial', [['', 'x']]),
+      state('x', 'agent', [['next', 'y']]),
+      state('y', 'agent'),
+      state('in-final', 'final'),
+    ]);
+    const level = [state('initial', 'initial', [['', 'box']]), box, state('final', 'final')];
+
+    const laidOut = (await autoLayout(level)).find((s) => s.id === 'box')!;
+    const r = rectsById(laidOut.children);
+
+    for (const id of ['x', 'y', 'in-final']) expect(r.get(id)!.y).toBeGreaterThanOrEqual(bottom(r.get('in-initial')!));
+    for (const id of ['in-initial', 'x', 'y']) expect(r.get('in-final')!.y).toBeGreaterThanOrEqual(bottom(r.get(id)!));
+  });
+
   it('lays out the children of a box the same way, under its header, and the box holds them all (B13)', async () => {
     const box = state('box', 'agent', [['done', 'final']], [
       state('in-initial', 'initial', [['', 'x']]),

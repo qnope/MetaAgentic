@@ -15,6 +15,9 @@ const LEVEL_OPTIONS = {
   'elk.direction': 'DOWN',
   'elk.spacing.nodeNode': '40',
   'elk.layered.spacing.nodeNodeBetweenLayers': '50',
+  // One graph for the whole level, so that the layer constraints of the Initial and Final steps reach the states
+  // that no transition links to the others.
+  'elk.separateConnectedComponents': 'false',
 };
 
 /** The layer constraint of a state: the Initial step first, the Final steps last. */
@@ -57,6 +60,30 @@ function forwardEdges(level: State[]): ElkExtendedEdge[] {
   return edges;
 }
 
+/**
+ * Layout-only edges that keep the Initial step on the top row and the Final steps on the bottom row, whatever the
+ * transitions: one from the Initial step to each other state that no edge reaches (such as a new Final step), and
+ * one from each other state that no edge leaves to each Final step.
+ */
+function anchorEdges(level: State[], edges: ElkExtendedEdge[]): ElkExtendedEdge[] {
+  const initial = level.find((state) => state.kind === 'initial');
+  const finals = level.filter((state) => state.kind === 'final');
+  const reached = new Set(edges.flatMap((edge) => edge.targets));
+  const left = new Set(edges.flatMap((edge) => edge.sources));
+  const anchor = (source: State, target: State): ElkExtendedEdge => ({
+    id: `anchor#${source.id}#${target.id}`,
+    sources: [source.id],
+    targets: [target.id],
+  });
+  const fromInitial = initial
+    ? level.filter((state) => state !== initial && !reached.has(state.id)).map((state) => anchor(initial, state))
+    : [];
+  const toFinals = level
+    .filter((state) => state.kind !== 'final' && !left.has(state.id))
+    .flatMap((state) => finals.map((final) => anchor(state, final)));
+  return [...new Map([...fromInitial, ...toFinals].map((edge) => [edge.id, edge])).values()];
+}
+
 /** The states of a level at the positions of their layout, each with its children laid out inside, first. */
 async function layoutLevel(level: State[], padding: { top: number; left: number }): Promise<State[]> {
   const states = await Promise.all(
@@ -66,6 +93,7 @@ async function layoutLevel(level: State[], padding: { top: number; left: number 
         : state,
     ),
   );
+  const edges = forwardEdges(states);
   const graph: ElkNode = {
     id: 'level',
     layoutOptions: {
@@ -77,7 +105,7 @@ async function layoutLevel(level: State[], padding: { top: number; left: number 
       ...stateSize(state),
       layoutOptions: { 'elk.layered.layering.layerConstraint': layerConstraint(state) },
     })),
-    edges: forwardEdges(states),
+    edges: [...edges, ...anchorEdges(states, edges)],
   };
   const laidOut = await elk.layout(graph);
   const nodes = new Map((laidOut.children ?? []).map((node) => [node.id, node]));

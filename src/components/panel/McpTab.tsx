@@ -31,7 +31,7 @@ export function McpTab({ workspace, workflow }: McpTabProps) {
   const json = loaded?.json ?? '';
   return (
     <div className="mcp">
-      <button type="button" disabled={!json} onClick={() => void navigator.clipboard.writeText(json)}>
+      <button type="button" className="btn" disabled={!json} onClick={() => void navigator.clipboard.writeText(json)}>
         Copy
       </button>
       <pre className="scxml">{json}</pre>
