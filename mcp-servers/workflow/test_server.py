@@ -11,14 +11,14 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 SERVER = Path(__file__).resolve().parent / "server.py"
-PROGRESS_TOOLS = ["run_start", "run_event", "run_status", "run_next", "run_branch_done"]
+PROGRESS_TOOLS = ["run_start", "run_event", "run_status", "run_next", "run_branch_done", "run_cancel"]
 
 
-def state(id, kind="agent", transitions=(), foreach=None):
+def state(id, kind="agent", transitions=(), foreach=None, tools=()):
     """A state of the workflow file; each transition is `(event, target)` or `(event, target, condition)`."""
     return {"id": id, "name": id.title(), "kind": kind, "position": {"x": 0, "y": 0},
             "transitions": [{"event": t[0], "target": t[1], "cond": t[2] if len(t) > 2 else ""} for t in transitions],
-            "children": [], "foreach": foreach}
+            "children": [], "foreach": foreach, "tools": list(tools)}
 
 
 WORKFLOW = {
@@ -77,7 +77,7 @@ class ServerTest(unittest.TestCase):
     def test_no_tools_file_lists_only_the_progress_tools(self):
         self.assertEqual(self.tool_names(), PROGRESS_TOOLS)
 
-    def test_list_tools_gives_the_five_progress_tools_then_the_python_tools_in_order(self):
+    def test_list_tools_gives_the_progress_tools_then_the_python_tools_in_order(self):
         self.write_tools('''
             def zeta():
                 return 1
@@ -211,6 +211,132 @@ class ServerTest(unittest.TestCase):
         status = json.loads(status.content[0].text)
         self.assertEqual(status["current"], "plan")
         self.assertEqual(len(status["history"]), 1)
+
+    # Per-run state of the Python tools
+
+    def tools_file_of(self, run):
+        return str(self.home / "workflow-runs" / "project" / "flow" / f"{run}.tools.json")
+
+    def call_after_start(self, tool, arguments, run="r1"):
+        async def body(session):
+            await session.call_tool("run_start", {"run": run})
+            return await session.call_tool(tool, arguments)
+        return self.session(body)
+
+    # B16
+    def test_tool_with_state_file_is_listed_with_run_and_without_state_file(self):
+        self.write_tools('''
+            def note(text: str, state_file):
+                return text
+        ''')
+
+        async def body(session):
+            return {tool.name: tool for tool in (await session.list_tools()).tools}
+        schema = self.session(body)["note"].input_schema
+        self.assertEqual(set(schema["properties"]), {"text", "run"})
+        self.assertIn("run", schema["required"])
+
+    # B17
+    def test_call_with_run_passes_the_state_file_of_this_run(self):
+        self.write_tools('''
+            from pathlib import Path
+
+            def note(text: str, state_file):
+                with open(state_file, "a", encoding="utf-8") as file:
+                    file.write(text)
+                return state_file
+        ''')
+        result = self.call_after_start("note", {"text": "hello", "run": "a"}, run="a")
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertEqual(json.loads(result.content[0].text), self.tools_file_of("a"))
+        self.assertEqual(Path(self.tools_file_of("a")).read_text(encoding="utf-8"), "hello")
+
+    def test_call_with_an_unknown_run_is_an_error_naming_the_run(self):
+        self.write_tools('''
+            def note(state_file):
+                return state_file
+        ''')
+        result = self.call_after_start("note", {"run": "ghost"})
+        self.assertTrue(result.is_error)
+        self.assertIn("ghost", result.content[0].text)
+
+    # B18
+    def test_condition_calls_the_tool_with_the_state_file_of_the_run(self):
+        self.write_tools('''
+            def seen(state_file):
+                return state_file
+        ''')
+        self.write_workflow([
+            state("init", "initial", [("", "plan")]),
+            state("plan", transitions=[("", "final", f"seen() == {self.tools_file_of('r1')!r}")]),
+            state("final", "final"),
+        ])
+        result = self.call_after_start("run_next", {"run": "r1"})
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertEqual(json.loads(result.content[0].text)["current"], "final")
+
+    def test_for_each_calls_the_tool_with_the_state_file_of_the_run(self):
+        self.write_tools('''
+            def items(state_file):
+                return [state_file]
+        ''')
+        self.write_workflow([
+            state("init", "initial", [("", "dev")]),
+            state("dev", foreach="items()", transitions=[("done", "final")]),
+            state("final", "final"),
+        ])
+        result = self.call_after_start("run_status", {"run": "r1"})
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertEqual([branch["id"] for branch in json.loads(result.content[0].text)["branches"]["open"]],
+                         [self.tools_file_of("r1")])
+
+    # B20
+    def test_call_from_a_state_that_does_not_declare_the_tool_is_refused(self):
+        self.write_tools('''
+            def note(state_file):
+                return "ok"
+        ''')
+        self.write_workflow([
+            state("init", "initial", [("", "plan")]),
+            state("plan", transitions=[("done", "review")]),
+            state("review", transitions=[("ok", "final")], tools=["Read", "note"]),
+            state("final", "final"),
+        ])
+        result = self.call_after_start("note", {"run": "r1"})
+        self.assertTrue(result.is_error)
+        for name in ("note", "plan", "review"):
+            self.assertIn(f'"{name}"', result.content[0].text)
+
+    def test_call_from_a_state_that_declares_the_tool_is_allowed(self):
+        self.write_tools('''
+            def note(state_file):
+                return "ok"
+        ''')
+        self.write_workflow([
+            state("init", "initial", [("", "plan")]),
+            state("plan", transitions=[("done", "final")], tools=["note"]),
+            state("final", "final"),
+        ])
+        result = self.call_after_start("note", {"run": "r1"})
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertEqual(result.content[0].text, '"ok"')
+
+    def test_tool_that_no_state_declares_is_always_allowed(self):
+        self.write_tools('''
+            def note(state_file):
+                return "ok"
+        ''')
+        result = self.call_after_start("note", {"run": "r1"})
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertEqual(result.content[0].text, '"ok"')
+
+    # B15 through the server
+    def test_run_cancel_finishes_the_run(self):
+        result = self.call_after_start("run_cancel", {"run": "r1"})
+        self.assertFalse(result.is_error, result.content[0].text)
+        status = json.loads(result.content[0].text)
+        self.assertTrue(status["finished"])
+        self.assertTrue(status["cancelled"])
 
 
 if __name__ == "__main__":
