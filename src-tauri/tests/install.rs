@@ -500,8 +500,8 @@ fn invoke_install(store: Store, args: Value) -> Result<Value, Value> {
 }
 
 #[test]
-fn the_command_install_workflow_writes_the_files_with_the_server_of_the_repository() {
-    let (_root, store) = default_store();
+fn the_command_install_workflow_writes_the_files_with_the_server_written_in_the_store_folder() {
+    let (root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
 
     let written = invoke_install(
@@ -516,10 +516,16 @@ fn the_command_install_workflow_writes_the_files_with_the_server_of_the_reposito
         expected_files(folder.path(), ".claude", ".mcp.json")
     );
     let args = &read_json(&folder.path().join(".mcp.json"))["mcpServers"]["tdd"]["args"];
-    assert!(
-        PathBuf::from(args[0].as_str().unwrap())
-            .ends_with(Path::new("mcp-servers").join("workflow").join("server.py"))
+    let server = PathBuf::from(args[0].as_str().unwrap());
+    assert_eq!(
+        server,
+        root.path()
+            .canonicalize()
+            .unwrap()
+            .join(".workflow-server")
+            .join("server.py")
     );
+    assert!(server.is_file());
 }
 
 #[test]
