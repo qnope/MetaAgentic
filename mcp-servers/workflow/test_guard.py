@@ -6,12 +6,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from guard import main  # noqa: E402
+from runs import Runs  # noqa: E402
 
 WORKFLOW_ID = "tdd-loop"
 
@@ -222,16 +224,49 @@ class GuardTest(unittest.TestCase):
 
     # Command line
 
-    def test_command_line_reads_stdin_and_the_home_from_the_environment(self):
+    def test_command_line_reads_stdin_and_the_runs_of_the_user_home(self):
         self.add_run("feature-a", "plan")
         hook_input = {"cwd": str(self.project), "hook_event_name": "PreToolUse", "tool_name": "Agent",
                       "tool_input": {"subagent_type": "tdd-loop-develop"}}
         result = subprocess.run(
             [sys.executable, str(HERE / "guard.py"), "claude", "pre-agent", str(self.workflow_file)],
             input=json.dumps(hook_input), capture_output=True, text=True,
-            env={**os.environ, "METAAGENTIC_HOME": str(self.home)}, cwd=str(self.root))
+            env={**os.environ, "HOME": str(self.home), "METAAGENTIC_HOME": str(self.root / "store")},
+            cwd=str(self.root))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    # The runs of the server (runs.py) with the default home, whatever METAAGENTIC_HOME is
+
+    def home_and_another_store(self):
+        return patch.dict(os.environ, {"HOME": str(self.home), "METAAGENTIC_HOME": str(self.root / "store")})
+
+    def start_run_with_the_default_home(self, run):
+        with self.home_and_another_store():
+            Runs(self.workflow_file, project_root=self.project).start(run)
+
+    def default_home_hook(self, client, event, hook_input):
+        hook_input = {"cwd": str(self.project), **hook_input}
+        stdout = io.StringIO()
+        with self.home_and_another_store():
+            code = main([client, event, str(self.workflow_file)], stdin=io.StringIO(json.dumps(hook_input)),
+                        stdout=stdout)
+        self.assertEqual(code, 0)
+        text = stdout.getvalue().strip()
+        return json.loads(text) if text else None
+
+    def test_subagent_of_the_current_state_of_a_run_of_the_server_is_allowed_whatever_metaagentic_home(self):
+        self.start_run_with_the_default_home("env")
+        self.assertIsNone(self.default_home_hook("claude", "pre-agent", {
+            "hook_event_name": "PreToolUse", "tool_name": "Agent",
+            "tool_input": {"subagent_type": "tdd-loop-plan", "prompt": "go"}}))
+
+    def test_stop_with_an_unfinished_run_of_the_server_blocks_whatever_metaagentic_home(self):
+        self.start_run_with_the_default_home("env")
+        result = self.default_home_hook("claude", "stop", {"hook_event_name": "Stop", "stop_hook_active": False})
+        self.assertEqual(result["decision"], "block")
+        self.assertIn('run "env" is on "plan"', result["reason"])
+        self.assertIn('run_event("env", "planned")', result["reason"])
 
 
 if __name__ == "__main__":

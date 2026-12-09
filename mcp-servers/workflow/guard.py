@@ -9,8 +9,8 @@
   unfinished run waits on a human state (or Claude Code says the stop hook is already active).
 
 The runs are read from `<home>/workflow-runs/<project>/<workflow id>/<run>.json` (see runs.py), `<project>` being the
-name of the folder of the hook input `cwd`, else of the current folder. `<home>` is `METAAGENTIC_HOME`, else the
-home folder of the user. A hook that cannot read its input allows, so that a broken guard never locks the client.
+name of the folder of the hook input `cwd`, else of the current folder. `<home>` is the home folder of the user, as
+for the server. A hook that cannot read its input allows, so that a broken guard never locks the client.
 """
 import json
 import os
@@ -34,9 +34,8 @@ def main(argv=None, stdin=None, stdout=None, home=None):
         workflow = json.loads(Path(workflow_file).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return 0
-    if home is None:
-        home = os.environ.get("METAAGENTIC_HOME") or Path.home()
-    runs = _unfinished_runs(Path(home), hook_input.get("cwd") or os.getcwd(), workflow["id"])
+    home = Path(home if home is not None else Path.home())
+    runs = _unfinished_runs(home, hook_input.get("cwd") or os.getcwd(), workflow["id"])
     output = (_pre_agent if hook == "pre-agent" else _stop)(client, hook_input, workflow, runs)
     if output is not None:
         stdout.write(json.dumps(output) + "\n")

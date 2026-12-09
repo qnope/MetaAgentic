@@ -960,4 +960,5 @@ fn update_state_schema_of_the_registry_describes_foreach_and_lists_the_run_tools
     let tools = properties["tools"]["description"].as_str().unwrap();
     assert!(tools.contains("run_next"), "{tools}");
     assert!(tools.contains("run_branch_done"), "{tools}");
+    assert!(tools.contains("run_cancel"), "{tools}");
 }

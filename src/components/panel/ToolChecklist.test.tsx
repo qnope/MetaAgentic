@@ -7,7 +7,7 @@ vi.mock('../../api', () => ({ callTool }));
 
 import { ToolChecklist } from './ToolChecklist';
 
-const BUILT_IN_AND_PROGRESS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git', 'run_start', 'run_event', 'run_status', 'run_next', 'run_branch_done'];
+const BUILT_IN_AND_PROGRESS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git', 'run_start', 'run_event', 'run_status', 'run_next', 'run_branch_done', 'run_cancel'];
 
 const boxNames = () => screen.getAllByRole('checkbox').map((box) => box.parentElement!.textContent);
 
@@ -20,7 +20,7 @@ beforeEach(() => {
 });
 
 describe('ToolChecklist', () => {
-  it('shows the 6 built-in tools and the 5 progress tools when the workflow has no tools file', async () => {
+  it('shows the 6 built-in tools and the 6 progress tools when the workflow has no tools file', async () => {
     callTool.mockResolvedValue([]);
     renderChecklist();
 
@@ -28,7 +28,7 @@ describe('ToolChecklist', () => {
     expect(boxNames()).toEqual(BUILT_IN_AND_PROGRESS);
   });
 
-  it('shows the 6 built-in tools and the 5 progress tools when list_python_tools fails', async () => {
+  it('shows the 6 built-in tools and the 6 progress tools when list_python_tools fails', async () => {
     callTool.mockRejectedValue(new Error('no workflow'));
     renderChecklist();
 
