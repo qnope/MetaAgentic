@@ -7,3 +7,4 @@ src-tauri/gen/schemas/
 # Editors and systems
 .DS_Store
 *.log
+__pycache__/
