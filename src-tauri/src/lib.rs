@@ -1,6 +1,7 @@
 //! The Tauri app of MetaAgentic: the commands that the UI invokes (`src/api.ts`), over the store opened at
 //! startup in the root folder of the workflows.
 
+pub mod agent_file;
 pub mod commands;
 pub mod install;
 pub mod mcp_config;
