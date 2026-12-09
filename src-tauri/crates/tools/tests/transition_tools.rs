@@ -18,6 +18,8 @@ const FINAL_NO_OUTGOING: &str = "A final state has no outgoing transition.";
 const EVENT_REQUIRED: &str = "The event is required.";
 const SAME_PARENT: &str = "A transition links two states of the same parent.";
 const NO_TRANSITION: &str = "This transition does not exist.";
+const TESTS_LISTED: &str = r#"count_tests("planned") > 0"#;
+const ALL_PLANNED: &str = r#"tdd_progress("count --not-done") == 0"#;
 const FIRST_STEP: &str =
     "This is the first step of its level. Point the Initial step to another step first.";
 
@@ -162,10 +164,10 @@ fn add_transition_from_planner_to_developer_with_a_condition_is_saved() {
     let (fixture, planner, developer) = Fixture::planner_and_developer();
 
     let source = fixture
-        .add(&planner, "plan.ready", &developer, "tests listed")
+        .add(&planner, "plan.ready", &developer, TESTS_LISTED)
         .unwrap();
 
-    let expected = vec![transition(&developer, "plan.ready", "tests listed")];
+    let expected = vec![transition(&developer, "plan.ready", TESTS_LISTED)];
     assert_eq!(fixture.transitions(&planner), expected);
     assert_eq!(source["id"], planner.as_str());
     assert_eq!(source["transitions"][0]["target"], developer.as_str());
@@ -231,13 +233,13 @@ fn update_transition_of_a_normal_transition_saves_its_event_target_and_condition
             TransitionChanges {
                 event: Some("plan.done".to_string()),
                 target: Some("end".to_string()),
-                cond: Some("all tasks planned".to_string()),
+                cond: Some(ALL_PLANNED.to_string()),
             },
         )
         .unwrap();
 
     let expected = vec![
-        transition("end", "plan.done", "all tasks planned"),
+        transition("end", "plan.done", ALL_PLANNED),
         transition("end", "plan.failed", ""),
     ];
     assert_eq!(fixture.transitions(&planner), expected);
@@ -468,4 +470,281 @@ fn update_transition_of_the_initial_step_of_a_box_places_it_left_of_its_new_firs
     assert_eq!(common::misplaced_initial(&developer.children), None);
     assert!(common::inside_box(developer), "{:?}", developer.children);
     assert_eq!(common::overlapping(&states), Vec::<(String, String)>::new());
+}
+
+// Conditions: `function(arguments) op value`, with Python literals as arguments and value.
+
+const CONDITION_FORM: &str = "function(arguments) op value";
+
+impl Fixture {
+    /// Checks that adding and updating a transition with `cond` are both refused with the form, nothing saved.
+    fn assert_condition_refused(&self, source: &str, target: &str, cond: &str) {
+        let before = self.file_text();
+        let added = self.add(source, "checked", target, cond);
+        let updated = self.update(
+            source,
+            0,
+            TransitionChanges {
+                cond: Some(cond.to_string()),
+                ..TransitionChanges::default()
+            },
+        );
+        for result in [added, updated] {
+            let message = result.expect_err(cond);
+            assert!(
+                message.contains(CONDITION_FORM),
+                "{message:?} should show the form"
+            );
+        }
+        assert_eq!(self.file_text(), before);
+    }
+}
+
+const VALID_CONDITIONS: [&str; 47] = [
+    r#"tdd_progress("count --not-done") == 0"#,
+    r#"tdd_progress('real-test') != True"#,
+    "count() < 3",
+    "count(1, 2.5) <= -1",
+    "ratio(1e3, .5) > 0.75",
+    "count( 'a' , ) >= +2",
+    r#"status("T1") == "done""#,
+    r#"status('it\'s') == 'it\'s'"#,
+    "done() == False",
+    "find() == None",
+    "f(True, False, None) == 1",
+    "  f()==1  ",
+    r#"f("a, b) == 1") == 'x'"#,
+    "_tool_2() >= 1_000",
+    "f(-2) == -3.5e-2",
+    "f() == ''",
+    // Python literals and layouts that `conditions.py` reads too.
+    "f() == 0x10",
+    "f() == 0o7",
+    "f() == 0b1_0",
+    "f() == 0X_1f",
+    "f() == 99999999999999999999",
+    "f(-99999999999999999999999, +0x1F, -0b1) == 0",
+    "f() == r\"a\\d\"",
+    "f() == u\"a\"",
+    "f() == R'a' U'b'",
+    "f() == r'\\''",
+    "f() == '''it's\nmultiline'''",
+    "f() == \"\"\"a\"\"\"",
+    "f() == \"a\" \"b\"",
+    "f() == ('a'\n 'b')",
+    "(f()) == 0",
+    "f() == (0)",
+    "(f() == 0)",
+    "((f))(1) == -(1)",
+    "f(\n1,\n) == 0",
+    "f() == 0  # a comment",
+    "f( # c\n1) == 0",
+    "f() == \\\n0",
+    "f() == \"\\ud800\"",
+    "f() == '\\x41\\u00e9\\U0001F600\\0\\101\\377'",
+    "f() == 'a\\\nb'",
+    "f() == 07.5",
+    "f() == 1_0.0_1e-1_0",
+    "f() == 1e999",
+    "f() == 00",
+    "f() == .5",
+    "f() == 5.",
+];
+
+#[test]
+fn add_transition_with_a_condition_of_the_allowed_form_is_saved() {
+    let (fixture, planner, developer) = Fixture::planner_and_developer();
+
+    for (index, cond) in VALID_CONDITIONS.into_iter().enumerate() {
+        fixture
+            .add(&planner, &format!("event{index}"), &developer, cond)
+            .unwrap_or_else(|error| panic!("{cond}: {error}"));
+    }
+
+    let saved: Vec<String> = fixture
+        .transitions(&planner)
+        .into_iter()
+        .map(|transition| transition.cond)
+        .collect();
+    let expected: Vec<String> = VALID_CONDITIONS
+        .iter()
+        .map(|cond| cond.trim().to_string())
+        .collect();
+    assert_eq!(saved, expected);
+}
+
+#[test]
+fn update_transition_with_a_condition_of_the_allowed_form_is_saved() {
+    let (fixture, planner, developer) = Fixture::planner_and_developer();
+    fixture.add(&planner, "plan.ready", &developer, "").unwrap();
+
+    for cond in VALID_CONDITIONS {
+        fixture
+            .update(
+                &planner,
+                0,
+                TransitionChanges {
+                    cond: Some(cond.to_string()),
+                    ..TransitionChanges::default()
+                },
+            )
+            .unwrap_or_else(|error| panic!("{cond}: {error}"));
+        assert_eq!(fixture.transitions(&planner)[0].cond, cond.trim());
+    }
+}
+
+#[test]
+fn add_and_update_transition_with_a_condition_of_another_form_are_refused_with_the_form() {
+    let (fixture, planner, developer) = Fixture::planner_and_developer();
+    fixture.add(&planner, "plan.ready", &developer, "").unwrap();
+
+    for cond in [
+        "all tasks are done",
+        "f(x) == 0",
+        "f() == g()",
+        "f() == 0 == 0",
+        "f()",
+        "f() = 0",
+        "f() == ",
+        "== 0",
+        "f(1 + 1) == 2",
+        "f() == [1]",
+        "f() == 'open",
+        "f(,) == 0",
+        "f(a=1) == 0",
+        "os.system('ls') == 0",
+        "f() == true",
+        "f() == 1 2",
+        "f() <> 0",
+        "f() == 1__0",
+        // Forms that `conditions.py` refuses.
+        "f() == 'a\nb'",
+        "f() == '\\N{nope}'",
+        "f() == 'a\rb'",
+        "f() == '\\x4G'",
+        "f() == '\\U00110000'",
+        "f() == 07",
+        "f() == 0x",
+        "f() == 0o8",
+        "f() == 1_.5",
+        "f() == 1j",
+        "f() == r'a\\'",
+        "f() == b'a'",
+        "f() == f'a'",
+        "f() == 'a' b'b'",
+        "f() == ur'a'",
+        "f() ==\n0",
+        "f()\n== 0",
+        "f() == 0 \\",
+        "f() == -(-1)",
+        "f() == --1",
+        "f() == -True",
+        "f((1,)) == 0",
+        "f(()) == 0",
+        "f()() == 0",
+        "(f() == 0) == 1",
+        "f() == 0\0",
+        "f() == '''a''''",
+        "f() == 0;",
+    ] {
+        fixture.assert_condition_refused(&planner, &developer, cond);
+    }
+}
+
+/// Python refuses a decimal integer literal of more than 4300 digits, `_` not counted.
+const PYTHON_MAX_INT_DIGITS: usize = 4300;
+
+#[test]
+fn add_and_update_transition_with_a_decimal_integer_over_python_digit_limit_are_refused() {
+    let (fixture, planner, developer) = Fixture::planner_and_developer();
+    fixture.add(&planner, "plan.ready", &developer, "").unwrap();
+    let nines = |count: usize| "9".repeat(count);
+
+    for cond in [
+        format!("f() == {}", nines(PYTHON_MAX_INT_DIGITS + 1)),
+        format!("f() == {}_9", nines(PYTHON_MAX_INT_DIGITS)),
+        format!("f() == -{}", nines(5000)),
+        format!("f({}) == 0", "1".repeat(PYTHON_MAX_INT_DIGITS + 1)),
+    ] {
+        fixture.assert_condition_refused(&planner, &developer, &cond);
+    }
+}
+
+#[test]
+fn add_transition_with_numbers_at_python_digit_limit_is_saved() {
+    let (fixture, planner, developer) = Fixture::planner_and_developer();
+    let nines = |count: usize| "9".repeat(count);
+
+    for (index, cond) in [
+        format!("f() == {}", nines(PYTHON_MAX_INT_DIGITS)),
+        format!("f() == {}_9", nines(PYTHON_MAX_INT_DIGITS - 1)),
+        format!("f() == {}.0", nines(5000)),
+        format!("f() == {}e1", nines(5000)),
+        format!("f() == 0x{}", "f".repeat(5000)),
+    ]
+    .iter()
+    .enumerate()
+    {
+        fixture
+            .add(&planner, &format!("event{index}"), &developer, cond)
+            .unwrap_or_else(|error| panic!("{}: {error}", &cond[..20]));
+    }
+}
+
+#[test]
+fn add_and_update_transition_with_an_empty_condition_are_saved() {
+    let (fixture, planner, developer) = Fixture::planner_and_developer();
+    fixture
+        .add(&planner, "plan.ready", &developer, ALL_PLANNED)
+        .unwrap();
+
+    fixture
+        .update(
+            &planner,
+            0,
+            TransitionChanges {
+                cond: Some(String::new()),
+                ..TransitionChanges::default()
+            },
+        )
+        .unwrap();
+    fixture.add(&planner, "plan.failed", "end", "  ").unwrap();
+
+    assert_eq!(
+        fixture.transitions(&planner),
+        vec![
+            transition(&developer, "plan.ready", ""),
+            transition("end", "plan.failed", ""),
+        ]
+    );
+}
+
+#[test]
+fn add_transition_through_the_registry_saves_a_condition_and_refuses_a_sentence() {
+    let (fixture, planner, developer) = Fixture::planner_and_developer();
+    let args = |event: &str, cond: &str| {
+        serde_json::json!({
+            "workspace": fixture.workspace,
+            "workflow": fixture.workflow,
+            "state": planner,
+            "event": event,
+            "target": developer,
+            "cond": cond,
+        })
+    };
+
+    tools::registry::call(&fixture.store, "add_transition", &args("done", ALL_PLANNED)).unwrap();
+    let before = fixture.file_text();
+    let refused = tools::registry::call(
+        &fixture.store,
+        "add_transition",
+        &args("finished", "all tasks are done"),
+    );
+
+    assert!(refused.unwrap_err().contains(CONDITION_FORM));
+    assert_eq!(fixture.file_text(), before);
+    assert_eq!(
+        fixture.transitions(&planner),
+        vec![transition(&developer, "done", ALL_PLANNED)]
+    );
 }

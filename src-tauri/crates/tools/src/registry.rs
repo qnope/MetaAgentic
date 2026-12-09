@@ -196,6 +196,7 @@ fn text(description: &str) -> Value {
 const WORKSPACE: &str = "The id of the workspace (its folder name), as given by list_workspaces.";
 const WORKFLOW: &str = "The id of the workflow in the workspace, as given by list_workspaces.";
 const STATE: &str = "The id of the state, unique in the whole workflow at every depth.";
+const CONDITION: &str = "The condition of the transition, empty for none, of the form function(arguments) op value: a call of a Python tool of the workflow, an operator ==, !=, <, <=, > or >=, and a value; the arguments and the value are Python literals (text in quotes, number, True, False, None), such as tdd_progress(\"count --not-done\") == 0.";
 const INDEX: &str = "The index of the transition in the transitions of its source state, from 0.";
 
 /// The properties `workspace` and `workflow` with `more` added.
@@ -323,7 +324,7 @@ fn update_state_schema() -> Value {
             "tools": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "The names of the tools the agent may use: built-in tools, run_start, run_event, run_status, and the Python tools of the workflow (list_python_tools).",
+                "description": "The names of the tools the agent may use: built-in tools, run_start, run_event, run_status, run_next, run_branch_done, and the Python tools of the workflow (list_python_tools).",
             },
             "max_turns": {
                 "type": "integer",
@@ -331,6 +332,10 @@ fn update_state_schema() -> Value {
                 "description": "The maximum number of turns of the agent.",
             },
             "prompt": text("The system prompt of the state."),
+            "foreach": {
+                "type": ["string", "null"],
+                "description": "For an agent state only: the call function(arguments) of a Python tool of the workflow, such as tdd_progress(\"ready\"), whose items each open a branch of the state; the arguments are Python literals. null removes it.",
+            },
             "collapsed": {
                 "type": "boolean",
                 "description": "Whether a state with children is drawn as a simple node.",
@@ -372,7 +377,7 @@ fn add_transition_schema() -> Value {
             "state": text("The id of the source state."),
             "event": text("The event that fires the transition, unique among the transitions of the source."),
             "target": text("The id of the target state, a sibling of the source."),
-            "cond": text("The condition of the transition; none when missing."),
+            "cond": text(CONDITION),
         })),
         &["workspace", "workflow", "state", "event", "target"],
     )
@@ -385,7 +390,7 @@ fn update_transition_schema() -> Value {
             "index": {"type": "integer", "minimum": 0, "description": INDEX},
             "event": text("The new event, unique among the transitions of the source."),
             "target": text("The id of the new target state, a sibling of the source."),
-            "cond": text("The new condition."),
+            "cond": text(CONDITION),
         })),
         &["workspace", "workflow", "state", "index"],
     )

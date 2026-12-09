@@ -229,7 +229,7 @@ fn each_tool_runs_with_the_arguments_named_as_the_ui_sends_them() {
     let source = call(
         &store,
         "add_transition",
-        &with(json!({"state": plan, "event": "done", "target": code, "cond": "ok"})),
+        &with(json!({"state": plan, "event": "done", "target": code, "cond": "ok() == True"})),
     )
     .unwrap();
     assert_eq!(source["transitions"][0]["target"], code.as_str());

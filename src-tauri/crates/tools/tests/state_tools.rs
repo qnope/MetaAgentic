@@ -775,3 +775,169 @@ fn add_state_without_a_position_keeps_the_new_states_within_the_visible_width_of
         Vec::<(String, String)>::new()
     );
 }
+
+// For each: the call whose items each open a branch of an agent state.
+
+const READY_TASKS: &str = r#"tdd_progress("ready")"#;
+
+impl Fixture {
+    /// `update_state` through the tool registry, with `changes` added to the ids of the workflow and the state.
+    fn update_through_registry(&self, state_id: &str, changes: serde_json::Value) -> ToolResult {
+        let mut args = serde_json::json!({
+            "workspace": self.workspace,
+            "workflow": self.workflow,
+            "state": state_id,
+        });
+        args.as_object_mut()
+            .unwrap()
+            .extend(changes.as_object().unwrap().clone());
+        tools::registry::call(&self.store, "update_state", &args)
+    }
+
+    /// Checks that `update_state` with `changes` is an error that contains `error`, and that the file is unchanged.
+    fn assert_foreach_refused(&self, state_id: &str, changes: serde_json::Value, error: &str) {
+        let before = self.file_text();
+        let result = self.update_through_registry(state_id, changes);
+        let message = result.expect_err("the for each call should be refused");
+        assert!(
+            message.contains(error),
+            "{message:?} should contain {error:?}"
+        );
+        assert_eq!(self.file_text(), before);
+    }
+}
+
+#[test]
+fn update_state_with_foreach_on_an_agent_state_keeps_the_call_in_the_workflow_file() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+
+    let updated = fixture
+        .update_through_registry(&developer, serde_json::json!({"foreach": READY_TASKS}))
+        .unwrap();
+
+    assert_eq!(updated["foreach"], READY_TASKS);
+    assert_eq!(
+        fixture.state(&developer).foreach.as_deref(),
+        Some(READY_TASKS)
+    );
+}
+
+#[test]
+fn update_state_with_foreach_null_removes_the_call() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    fixture
+        .update_through_registry(&developer, serde_json::json!({"foreach": READY_TASKS}))
+        .unwrap();
+    assert_eq!(
+        fixture.state(&developer).foreach.as_deref(),
+        Some(READY_TASKS)
+    );
+
+    fixture
+        .update_through_registry(&developer, serde_json::json!({"foreach": null}))
+        .unwrap();
+
+    assert_eq!(fixture.state(&developer).foreach, None);
+}
+
+#[test]
+fn update_state_without_foreach_keeps_the_call() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    fixture
+        .update_through_registry(&developer, serde_json::json!({"foreach": READY_TASKS}))
+        .unwrap();
+
+    fixture
+        .update_through_registry(
+            &developer,
+            serde_json::json!({"prompt": "Develop the task."}),
+        )
+        .unwrap();
+
+    assert_eq!(
+        fixture.state(&developer).foreach.as_deref(),
+        Some(READY_TASKS)
+    );
+}
+
+#[test]
+fn update_state_with_foreach_on_a_tool_human_or_final_state_is_refused_and_nothing_saved() {
+    let fixture = Fixture::new();
+    let tool = fixture.added(StateKind::Tool, "Run tests", None);
+    let human = fixture.added(StateKind::Human, "Validation", None);
+
+    for state_id in [tool.as_str(), human.as_str(), "end"] {
+        fixture.assert_foreach_refused(
+            state_id,
+            serde_json::json!({"foreach": READY_TASKS}),
+            "agent state",
+        );
+    }
+}
+
+#[test]
+fn update_state_of_an_agent_to_a_tool_with_its_foreach_kept_is_refused_and_nothing_saved() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    fixture
+        .update_through_registry(&developer, serde_json::json!({"foreach": READY_TASKS}))
+        .unwrap();
+
+    fixture.assert_foreach_refused(
+        &developer,
+        serde_json::json!({"kind": "tool"}),
+        "agent state",
+    );
+
+    fixture
+        .update_through_registry(
+            &developer,
+            serde_json::json!({"kind": "tool", "foreach": null}),
+        )
+        .unwrap();
+    let developer = fixture.state(&developer);
+    assert_eq!((developer.kind, developer.foreach), (StateKind::Tool, None));
+}
+
+#[test]
+fn update_state_with_a_foreach_that_is_not_a_call_is_refused_with_the_form_and_nothing_saved() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+
+    for foreach in [
+        "ready tasks",
+        "",
+        "tdd_progress",
+        "tdd_progress(ready)",
+        r#"tdd_progress("ready") == 0"#,
+        r#"tdd_progress("ready"))"#,
+        r#"tdd_progress("ready""#,
+        "f(g())",
+    ] {
+        fixture.assert_foreach_refused(
+            &developer,
+            serde_json::json!({"foreach": foreach}),
+            "function(arguments)",
+        );
+    }
+}
+
+#[test]
+fn update_state_schema_of_the_registry_describes_foreach_and_lists_the_run_tools() {
+    let definitions = tools::registry::definitions();
+    let update_state = definitions
+        .iter()
+        .find(|definition| definition.name == "update_state")
+        .unwrap();
+    let properties = &update_state.schema["properties"];
+
+    let foreach = properties["foreach"]["description"].as_str().unwrap();
+    assert!(foreach.contains("function(arguments)"), "{foreach}");
+    assert!(foreach.contains("null"), "{foreach}");
+    let tools = properties["tools"]["description"].as_str().unwrap();
+    assert!(tools.contains("run_next"), "{tools}");
+    assert!(tools.contains("run_branch_done"), "{tools}");
+}

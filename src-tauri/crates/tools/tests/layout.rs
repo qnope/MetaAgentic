@@ -43,7 +43,7 @@ impl Dataset {
             json!({"state": "initial", "index": 0, "target": "planner"}),
         );
         dataset.transition("planner", "plan.ready", "developer", "");
-        dataset.transition("developer", "code.done", "reviewer", "tests pass");
+        dataset.transition("developer", "code.done", "reviewer", "ok() == 10");
         dataset.transition("reviewer", "changes", "developer", "");
         dataset.transition("reviewer", "approved", "end", "");
         dataset.transition(
