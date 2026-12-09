@@ -9,15 +9,25 @@ is a box that holds a level of its own, which starts with an Initial step. Enter
 its Initial step, down to the first step of each box. An event follows the innermost transition with this event, from
 the current state or from a box that holds it. Reaching a Final step of the top level finishes the run.
 
+A transition may have a condition `function(arguments) op value` (see conditions.py), proved by calling the Python
+tool `function` through `call(function, args)`: an event follows it only when it holds, and `next` follows the first
+transition, innermost first, whose condition holds. A state whose `foreach` is a call `function(arguments)` is a
+"for each" state: entering it opens one branch per item that the call returns, its id being the `id` field of the
+item, or the item itself when it is text. No event and no `next` leaves it while a branch is open.
+
 API:
-- `Runs(workflow_file, project_root=None, home=None)`: `start(run)`, `event(run, event)`, `status(run)`.
-  Each returns the status of the run (see `Runs.status`) and raises `RunError` on a wrong request.
+- `Runs(workflow_file, project_root=None, home=None, call=None, functions=None)`: `start(run)`, `event(run, event)`, `next(run)`,
+  `branch_done(run, branch)`, `status(run)`. Each returns the status of the run (see `Runs.status`) and raises
+  `RunError` on a wrong request, leaving the run file unchanged. `functions`, when given, are the names of the
+  Python tools: a condition or a "for each" call of another function is an error that shows the allowed form.
 - `runs_folder(home=None)`: the folder that holds the runs of every project.
 """
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+
+from conditions import ConditionError, evaluate, parse_call
 
 RUNS_FOLDER = "workflow-runs"
 
@@ -38,10 +48,12 @@ def _now():
 class Runs:
     """The runs of one workflow in one project."""
 
-    def __init__(self, workflow_file, project_root=None, home=None):
+    def __init__(self, workflow_file, project_root=None, home=None, call=None, functions=None):
         self.workflow_file = Path(workflow_file).resolve()
         self.project = Path(project_root if project_root is not None else os.getcwd()).resolve().name
         self.home = home
+        self.call = call
+        self.functions = functions
 
     # Requests
 
@@ -51,41 +63,79 @@ class Runs:
         path = self._path(workflow, run)
         if path.exists():
             raise RunError(f'the run "{run}" exists already')
-        current = self._enter(workflow["states"])
         data = {
             "run": run,
             "project": self.project,
             "workflow": workflow["id"],
             "workflow_file": str(self.workflow_file),
-            "current": current,
+            "current": None,
             "finished": False,
-            "history": [{"state": current, "event": None, "time": _now()}],
+            "branches": None,
+            "history": [],
         }
-        self._finish_if_final(workflow, data)
+        self._move(workflow, data, self._enter(workflow["states"]), None)
         self._save(path, data)
         return self._status(workflow, data)
 
     def event(self, run, event):
         """Follows `event` from the current state of `run`: the innermost transition with this event wins."""
         workflow = self._workflow()
-        data = self._load(workflow, run)
-        if data["finished"]:
-            raise RunError(f'the run "{run}" is finished')
+        data = self._load_leavable(workflow, run)
         transition, level = self._find_transition(workflow, data["current"], event)
         if transition is None:
             possible = ", ".join(self._events(workflow, data["current"])) or "none"
             raise RunError(f'no transition "{event}" from the state "{data["current"]}" of the run "{run}": '
                            f"possible events are {possible}")
-        target = self._state_in(level, transition["target"])
-        data["current"] = self._enter_state(target)
-        data["history"].append({"state": data["current"], "event": event, "time": _now()})
-        self._finish_if_final(workflow, data)
+        conditions = []
+        if transition.get("cond"):
+            conditions.append(self._evaluate(transition["cond"]))
+            if not conditions[0]["holds"]:
+                raise RunError(f'the condition of the transition "{event}" from the state "{data["current"]}" '
+                               f"is false: {_describe(conditions[0])}")
+        self._follow(workflow, data, transition, level, conditions)
+        return self._status(workflow, data)
+
+    def next(self, run):
+        """Follows the first transition, innermost first, whose condition holds; the conditions evaluated up to it
+        are in the status and in the history."""
+        workflow = self._workflow()
+        data = self._load_leavable(workflow, run)
+        conditions = []
+        for transition, level in self._outward_transitions(workflow, data["current"]):
+            if not transition.get("cond"):
+                continue
+            conditions.append(self._evaluate(transition["cond"]))
+            if conditions[-1]["holds"]:
+                self._follow(workflow, data, transition, level, conditions)
+                return self._status(workflow, data)
+        if not conditions:
+            raise RunError(f'no transition with a condition from the state "{data["current"]}" of the run "{run}": '
+                           f"use run_event")
+        raise RunError(f'no condition holds from the state "{data["current"]}" of the run "{run}": '
+                       + "; ".join(_describe(condition) for condition in conditions))
+
+    def branch_done(self, run, branch):
+        """Marks the open branch `branch` done, then makes the `foreach` call again and opens one branch per item
+        whose id has no branch yet."""
+        workflow = self._workflow()
+        data = self._load(workflow, run)
+        branches = data.get("branches")
+        if data["finished"] or branches is None:
+            raise RunError(f'the state "{data["current"]}" of the run "{run}" is not a "for each" state')
+        done = next((each for each in branches["open"] if each["id"] == branch), None)
+        if done is None:
+            raise RunError(f'no open branch "{branch}" in the run "{run}": open branches are '
+                           f'{_ids(branches["open"]) or "none"}')
+        branches["open"].remove(done)
+        branches["done"].append(done)
+        self._open_new_branches(branches, _path_to(workflow["states"], data["current"])[-1])
         self._save(self._path(workflow, run), data)
         return self._status(workflow, data)
 
     def status(self, run):
-        """The current state, the boxes that hold it from the outside in, the possible events, `finished` and the
-        history oldest first."""
+        """The current state, the boxes that hold it from the outside in, the possible events, `finished`, the
+        conditions evaluated by the last move, the branches (`{"open": [...], "done": [...]}`, each `{"id", "item"}`,
+        or None outside a "for each" state) and the history oldest first."""
         workflow = self._workflow()
         return self._status(workflow, self._load(workflow, run))
 
@@ -100,6 +150,8 @@ class Runs:
             "boxes": [box["id"] for box in _path_to(workflow["states"], current)[:-1]],
             "events": [] if data["finished"] else self._events(workflow, current),
             "finished": data["finished"],
+            "conditions": data["history"][-1].get("conditions", []),
+            "branches": data.get("branches"),
             "history": data["history"],
         }
 
@@ -114,13 +166,75 @@ class Runs:
 
     def _find_transition(self, workflow, current, event):
         """The innermost transition with `event` and the level of its source, or (None, None)."""
+        return next(((transition, level) for transition, level in self._outward_transitions(workflow, current)
+                     if transition["event"] == event), (None, None))
+
+    def _outward_transitions(self, workflow, current):
+        """The transitions of `current`, then of its boxes from the inside out, each with the level of its source."""
         path = _path_to(workflow["states"], current)
         levels = [workflow["states"]] + [box.get("children", []) for box in path[:-1]]
         for node, level in zip(reversed(path), reversed(levels)):
             for transition in node.get("transitions", []):
-                if transition["event"] == event:
-                    return transition, level
-        return None, None
+                yield transition, level
+
+    def _follow(self, workflow, data, transition, level, conditions):
+        target = self._enter_state(self._state_in(level, transition["target"]))
+        self._move(workflow, data, target, transition["event"] or None, conditions)
+        self._save(self._path(workflow, data["run"]), data)
+
+    def _move(self, workflow, data, current, event, conditions=()):
+        """Moves `data` to the step `current`: opens its branches and adds the move to the history."""
+        data["current"] = current
+        data["branches"] = None
+        state = _path_to(workflow["states"], current)[-1]
+        if state.get("foreach"):
+            data["branches"] = {"open": [], "done": []}
+            self._open_new_branches(data["branches"], state)
+        move = {"state": current, "event": event, "time": _now()}
+        if conditions:
+            move["conditions"] = list(conditions)
+        data["history"].append(move)
+        self._finish_if_final(workflow, data)
+
+    # Python tools
+
+    def _open_new_branches(self, branches, state):
+        """Makes the `foreach` call of `state` and opens one branch per item whose id has no branch yet."""
+        known = {branch["id"] for branch in branches["open"] + branches["done"]}
+        for branch in self._branches_of(state):
+            if branch["id"] not in known:
+                branches["open"].append(branch)
+                known.add(branch["id"])
+
+    def _branches_of(self, state):
+        """One branch `{"id", "item"}` per item that the `foreach` call of `state` returns."""
+        try:
+            function, args = parse_call(state["foreach"], self.functions)
+        except ConditionError as error:
+            raise RunError(f'the "for each" of the state "{state["id"]}": {error}') from error
+        items = self._call(function, args)
+        if not isinstance(items, list):
+            raise RunError(f'the "for each" call {state["foreach"]} of the state "{state["id"]}" returned '
+                           f"{items!r}, not a list")
+        return [{"id": _item_id(item, state), "item": item} for item in items]
+
+    def _evaluate(self, condition):
+        """`{"condition", "value", "holds"}` of `condition`, proved by calling its tool."""
+        try:
+            holds, value = evaluate(condition, self._call, self.functions)
+        except ConditionError as error:
+            raise RunError(str(error)) from error
+        return {"condition": condition, "value": value, "holds": holds}
+
+    def _call(self, function, args):
+        if self.call is None:
+            raise RunError(f'cannot call the tool "{function}": the workflow has no Python tools')
+        try:
+            return self.call(function, args)
+        except RunError:
+            raise
+        except Exception as error:  # A tool may raise anything: its message is the answer.
+            raise RunError(f'the tool "{function}" failed: {error}') from error
 
     def _enter(self, level, box=None):
         """The step reached by entering `level` (inside `box`): the target of its Initial step, entered down to
@@ -159,6 +273,17 @@ class Runs:
             raise RunError(f'the run name "{run}" is not a file name')
         return runs_folder(self.home) / self.project / workflow["id"] / f"{run}.json"
 
+    def _load_leavable(self, workflow, run):
+        """The data of `run`, whose current state can be left: the run is not finished and has no open branch."""
+        data = self._load(workflow, run)
+        if data["finished"]:
+            raise RunError(f'the run "{run}" is finished')
+        branches = data.get("branches")
+        if branches and branches["open"]:
+            raise RunError(f'the state "{data["current"]}" of the run "{run}" has open branches: '
+                           f'{_ids(branches["open"])}; call run_branch_done when each ends')
+        return data
+
     def _load(self, workflow, run):
         path = self._path(workflow, run)
         if not path.is_file():
@@ -181,3 +306,20 @@ def _path_to(states, state_id):
         if inner:
             return [state] + inner
     return []
+
+
+def _ids(branches):
+    return ", ".join(str(branch["id"]) for branch in branches)
+
+
+def _item_id(item, state):
+    """The id of an item of a "for each" call: its `id` field, or the item itself when it is text."""
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict) and "id" in item:
+        return item["id"]
+    raise RunError(f'an item of the "for each" call of the state "{state["id"]}" has no id: {item!r}')
+
+
+def _describe(condition):
+    return f'{condition["condition"]} is {condition["holds"]} with the value {condition["value"]!r}'

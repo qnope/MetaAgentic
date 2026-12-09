@@ -7,3 +7,7 @@ src-tauri/gen/schemas/
 # Editors and systems
 .DS_Store
 *.log
+__pycache__/
+
+# The state files of the tools of the example workflows
+workflows/examples/*.state.json

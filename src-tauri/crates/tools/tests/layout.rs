@@ -43,7 +43,11 @@ impl Dataset {
             json!({"state": "initial", "index": 0, "target": "planner"}),
         );
         dataset.transition("planner", "plan.ready", "developer", "");
-        dataset.transition("developer", "code.done", "reviewer", "tests pass");
+        dataset.call(
+            "write_python_tools",
+            json!({"text": "def ok():\n    return 10\n"}),
+        );
+        dataset.transition("developer", "code.done", "reviewer", "ok() == 10");
         dataset.transition("reviewer", "changes", "developer", "");
         dataset.transition("reviewer", "approved", "end", "");
         dataset.transition(

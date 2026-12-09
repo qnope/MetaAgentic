@@ -14,13 +14,15 @@ from runs import RunError, Runs  # noqa: E402
 UTC_SECOND = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 
 
-def state(id, kind="agent", transitions=(), children=()):
+def state(id, kind="agent", transitions=(), children=(), foreach=None):
+    """A state of the workflow file; each transition is `(event, target)` or `(event, target, condition)`."""
     return {
         "id": id, "name": id.title(), "kind": kind, "position": {"x": 0, "y": 0},
         "model": None, "temperature": None, "tools": [], "max_turns": None, "prompt": "",
         "subworkflow": None, "collapsed": False,
-        "transitions": [{"event": event, "target": target, "cond": ""} for event, target in transitions],
+        "transitions": [{"event": t[0], "target": t[1], "cond": t[2] if len(t) > 2 else ""} for t in transitions],
         "children": list(children),
+        "foreach": foreach,
     }
 
 
@@ -182,6 +184,298 @@ class RunsTest(unittest.TestCase):
             self.runs.status("ghost")
         self.assertIn("ghost", str(error.exception))
 
+
+def counter_workflow():
+    """Initial -> Work; Work goes to Done when count() == 0 and to Again when count() > 0; Box holds Inside, whose
+    condition and the condition of the box both hold when count() > 0; Dev is a "for each" state on tasks("ready")."""
+    return {
+        "id": "counter", "name": "Counter", "updated": 0,
+        "settings": {"default_model": "m", "max_iterations": 10, "mode": "sequential"},
+        "messages": [],
+        "states": [
+            state("init", "initial", [("", "work")]),
+            state("work", transitions=[
+                ("", "done", "count() == 0"), ("", "again", "count() > 0"),
+                ("finish", "done", "count() == 0"), ("go", "again", ""), ("enter_box", "box"), ("develop", "dev"),
+            ]),
+            state("again"),
+            state("box", transitions=[("", "done", "count() > 0")], children=[
+                state("box_init", "initial", [("", "inside")]),
+                state("inside", transitions=[("", "inside_next", "count() > 0")]),
+                state("inside_next"),
+            ]),
+            state("dev", foreach='tasks("ready")', transitions=[("finished", "done"), ("", "done", "count() == 0")]),
+            state("done", "final"),
+        ],
+    }
+
+
+class ToolRunsTest(unittest.TestCase):
+    """Runs whose conditions and "for each" calls go to fake Python tools `count()` and `tasks("ready")`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.home = base / "home"
+        project_root = base / "my-project"
+        project_root.mkdir()
+        workflow_file = base / "counter.json"
+        workflow_file.write_text(json.dumps(counter_workflow()))
+        self.count = 3
+        self.tasks = []
+        self.calls = []
+        self.runs = Runs(workflow_file, project_root=project_root, home=self.home, call=self.call)
+        self.run_file = self.home / "workflow-runs" / "my-project" / "counter" / "first.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, name, args):
+        self.calls.append((name, args))
+        if name == "count":
+            return self.count
+        if name == "tasks":
+            return list(self.tasks)
+        raise AssertionError(f"unexpected tool {name}")
+
+    def assert_unchanged(self, before):
+        self.assertEqual(self.run_file.read_text(), before)
+
+    # B14, A1
+    def test_next_follows_the_first_transition_whose_condition_holds_and_records_each_condition(self):
+        self.runs.start("first")
+        status = self.runs.next("first")
+        self.assertEqual(status["current"], "again")
+        expected = [
+            {"condition": "count() == 0", "value": 3, "holds": False},
+            {"condition": "count() > 0", "value": 3, "holds": True},
+        ]
+        self.assertEqual(status["conditions"], expected)
+        last = json.loads(self.run_file.read_text())["history"][-1]
+        self.assertEqual(last["state"], "again")
+        self.assertEqual(last["conditions"], expected)
+        self.assertEqual(self.runs.status("first")["current"], "again")
+
+    def test_next_follows_the_first_condition_when_it_holds(self):
+        self.count = 0
+        self.runs.start("first")
+        status = self.runs.next("first")
+        self.assertEqual(status["current"], "done")
+        self.assertTrue(status["finished"])
+        self.assertEqual(status["conditions"], [{"condition": "count() == 0", "value": 0, "holds": True}])
+
+    def test_next_from_a_state_inside_a_box_follows_the_state_before_the_box(self):
+        self.runs.start("first")
+        self.runs.event("first", "enter_box")
+        status = self.runs.next("first")
+        self.assertEqual(status["current"], "inside_next")
+        self.assertEqual(status["boxes"], ["box"])
+
+    def test_next_from_a_state_inside_a_box_follows_the_box_when_the_state_has_no_condition(self):
+        self.runs.start("first")
+        self.runs.event("first", "enter_box")
+        self.runs.next("first")
+        status = self.runs.next("first")
+        self.assertEqual(status["current"], "done")
+        self.assertEqual(status["conditions"], [{"condition": "count() > 0", "value": 3, "holds": True}])
+
+    # B15, A1
+    def test_next_with_no_condition_true_is_an_error_listing_each_condition_and_value_and_the_run_is_unchanged(self):
+        self.count = -1
+        self.runs.start("first")
+        before = self.run_file.read_text()
+        with self.assertRaises(RunError) as error:
+            self.runs.next("first")
+        message = str(error.exception)
+        self.assertIn("count() == 0", message)
+        self.assertIn("count() > 0", message)
+        self.assertIn("-1", message)
+        self.assert_unchanged(before)
+
+    def test_next_from_a_state_with_no_condition_is_an_error(self):
+        self.runs.start("first")
+        self.runs.event("first", "go")
+        before = self.run_file.read_text()
+        with self.assertRaises(RunError):
+            self.runs.next("first")
+        self.assert_unchanged(before)
+
+    # B16
+    def test_event_on_a_transition_whose_condition_is_false_is_an_error_and_the_run_is_unchanged(self):
+        self.runs.start("first")
+        before = self.run_file.read_text()
+        with self.assertRaises(RunError) as error:
+            self.runs.event("first", "finish")
+        message = str(error.exception)
+        self.assertIn("count() == 0", message)
+        self.assertIn("3", message)
+        self.assert_unchanged(before)
+
+    def test_event_on_a_transition_whose_condition_holds_moves_the_run(self):
+        self.count = 0
+        self.runs.start("first")
+        status = self.runs.event("first", "finish")
+        self.assertEqual(status["current"], "done")
+        self.assertEqual(status["conditions"], [{"condition": "count() == 0", "value": 0, "holds": True}])
+
+    # B17, B18, A2
+    def test_entering_a_for_each_state_opens_one_branch_per_item_with_its_id(self):
+        self.tasks = [{"id": "T1"}, {"id": "T2"}]
+        self.runs.start("first")
+        status = self.runs.event("first", "develop")
+        self.assertIn(("tasks", ["ready"]), self.calls)
+        self.assertEqual(status["branches"], {
+            "open": [{"id": "T1", "item": {"id": "T1"}}, {"id": "T2", "item": {"id": "T2"}}], "done": []})
+        self.assertEqual(self.runs.status("first")["branches"], status["branches"])
+
+    def test_a_text_item_is_its_own_branch_id(self):
+        self.tasks = ["a"]
+        self.runs.start("first")
+        status = self.runs.event("first", "develop")
+        self.assertEqual(status["branches"], {"open": [{"id": "a", "item": "a"}], "done": []})
+
+    def test_a_state_that_is_not_for_each_has_no_branches(self):
+        self.assertIsNone(self.runs.start("first")["branches"])
+
+    # B19, A2
+    def test_branch_done_marks_it_done_calls_the_tool_again_and_opens_only_new_ids(self):
+        self.tasks = [{"id": "T1"}, {"id": "T2"}]
+        self.runs.start("first")
+        self.runs.event("first", "develop")
+        self.tasks = [{"id": "T2"}, {"id": "T3", "title": "Third"}]
+        self.calls.clear()
+        status = self.runs.branch_done("first", "T1")
+        self.assertEqual(self.calls, [("tasks", ["ready"])])
+        self.assertEqual(status["branches"], {
+            "open": [{"id": "T2", "item": {"id": "T2"}}, {"id": "T3", "item": {"id": "T3", "title": "Third"}}],
+            "done": [{"id": "T1", "item": {"id": "T1"}}]})
+        self.assertEqual(self.runs.status("first")["branches"], status["branches"])
+
+    def test_a_done_id_returned_again_is_not_opened_again(self):
+        self.tasks = [{"id": "T1"}]
+        self.runs.start("first")
+        self.runs.event("first", "develop")
+        status = self.runs.branch_done("first", "T1")
+        self.assertEqual(status["branches"], {"open": [], "done": [{"id": "T1", "item": {"id": "T1"}}]})
+
+    def test_branch_done_on_an_unknown_or_done_branch_is_an_error_and_the_run_is_unchanged(self):
+        self.tasks = [{"id": "T1"}, {"id": "T2"}]
+        self.runs.start("first")
+        self.runs.event("first", "develop")
+        self.runs.branch_done("first", "T1")
+        before = self.run_file.read_text()
+        for branch in ("T9", "T1"):
+            with self.subTest(branch=branch):
+                with self.assertRaises(RunError) as error:
+                    self.runs.branch_done("first", branch)
+                self.assertIn(branch, str(error.exception))
+                self.assert_unchanged(before)
+
+    def test_branch_done_outside_a_for_each_state_is_an_error(self):
+        self.runs.start("first")
+        with self.assertRaises(RunError):
+            self.runs.branch_done("first", "T1")
+
+    # B20, A2
+    def test_event_and_next_with_an_open_branch_are_errors_naming_the_open_branches(self):
+        self.count = 0
+        self.tasks = [{"id": "T1"}, {"id": "T2"}]
+        self.runs.start("first")
+        self.runs.event("first", "develop")
+        before = self.run_file.read_text()
+        for move in (lambda: self.runs.event("first", "finished"), lambda: self.runs.next("first")):
+            with self.assertRaises(RunError) as error:
+                move()
+            self.assertIn("T1", str(error.exception))
+            self.assertIn("T2", str(error.exception))
+            self.assert_unchanged(before)
+
+    def test_after_every_branch_is_done_event_and_next_follow_the_transitions(self):
+        self.count = 0
+        self.tasks = [{"id": "T1"}, {"id": "T2"}]
+        self.runs.start("first")
+        self.runs.event("first", "develop")
+        self.runs.branch_done("first", "T1")
+        self.tasks = [{"id": "T3"}]
+        status = self.runs.branch_done("first", "T2")
+        self.assertEqual([branch["id"] for branch in status["branches"]["open"]], ["T3"])
+        with self.assertRaises(RunError):
+            self.runs.next("first")
+        self.tasks = []
+        self.runs.branch_done("first", "T3")
+        status = self.runs.next("first")
+        self.assertEqual(status["current"], "done")
+        self.assertIsNone(status["branches"])
+
+    # B21
+    def test_a_for_each_call_with_no_item_opens_no_branch_and_event_works_at_once(self):
+        self.runs.start("first")
+        status = self.runs.event("first", "develop")
+        self.assertEqual(status["branches"], {"open": [], "done": []})
+        status = self.runs.event("first", "finished")
+        self.assertEqual(status["current"], "done")
+
+
+
+def unknown_function_workflow():
+    """Initial -> Work; Work goes to Done by `next` or by `go` when nosuch() == 0, and to Dev, a "for each" state on
+    nosuch(), by `develop`; `nosuch` is not a tool of the workflow."""
+    return {
+        "id": "counter", "name": "Counter", "updated": 0, "settings": {}, "messages": [],
+        "states": [
+            state("init", "initial", [("", "work")]),
+            state("work", transitions=[("", "done", "nosuch() == 0"), ("go", "done", "nosuch() == 0"),
+                                       ("develop", "dev")]),
+            state("dev", foreach="nosuch()", transitions=[("finished", "done")]),
+            state("done", "final"),
+        ],
+    }
+
+
+class UnknownFunctionRunsTest(unittest.TestCase):
+    """Runs that know the names of the Python tools of the workflow, `count` and `tasks`, and whose conditions and
+    "for each" call use the unknown function `nosuch`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        home = base / "home"
+        project_root = base / "my-project"
+        project_root.mkdir()
+        workflow_file = base / "counter.json"
+        workflow_file.write_text(json.dumps(unknown_function_workflow()))
+        self.calls = []
+        self.runs = Runs(workflow_file, project_root=project_root, home=home, call=self.call,
+                         functions=["count", "tasks"])
+        self.run_file = home / "workflow-runs" / "my-project" / "counter" / "first.json"
+        self.runs.start("first")
+        self.before = self.run_file.read_text()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, name, args):
+        self.calls.append((name, args))
+        return 0
+
+    def assert_refused_unchanged(self, request, form):
+        """`request()` is an error that shows `form` and names `nosuch`; no tool is called, the run is unchanged."""
+        with self.assertRaises(RunError) as error:
+            request()
+        self.assertIn(form, str(error.exception))
+        self.assertIn('"nosuch"', str(error.exception))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.run_file.read_text(), self.before)
+
+    # B13
+    def test_next_with_an_unknown_function_is_an_error_showing_the_form_and_the_run_is_unchanged(self):
+        self.assert_refused_unchanged(lambda: self.runs.next("first"), "function(arguments) op value")
+
+    def test_event_with_an_unknown_function_is_an_error_showing_the_form_and_the_run_is_unchanged(self):
+        self.assert_refused_unchanged(lambda: self.runs.event("first", "go"), "function(arguments) op value")
+
+    def test_entering_a_for_each_state_on_an_unknown_function_is_an_error_and_the_run_is_unchanged(self):
+        self.assert_refused_unchanged(lambda: self.runs.event("first", "develop"), "function(arguments)")
 
 if __name__ == "__main__":
     unittest.main()

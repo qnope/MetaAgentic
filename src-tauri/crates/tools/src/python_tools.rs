@@ -31,14 +31,24 @@ pub fn write_python_tools(
 
 /// The names of the public functions defined at the top level of the tools file, in file order.
 pub fn list_python_tools(store: &Store, workspace_id: &str, workflow_id: &str) -> ToolResult {
+    let names = python_tool_names(store, workspace_id, workflow_id)?;
+    Ok(Value::Array(names.into_iter().map(Value::String).collect()))
+}
+
+/// The names of the public functions defined at the top level of the tools file, in file order; none when
+/// the file does not exist.
+pub fn python_tool_names(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+) -> Result<Vec<String>, String> {
     let text = read_text(store, workspace_id, workflow_id)?;
-    let names = text
+    Ok(text
         .lines()
         .filter_map(top_level_function)
         .filter(|name| !name.starts_with('_'))
-        .map(|name| Value::String(name.to_string()))
-        .collect();
-    Ok(Value::Array(names))
+        .map(str::to_string)
+        .collect())
 }
 
 /// The path of the tools file of an existing workflow.

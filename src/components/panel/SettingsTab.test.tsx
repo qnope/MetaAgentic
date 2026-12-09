@@ -48,7 +48,7 @@ const workflow: Workflow = {
           effort: 'low',
           transitions: [{ event: 'done', target: 'planner', cond: '' }],
         }),
-        state('planner', 'Planner', 'agent'),
+        state('planner', 'Planner', 'agent', { foreach: 'tdd_progress("tasks")' }),
         state('check', 'Check', 'human'),
         state('inner-end', 'Done', 'final'),
       ],
@@ -90,7 +90,7 @@ function renderTab(selection: Selection) {
 const ids = { workspace: 'dev', workflow: 'tdd' };
 const optionTexts = (select: HTMLElement) => within(select).getAllByRole('option').map((option) => option.textContent);
 const boxNames = () => screen.getAllByRole('checkbox').map((box) => box.parentElement!.textContent);
-const ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git', 'run_start', 'run_event', 'run_status', 'lint_code'];
+const ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git', 'run_start', 'run_event', 'run_status', 'run_next', 'run_branch_done', 'lint_code'];
 const EFFORT_CHOICES = ['Default', 'minimal', 'low', 'medium', 'high', 'max'];
 const indent = (depth: number) => '  '.repeat(depth);
 
@@ -538,5 +538,66 @@ describe('SettingsTab allowed tools (B37)', () => {
 
     await userEvent.click(await screen.findByRole('checkbox', { name: 'lint_code' }));
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'reviewer', tools: ['Read', 'lint_code'] });
+  });
+});
+
+describe('SettingsTab for each (B27)', () => {
+  it('shows the "For each" field of an agent state with its saved call', () => {
+    renderTab({ type: 'state', id: 'planner' });
+
+    expect(screen.getByLabelText('For each')).toHaveValue('tdd_progress("tasks")');
+  });
+
+  it('shows an empty "For each" field for an agent state with no call', () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+
+    expect(screen.getByLabelText('For each')).toHaveValue('');
+  });
+
+  it('A1: saves a typed call when leaving the field, with update_state', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+    const forEach = screen.getByLabelText('For each');
+
+    await userEvent.click(forEach);
+    await userEvent.paste('tdd_progress("ready")');
+    await userEvent.tab();
+
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'reviewer', foreach: 'tdd_progress("ready")' });
+  });
+
+  it('A1: saves null when the field is cleared, with update_state', async () => {
+    renderTab({ type: 'state', id: 'planner' });
+    const forEach = screen.getByLabelText('For each');
+
+    await userEvent.clear(forEach);
+    await userEvent.tab();
+
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'planner', foreach: null });
+  });
+
+  it.each([
+    ['tool', 'lint'],
+    ['human', 'check'],
+    ['sub-workflow', 'sub'],
+    ['Final', 'inner-end'],
+  ])('shows no "For each" field for a %s state', (_kind, id) => {
+    renderTab({ type: 'state', id });
+
+    expect(screen.getByLabelText('Name')).toBeInTheDocument();
+    expect(screen.queryByLabelText('For each')).toBeNull();
+  });
+
+  it('shows an error of update_state on foreach under the field, which is marked bad', async () => {
+    callTool.mockImplementation(async (_tool: string, args: { foreach?: string }) => {
+      if (args.foreach === 'nope') throw new Error('"nope" is not a call function(arguments).');
+    });
+    renderTab({ type: 'state', id: 'reviewer' });
+    const forEach = screen.getByLabelText('For each');
+
+    await userEvent.type(forEach, 'nope{Enter}');
+
+    const field = forEach.closest('.field') as HTMLElement;
+    expect(await within(field).findByText('"nope" is not a call function(arguments).')).toBeInTheDocument();
+    expect(forEach).toHaveClass('bad');
   });
 });

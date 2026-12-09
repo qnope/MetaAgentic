@@ -1,6 +1,8 @@
-// The MCP tab: the `mcpServers` JSON that starts the workflow server for the open workflow, with a "Copy" button.
+// The MCP tab: the `mcpServers` JSON that starts the workflow server for the open workflow, with a "Copy" button,
+// and the "Install" form that writes the workflow into a project.
 import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useState } from 'react';
+import { InstallForm } from './InstallForm';
 
 interface McpTabProps {
   /** The id of the workspace of the workflow. */
@@ -27,7 +29,14 @@ export function McpTab({ workspace, workflow }: McpTabProps) {
     };
   }, [workspace, workflow]);
 
-  if (loaded && 'error' in loaded) return <div className="err">{loaded.error}</div>;
+  const install = <InstallForm workspace={workspace} workflow={workflow} />;
+  if (loaded && 'error' in loaded)
+    return (
+      <div className="mcp">
+        <div className="err">{loaded.error}</div>
+        {install}
+      </div>
+    );
   const json = loaded?.json ?? '';
   return (
     <div className="mcp">
@@ -35,6 +44,7 @@ export function McpTab({ workspace, workflow }: McpTabProps) {
         Copy
       </button>
       <pre className="scxml">{json}</pre>
+      {install}
     </div>
   );
 }

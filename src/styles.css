@@ -158,3 +158,8 @@ input.rename:focus { outline: none; }
 .settings { display: flex; flex-direction: column; }
 .actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .panel-b .chip { margin: 1px 2px; }
+
+/* The "Install" form of the MCP tab, under the JSON. */
+.install { margin-top: 16px; padding-top: 14px; border-top: 1px solid #2a303d; }
+.install .grid { grid-template-columns: 150px 1fr; }
+ul.installed { margin: 10px 0 0; padding-left: 18px; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: #8fd19e; }

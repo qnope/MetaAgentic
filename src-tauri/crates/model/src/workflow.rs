@@ -82,6 +82,10 @@ pub struct State {
     pub children: Vec<State>,
     /// A collapsed box is drawn as a simple node.
     pub collapsed: bool,
+    /// For an agent state: the tool call, such as `tdd_progress("ready")`, whose items each open
+    /// a branch. Absent in older files.
+    #[serde(default)]
+    pub foreach: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

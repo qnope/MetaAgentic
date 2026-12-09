@@ -10,6 +10,8 @@ use crate::levels::{
     self, NEED_FINAL, NO_STATE, ONE_INITIAL, UNPLACED, add_to_level, can_contain, cannot_contain,
     changeable, check_first_step, free_id, is_last_final, remove_from_level,
 };
+use crate::python_tools::python_tool_names;
+use crate::transition_tools::parse_call;
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, required_name, same_name, to_json};
 
@@ -44,7 +46,13 @@ pub struct StateChanges {
     pub collapsed: Option<bool>,
     /// The workflow that a sub-workflow state runs, by ids.
     pub subworkflow: Option<WorkflowRef>,
+    /// The call `function(arguments)` whose items each open a branch of an agent state; `Some(None)` for
+    /// an explicit null, which removes it.
+    #[serde(deserialize_with = "change_to_null")]
+    pub foreach: Option<Option<String>>,
 }
+
+const FOREACH_ON_AGENT: &str = "Only an agent state has a for each call.";
 
 /// A new state in the level under its parent, with the workflow default model for an agent or a tool; returns
 /// it as saved, at the place it got.
@@ -106,6 +114,13 @@ pub fn update_state(
     if let Some(target) = &changes.subworkflow {
         load_workflow(store, &target.workspace, &target.workflow)?;
     }
+    let foreach = match &changes.foreach {
+        Some(change) => checked_foreach(store, workspace_id, workflow_id, change.as_deref())?,
+        None => current.foreach.clone(),
+    };
+    if foreach.is_some() && kind != StateKind::Agent {
+        return Err(FOREACH_ON_AGENT.to_string());
+    }
 
     // A box that is collapsed or expanded changes size like one whose content changes.
     let boxes = if changes.collapsed.is_some() {
@@ -122,6 +137,7 @@ pub fn update_state(
     if kind == StateKind::Final {
         state.transitions.clear();
     }
+    state.foreach = foreach;
     apply_settings(state, changes);
     if let Some(boxes) = &boxes {
         make_room(&mut workflow, boxes);
@@ -183,6 +199,23 @@ fn free_state_name<'name>(
         return Err(format!(r#"A state named "{name}" already exists."#));
     }
     Ok(name)
+}
+
+/// The call of a for each, trimmed, when it is of the form `function(arguments)` with a function of the tools
+/// file of the workflow.
+fn checked_foreach(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+    foreach: Option<&str>,
+) -> Result<Option<String>, String> {
+    let Some(call) = foreach else {
+        return Ok(None);
+    };
+    let call = call.trim();
+    let functions = python_tool_names(store, workspace_id, workflow_id)?;
+    parse_call(call, Some(&functions))?;
+    Ok(Some(call.to_string()))
 }
 
 fn check_kind_change(
