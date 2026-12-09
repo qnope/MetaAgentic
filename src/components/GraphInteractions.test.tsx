@@ -16,6 +16,7 @@ function state(id: string, kind: StateKind, x: number, y: number, fields: Partia
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions: [],
@@ -32,7 +33,7 @@ function workflow(states: State[]): Workflow {
     id: 'tdd',
     name: 'TDD',
     updated: 0,
-    settings: { default_model: 'gpt-5', max_iterations: 30, mode: 'sequential' },
+    settings: { default_model: 'gpt-5', max_iterations: 30, mode: 'sequential', default_effort: null },
     states,
     messages: [],
   };

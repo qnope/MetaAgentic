@@ -30,6 +30,7 @@ function state(
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions,

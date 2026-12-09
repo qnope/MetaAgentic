@@ -17,6 +17,7 @@ function state(id: string, kind: StateKind, targets: [string, string][] = [], ch
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions: targets.map(([event, target]) => ({ event, target, cond: '' })),
@@ -30,7 +31,7 @@ function workflow(states: State[]): Workflow {
     id: 'tdd',
     name: 'TDD',
     updated: 0,
-    settings: { default_model: 'm', max_iterations: 10, mode: 'sequential' },
+    settings: { default_model: 'm', max_iterations: 10, mode: 'sequential', default_effort: null },
     states,
     messages: [],
   };

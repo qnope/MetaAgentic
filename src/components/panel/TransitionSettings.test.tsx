@@ -18,6 +18,7 @@ function state(id: string, name: string, kind: StateKind, extra: Partial<State> 
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions: [],
@@ -31,7 +32,7 @@ const workflow: Workflow = {
   id: 'tdd',
   name: 'TDD',
   updated: 0,
-  settings: { default_model: 'claude-sonnet-5-5', max_iterations: 10, mode: 'sequential' },
+  settings: { default_model: 'claude-sonnet-5-5', max_iterations: 10, mode: 'sequential', default_effort: null },
   states: [
     state('start', 'Start', 'initial', { transitions: [{ event: '', target: 'dev', cond: '' }] }),
     state('dev', 'Developer', 'agent', {

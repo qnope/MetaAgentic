@@ -14,6 +14,7 @@ function state(id: string, kind: StateKind, targets: [string, string][] = [], ch
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions: targets.map(([event, target]) => ({ event, target, cond: '' })),

@@ -12,6 +12,7 @@ function state(id: string, kind: StateKind, transitions: Transition[] = [], chil
     temperature: null,
     tools: [],
     max_turns: null,
+    effort: null,
     prompt: '',
     subworkflow: null,
     transitions,

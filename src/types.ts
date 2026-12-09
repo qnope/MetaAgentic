@@ -8,11 +8,18 @@ export interface Workspace {
 
 export type Mode = 'sequential' | 'parallel';
 
+/** The reasoning efforts an agent or tool state, or the workflow, can be given. */
+export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'max'] as const;
+
+export type Effort = (typeof EFFORTS)[number];
+
 export interface WorkflowSettings {
   /** The model given to each new agent or tool state. */
   default_model: string;
   max_iterations: number;
   mode: Mode;
+  /** The effort of the agent and tool states that have none of their own; null for the effort of the LLM. */
+  default_effort: Effort | null;
 }
 
 export type StateKind = 'initial' | 'agent' | 'tool' | 'human' | 'subworkflow' | 'final';
@@ -49,6 +56,8 @@ export interface State {
   temperature: number | null;
   tools: string[];
   max_turns: number | null;
+  /** The reasoning effort of an agent or tool state; null for the default effort of the workflow. */
+  effort: Effort | null;
   /** The system prompt. */
   prompt: string;
   subworkflow: WorkflowRef | null;

@@ -35,7 +35,7 @@ const workflow: Workflow = {
   id: 'tdd-loop',
   name: 'TDD loop',
   updated: 0,
-  settings: { default_model: 'claude-sonnet-4-5', max_iterations: 10, mode: 'sequential' },
+  settings: { default_model: 'claude-sonnet-4-5', max_iterations: 10, mode: 'sequential', default_effort: null },
   states: [],
   messages: [],
 } as Workflow;
