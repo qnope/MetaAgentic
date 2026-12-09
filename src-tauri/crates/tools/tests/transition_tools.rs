@@ -4,6 +4,7 @@ use model::{State, StateKind, Store, Transition, Workflow};
 use tempfile::TempDir;
 use tools::ToolResult;
 use tools::levels::move_state;
+use tools::python_tools::write_python_tools;
 use tools::state_tools::{NewState, StateChanges, add_state, delete_state, update_state};
 use tools::transition_tools::{
     TransitionChanges, add_transition, delete_transition, update_transition,
@@ -23,8 +24,20 @@ const ALL_PLANNED: &str = r#"tdd_progress("count --not-done") == 0"#;
 const FIRST_STEP: &str =
     "This is the first step of its level. Point the Initial step to another step first.";
 
-/// A new workflow "TDD" in the workspace "Development", on a root folder kept while the fixture lives.
-/// Its top level is the Initial step "initial" → the Final step "end".
+/// The tools file of the workflow: the functions of the conditions of the tests.
+const TOOLS_FILE: &str = "\
+def tdd_progress(command):\n    return 0\n
+def count_tests(status):\n    return 0\n
+def count(*args):\n    return 0\n
+def ratio(*args):\n    return 0\n
+def status(task):\n    return ''\n
+def done():\n    return False\n
+def find():\n    return None\n
+def tool_2():\n    return 0\n
+def f(*args):\n    return 0\n";
+
+/// A new workflow "TDD" in the workspace "Development", on a root folder kept while the fixture lives, with the
+/// tools file `TOOLS_FILE`. Its top level is the Initial step "initial" → the Final step "end".
 struct Fixture {
     _root: TempDir,
     store: Store,
@@ -38,6 +51,7 @@ impl Fixture {
         let store = Store::open(root.path()).unwrap();
         let workspace = id_of(&create_workspace(&store, "Development"));
         let workflow = id_of(&create_workflow(&store, &workspace, "TDD"));
+        write_python_tools(&store, &workspace, &workflow, TOOLS_FILE).unwrap();
         Self {
             _root: root,
             store,
@@ -514,7 +528,7 @@ const VALID_CONDITIONS: [&str; 47] = [
     "f(True, False, None) == 1",
     "  f()==1  ",
     r#"f("a, b) == 1") == 'x'"#,
-    "_tool_2() >= 1_000",
+    "tool_2() >= 1_000",
     "f(-2) == -3.5e-2",
     "f() == ''",
     // Python literals and layouts that `conditions.py` reads too.
@@ -649,6 +663,55 @@ fn add_and_update_transition_with_a_condition_of_another_form_are_refused_with_t
     ] {
         fixture.assert_condition_refused(&planner, &developer, cond);
     }
+}
+
+impl Fixture {
+    /// Writes the tools file of the workflow with `text`.
+    fn write_tools(&self, text: &str) {
+        write_python_tools(&self.store, &self.workspace, &self.workflow, text).unwrap();
+    }
+}
+
+#[test]
+fn add_and_update_transition_with_a_function_absent_from_the_tools_file_are_refused_naming_it() {
+    let (fixture, planner, developer) = Fixture::planner_and_developer();
+    fixture.add(&planner, "plan.ready", &developer, "").unwrap();
+    fixture.write_tools(
+        "def count():\n    return 0\n\ndef ready():\n    return True\n\ndef _private():\n    return 0\n",
+    );
+
+    for (cond, function) in [
+        ("nosuchtool() == 0", "nosuchtool"),
+        ("_private() == 0", "_private"),
+    ] {
+        fixture.assert_condition_refused(&planner, &developer, cond);
+        let message = fixture
+            .add(&planner, "checked", &developer, cond)
+            .unwrap_err();
+        assert!(
+            message.contains(&format!("\"{function}\"")),
+            "{message:?} should name {function}"
+        );
+    }
+    fixture
+        .add(&planner, "counted", &developer, "count() == 0")
+        .unwrap();
+    assert_eq!(fixture.transitions(&planner)[1].cond, "count() == 0");
+}
+
+#[test]
+fn add_transition_with_a_condition_on_a_workflow_with_no_tools_file_is_refused() {
+    let (fixture, planner, developer) = Fixture::planner_and_developer();
+    std::fs::remove_file(
+        fixture
+            .store
+            .workspace_folder(&fixture.workspace)
+            .join(format!("{}.py", fixture.workflow)),
+    )
+    .ok();
+    fixture.add(&planner, "plan.ready", &developer, "").unwrap();
+
+    fixture.assert_condition_refused(&planner, &developer, "count() == 0");
 }
 
 /// Python refuses a decimal integer literal of more than 4300 digits, `_` not counted.

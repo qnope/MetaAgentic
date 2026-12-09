@@ -12,7 +12,11 @@ const FIRST_STEP: &str =
 const NEED_FINAL: &str = "A level needs at least one Final step.";
 const ONE_INITIAL: &str = "A level has exactly one Initial step.";
 
-/// A new workflow "TDD" in the workspace "Development", on a root folder kept while the fixture lives.
+/// The tools file of the workflow: the functions of the "for each" calls of the tests.
+const TOOLS_FILE: &str = "def tdd_progress(command):\n    return []\n";
+
+/// A new workflow "TDD" in the workspace "Development", on a root folder kept while the fixture lives, with the
+/// tools file `TOOLS_FILE`.
 struct Fixture {
     _root: TempDir,
     store: Store,
@@ -26,6 +30,7 @@ impl Fixture {
         let store = Store::open(root.path()).unwrap();
         let workspace = id_of(&create_workspace(&store, "Development"));
         let workflow = id_of(&create_workflow(&store, &workspace, "TDD"));
+        tools::python_tools::write_python_tools(&store, &workspace, &workflow, TOOLS_FILE).unwrap();
         Self {
             _root: root,
             store,
@@ -923,6 +928,23 @@ fn update_state_with_a_foreach_that_is_not_a_call_is_refused_with_the_form_and_n
             "function(arguments)",
         );
     }
+}
+
+#[test]
+fn update_state_with_a_foreach_on_a_function_absent_from_the_tools_file_is_refused_naming_it() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+
+    fixture.assert_foreach_refused(
+        &developer,
+        serde_json::json!({"foreach": "nosuch()"}),
+        "function(arguments)",
+    );
+    fixture.assert_foreach_refused(
+        &developer,
+        serde_json::json!({"foreach": "nosuch()"}),
+        "\"nosuch\"",
+    );
 }
 
 #[test]

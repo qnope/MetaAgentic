@@ -6,13 +6,15 @@
 //! call of a tool, a comparison `==`, `!=`, `<`, `<=`, `>` or `>=`, and a value. The arguments and the value
 //! are Python literals: texts, integers, floats, `True`, `False` or `None`. The text is read as Python's
 //! `ast.parse` and `ast.literal_eval` read it in `mcp-servers/workflow/conditions.py`, so that each condition
-//! saved here is one that the workflow server reads.
+//! saved here is one that the workflow server reads. The function is a public function of the tools file of
+//! the workflow (see python_tools.rs), the tools that the workflow server knows.
 
 use model::{State, StateKind, Store, Transition, Workflow};
 use serde::Deserialize;
 
 use crate::layout::place_initial;
 use crate::levels::{self, INITIAL_FIXED, NO_STATE};
+use crate::python_tools::python_tool_names;
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, to_json};
 
@@ -54,7 +56,7 @@ pub fn add_transition(
     let transition = Transition {
         event: event.to_string(),
         target: target.to_string(),
-        cond: checked_condition(cond)?,
+        cond: checked_condition(store, workspace_id, workflow_id, cond)?,
     };
     change_source(store, workspace_id, workflow, state_id, |source| {
         source.transitions.push(transition)
@@ -86,7 +88,7 @@ pub fn update_transition(
     let target = changes.target.as_deref().unwrap_or(&current.target);
     check_target(&workflow, state_id, target)?;
     let cond = match &changes.cond {
-        Some(cond) => checked_condition(cond)?,
+        Some(cond) => checked_condition(store, workspace_id, workflow_id, cond)?,
         None => current.cond.clone(),
     };
     let transition = Transition {
@@ -188,11 +190,18 @@ fn save_source(
     Ok(changed)
 }
 
-/// The condition, trimmed, when it is empty or of the form `function(arguments) op value`.
-fn checked_condition(cond: &str) -> Result<String, String> {
+/// The condition, trimmed, when it is empty or of the form `function(arguments) op value` with a function
+/// of the tools file of the workflow.
+fn checked_condition(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+    cond: &str,
+) -> Result<String, String> {
     let cond = cond.trim();
     if !cond.is_empty() {
-        parse_condition(cond)?;
+        let functions = python_tool_names(store, workspace_id, workflow_id)?;
+        parse_condition(cond, Some(&functions))?;
     }
     Ok(cond.to_string())
 }
@@ -225,16 +234,18 @@ pub struct Condition {
     pub value: Literal,
 }
 
-/// The call of `text`, of the form `function(arguments)`, or an error that shows this form.
-pub fn parse_call(text: &str) -> Result<Call, String> {
-    let mut parser = Parser::new(text, CALL_FORM);
+/// The call of `text`, of the form `function(arguments)`, or an error that shows this form. `functions`, when
+/// given, are the names of the known tools: a call of another function is an error too.
+pub fn parse_call(text: &str, functions: Option<&[String]>) -> Result<Call, String> {
+    let mut parser = Parser::new(text, CALL_FORM, functions);
     let node = parser.whole()?;
     parser.call_of(node)
 }
 
 /// The condition of `text`, of the form `function(arguments) op value`, or an error that shows this form.
-pub fn parse_condition(text: &str) -> Result<Condition, String> {
-    let mut parser = Parser::new(text, CONDITION_FORM);
+/// `functions`, when given, are the names of the known tools: a call of another function is an error too.
+pub fn parse_condition(text: &str, functions: Option<&[String]>) -> Result<Condition, String> {
+    let mut parser = Parser::new(text, CONDITION_FORM, functions);
     match parser.whole()? {
         Node::Compare(left, op, right) => Ok(Condition {
             call: parser.call_of(*left)?,
@@ -285,16 +296,19 @@ struct Parser<'text> {
     /// The parentheses open at `at`: a line break inside them is a space.
     depth: usize,
     form: &'static str,
+    /// The names of the known tools, when they are checked.
+    functions: Option<&'text [String]>,
 }
 
 impl<'text> Parser<'text> {
-    fn new(text: &'text str, form: &'static str) -> Self {
+    fn new(text: &'text str, form: &'static str, functions: Option<&'text [String]>) -> Self {
         Self {
             text,
             chars: text.chars().collect(),
             at: 0,
             depth: 0,
             form,
+            functions,
         }
     }
 
@@ -410,6 +424,14 @@ impl<'text> Parser<'text> {
         let Node::Name(function) = *callee else {
             return Err(self.wrong(NOT_A_CALL));
         };
+        if self
+            .functions
+            .is_some_and(|functions| !functions.contains(&function))
+        {
+            return Err(self.wrong(&format!(
+                r#""{function}" is not a public function of the tools file of the workflow"#
+            )));
+        }
         let args = args
             .into_iter()
             .map(|arg| self.literal_of(arg))

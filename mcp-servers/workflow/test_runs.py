@@ -416,5 +416,66 @@ class ToolRunsTest(unittest.TestCase):
         self.assertEqual(status["current"], "done")
 
 
+
+def unknown_function_workflow():
+    """Initial -> Work; Work goes to Done by `next` or by `go` when nosuch() == 0, and to Dev, a "for each" state on
+    nosuch(), by `develop`; `nosuch` is not a tool of the workflow."""
+    return {
+        "id": "counter", "name": "Counter", "updated": 0, "settings": {}, "messages": [],
+        "states": [
+            state("init", "initial", [("", "work")]),
+            state("work", transitions=[("", "done", "nosuch() == 0"), ("go", "done", "nosuch() == 0"),
+                                       ("develop", "dev")]),
+            state("dev", foreach="nosuch()", transitions=[("finished", "done")]),
+            state("done", "final"),
+        ],
+    }
+
+
+class UnknownFunctionRunsTest(unittest.TestCase):
+    """Runs that know the names of the Python tools of the workflow, `count` and `tasks`, and whose conditions and
+    "for each" call use the unknown function `nosuch`."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        home = base / "home"
+        project_root = base / "my-project"
+        project_root.mkdir()
+        workflow_file = base / "counter.json"
+        workflow_file.write_text(json.dumps(unknown_function_workflow()))
+        self.calls = []
+        self.runs = Runs(workflow_file, project_root=project_root, home=home, call=self.call,
+                         functions=["count", "tasks"])
+        self.run_file = home / "workflow-runs" / "my-project" / "counter" / "first.json"
+        self.runs.start("first")
+        self.before = self.run_file.read_text()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, name, args):
+        self.calls.append((name, args))
+        return 0
+
+    def assert_refused_unchanged(self, request, form):
+        """`request()` is an error that shows `form` and names `nosuch`; no tool is called, the run is unchanged."""
+        with self.assertRaises(RunError) as error:
+            request()
+        self.assertIn(form, str(error.exception))
+        self.assertIn('"nosuch"', str(error.exception))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.run_file.read_text(), self.before)
+
+    # B13
+    def test_next_with_an_unknown_function_is_an_error_showing_the_form_and_the_run_is_unchanged(self):
+        self.assert_refused_unchanged(lambda: self.runs.next("first"), "function(arguments) op value")
+
+    def test_event_with_an_unknown_function_is_an_error_showing_the_form_and_the_run_is_unchanged(self):
+        self.assert_refused_unchanged(lambda: self.runs.event("first", "go"), "function(arguments) op value")
+
+    def test_entering_a_for_each_state_on_an_unknown_function_is_an_error_and_the_run_is_unchanged(self):
+        self.assert_refused_unchanged(lambda: self.runs.event("first", "develop"), "function(arguments)")
+
 if __name__ == "__main__":
     unittest.main()

@@ -185,5 +185,33 @@ class ServerTest(unittest.TestCase):
         self.assertIn("nope", result.content[0].text)
 
 
+    # B13
+    def test_run_next_and_run_event_with_an_unknown_function_are_errors_showing_the_form_and_the_run_is_unchanged(self):
+        self.write_tools('''
+            def count():
+                return 0
+        ''')
+        self.write_workflow([
+            state("init", "initial", [("", "plan")]),
+            state("plan", transitions=[("", "final", "nosuch() == 0"), ("go", "final", "nosuch() == 0")]),
+            state("final", "final"),
+        ])
+
+        async def body(session):
+            await session.call_tool("run_start", {"run": "r1"})
+            by_next = await session.call_tool("run_next", {"run": "r1"})
+            by_event = await session.call_tool("run_event", {"run": "r1", "event": "go"})
+            status = await session.call_tool("run_status", {"run": "r1"})
+            return by_next, by_event, status
+        by_next, by_event, status = self.session(body)
+        for result in (by_next, by_event):
+            self.assertTrue(result.is_error)
+            self.assertIn("function(arguments) op value", result.content[0].text)
+            self.assertIn('"nosuch"', result.content[0].text)
+        status = json.loads(status.content[0].text)
+        self.assertEqual(status["current"], "plan")
+        self.assertEqual(len(status["history"]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

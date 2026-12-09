@@ -10,6 +10,7 @@ use crate::levels::{
     self, NEED_FINAL, NO_STATE, ONE_INITIAL, UNPLACED, add_to_level, can_contain, cannot_contain,
     changeable, check_first_step, free_id, is_last_final, remove_from_level,
 };
+use crate::python_tools::python_tool_names;
 use crate::transition_tools::parse_call;
 use crate::workflow_tools::{load_workflow, save};
 use crate::{ToolResult, required_name, same_name, to_json};
@@ -114,7 +115,7 @@ pub fn update_state(
         load_workflow(store, &target.workspace, &target.workflow)?;
     }
     let foreach = match &changes.foreach {
-        Some(change) => checked_foreach(change.as_deref())?,
+        Some(change) => checked_foreach(store, workspace_id, workflow_id, change.as_deref())?,
         None => current.foreach.clone(),
     };
     if foreach.is_some() && kind != StateKind::Agent {
@@ -200,14 +201,21 @@ fn free_state_name<'name>(
     Ok(name)
 }
 
-/// The call of a for each, trimmed, when it is of the form `function(arguments)`.
-fn checked_foreach(foreach: Option<&str>) -> Result<Option<String>, String> {
-    foreach
-        .map(|call| {
-            let call = call.trim();
-            parse_call(call).map(|_| call.to_string())
-        })
-        .transpose()
+/// The call of a for each, trimmed, when it is of the form `function(arguments)` with a function of the tools
+/// file of the workflow.
+fn checked_foreach(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+    foreach: Option<&str>,
+) -> Result<Option<String>, String> {
+    let Some(call) = foreach else {
+        return Ok(None);
+    };
+    let call = call.trim();
+    let functions = python_tool_names(store, workspace_id, workflow_id)?;
+    parse_call(call, Some(&functions))?;
+    Ok(Some(call.to_string()))
 }
 
 fn check_kind_change(

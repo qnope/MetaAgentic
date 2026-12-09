@@ -202,8 +202,9 @@ fn skill(workflow: &Workflow) -> String {
 /// The rules of a run, the same for every workflow.
 const RULES: &str = "## How to run it
 
-1. Start a run with `run_start` and keep the run id that it returns. Call `run_status(run)` whenever you \
-need the current state.
+1. Choose a run name, for example the name of the feature or of the task, and start the run with \
+`run_start(run)`. Pass the same run name as `run` to every later call: `run_event`, `run_next`, `run_status` and \
+`run_branch_done`. Call `run_status(run)` whenever you need the current state.
 2. For an agent state, start its subagent (named below) with the input that the state needs, and wait for \
 its result.
 3. For a \"for each\" agent state, the server opens one branch per item of its call. Run real parallelism: \

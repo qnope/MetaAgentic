@@ -373,6 +373,24 @@ fn the_skill_starts_a_run_and_names_the_subagent_of_each_agent_state() {
 }
 
 #[test]
+fn the_skill_tells_to_choose_a_run_name_pass_it_to_run_start_and_to_every_later_run_call() {
+    let skill = skill_text();
+
+    let first_step = skill
+        .lines()
+        .find(|line| line.starts_with("1. "))
+        .expect("the skill has a step 1");
+    let lower = first_step.to_lowercase();
+    assert!(lower.contains("choose a run name"), "{first_step}");
+    assert!(first_step.contains("run_start(run)"), "{first_step}");
+    assert!(lower.contains("same run name"), "{first_step}");
+    for call in ["run_event", "run_next", "run_status", "run_branch_done"] {
+        assert!(first_step.contains(call), "{call}: {first_step}");
+    }
+    assert!(!lower.contains("run id"), "{first_step}");
+}
+
+#[test]
 fn the_skill_starts_one_subagent_per_open_branch_in_one_message_then_calls_run_branch_done() {
     let skill = skill_text().to_lowercase();
 

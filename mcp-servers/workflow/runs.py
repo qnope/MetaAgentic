@@ -16,9 +16,10 @@ transition, innermost first, whose condition holds. A state whose `foreach` is a
 item, or the item itself when it is text. No event and no `next` leaves it while a branch is open.
 
 API:
-- `Runs(workflow_file, project_root=None, home=None, call=None)`: `start(run)`, `event(run, event)`, `next(run)`,
+- `Runs(workflow_file, project_root=None, home=None, call=None, functions=None)`: `start(run)`, `event(run, event)`, `next(run)`,
   `branch_done(run, branch)`, `status(run)`. Each returns the status of the run (see `Runs.status`) and raises
-  `RunError` on a wrong request, leaving the run file unchanged.
+  `RunError` on a wrong request, leaving the run file unchanged. `functions`, when given, are the names of the
+  Python tools: a condition or a "for each" call of another function is an error that shows the allowed form.
 - `runs_folder(home=None)`: the folder that holds the runs of every project.
 """
 import json
@@ -47,11 +48,12 @@ def _now():
 class Runs:
     """The runs of one workflow in one project."""
 
-    def __init__(self, workflow_file, project_root=None, home=None, call=None):
+    def __init__(self, workflow_file, project_root=None, home=None, call=None, functions=None):
         self.workflow_file = Path(workflow_file).resolve()
         self.project = Path(project_root if project_root is not None else os.getcwd()).resolve().name
         self.home = home
         self.call = call
+        self.functions = functions
 
     # Requests
 
@@ -207,7 +209,7 @@ class Runs:
     def _branches_of(self, state):
         """One branch `{"id", "item"}` per item that the `foreach` call of `state` returns."""
         try:
-            function, args = parse_call(state["foreach"])
+            function, args = parse_call(state["foreach"], self.functions)
         except ConditionError as error:
             raise RunError(f'the "for each" of the state "{state["id"]}": {error}') from error
         items = self._call(function, args)
@@ -219,7 +221,7 @@ class Runs:
     def _evaluate(self, condition):
         """`{"condition", "value", "holds"}` of `condition`, proved by calling its tool."""
         try:
-            holds, value = evaluate(condition, self._call)
+            holds, value = evaluate(condition, self._call, self.functions)
         except ConditionError as error:
             raise RunError(str(error)) from error
         return {"condition": condition, "value": value, "holds": holds}

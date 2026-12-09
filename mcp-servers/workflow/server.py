@@ -73,7 +73,7 @@ def build_server(workflow_file):
             raise ToolCallError(f'unknown Python tool "{function}"')
         return python_tools[function].fn(*args)
 
-    runs = Runs(workflow_file, call=call_python_tool if python_tools else None)
+    runs = Runs(workflow_file, call=call_python_tool if python_tools else None, functions=list(python_tools))
     tools = progress_tools(runs) + list(python_tools.values())
     by_name = {tool.name: tool for tool in tools}
 
