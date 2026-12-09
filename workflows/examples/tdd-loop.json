@@ -1,0 +1,229 @@
+{
+  "id": "tdd-loop",
+  "name": "TDD loop",
+  "updated": 0,
+  "settings": {
+    "default_model": "claude-sonnet-5-5",
+    "max_iterations": 50,
+    "mode": "parallel",
+    "default_effort": null
+  },
+  "states": [
+    {
+      "id": "start",
+      "name": "Start",
+      "kind": "initial",
+      "position": {
+        "x": 240,
+        "y": 40
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [],
+      "max_turns": null,
+      "prompt": "",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "",
+          "target": "plan",
+          "cond": ""
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": null
+    },
+    {
+      "id": "plan",
+      "name": "Plan",
+      "kind": "agent",
+      "position": {
+        "x": 240,
+        "y": 160
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [
+        "Read",
+        "Bash",
+        "tdd_progress"
+      ],
+      "max_turns": null,
+      "prompt": "You are the planner of a feature developed test first.\n1. Read the spec of the feature that the user gives you, and the code of the project that it changes.\n2. Split the spec into small tasks, each of them one part of the code with its own tests. Give each task an id (T1, T2...), a short title, a description of what to change and the acceptance criteria that its tests must check.\n3. Record each task, a task before the tasks that depend on it: `tdd_progress(\"create T1 --title '<title>' --description '<what to change>' --criterion '<criterion>' --criterion '<criterion>'\")`, with `--depends <id>` for each task whose code it needs. Keep the dependencies few, so that most tasks run at the same time.\n4. Record whether the feature has a real test (the whole feature used like a real user, at the end): `tdd_progress(\"real-test yes\")` or `tdd_progress(\"real-test no\")`.\n5. Check the plan with `tdd_progress(\"list\")`.\nEnd by reporting the ids of the planned tasks, in creation order.",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "planned",
+          "target": "develop",
+          "cond": ""
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": null
+    },
+    {
+      "id": "develop",
+      "name": "Develop",
+      "kind": "agent",
+      "position": {
+        "x": 240,
+        "y": 300
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [
+        "Read",
+        "Write",
+        "Edit",
+        "Bash",
+        "Git",
+        "tdd_progress"
+      ],
+      "max_turns": null,
+      "prompt": "You are a developer. You develop exactly one task of the feature, test first: the task whose id you are given. Other developers work on other tasks at the same time, in the same checkout.\n1. Read your task with `tdd_progress(\"list\")`: its description, its criteria and its remarks. A remark is a rejection of an earlier review: fix each one.\n2. Set it in progress: `tdd_progress(\"status <id> in_progress\")`.\n3. RED: write every test of the task in one pass, and no production code. Run the tests: each new test must fail because its behavior is missing.\n4. GREEN: write the code of the task. Run the tests: every test must pass, the old ones too. Fix the code, never the tests.\n5. REFACTOR: remove the duplication and the unclear names, then run the tests again.\n6. Change only the code and the tests of your task. Commit them in one commit whose message starts with the task id: stage only the files of your task (`git add <its files>`, never `git add -A` or `git add .`), then `git commit -m \"<id>: <title>\"`.\n7. Set the task to review: `tdd_progress(\"status <id> review\")`. If you cannot finish it, still commit what you did and set it to review, after adding a remark that says what is missing and why: `tdd_progress(\"remark <id> 'Not finished: <why>'\")`. The reviewer then decides.\nEnd by reporting the task id and its new status.",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "developed",
+          "target": "review",
+          "cond": ""
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": "tdd_progress(\"ready\")"
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "kind": "agent",
+      "position": {
+        "x": 240,
+        "y": 440
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [
+        "Read",
+        "Bash",
+        "Git",
+        "tdd_progress"
+      ],
+      "max_turns": null,
+      "prompt": "You are a reviewer. You review exactly one task of the feature: the task whose id you are given, whose status is review.\n1. Read the task with `tdd_progress(\"list --status review\")`: its description, its criteria and its earlier remarks. A remark that starts with `Not finished:` is the developer's: decide whether the task can be done as asked.\n2. Other tasks were developed at the same time in the same checkout: read only the commit of this task, whose message starts with its id (`git log --grep '^<id>:'`, then `git show <commit>`), and run the tests.\n3. Check that every criterion has a test that checks its result, that the tests were written from the behaviors, that every test passes, and that the code is clear and changes nothing outside the task.\n4. If the task is right, approve it: `tdd_progress(\"status <id> done\")`.\n5. Otherwise reject it: add one remark per problem, each naming the wrong result or the missing test, with `tdd_progress(\"remark <id> '<problem>'\")`, then send it back: `tdd_progress(\"status <id> todo\")`.\nEnd by reporting the task id and its new status.",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "rework",
+          "target": "develop",
+          "cond": "tdd_progress(\"count --not-done\") > 0"
+        },
+        {
+          "event": "reviewed",
+          "target": "check_real_test",
+          "cond": "tdd_progress(\"count --not-done\") == 0"
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": "tdd_progress(\"list --status review\")"
+    },
+    {
+      "id": "check_real_test",
+      "name": "Check real test",
+      "kind": "tool",
+      "position": {
+        "x": 240,
+        "y": 580
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [
+        "tdd_progress",
+        "run_next"
+      ],
+      "max_turns": null,
+      "prompt": "Every task of the feature is done. Call `run_next`: the run goes to the real test when the feature has one (`tdd_progress(\"real-test\")` is true), and finishes otherwise.",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "real-test",
+          "target": "real_test",
+          "cond": "tdd_progress(\"real-test\") == True"
+        },
+        {
+          "event": "no-real-test",
+          "target": "done",
+          "cond": "tdd_progress(\"real-test\") == False"
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": null
+    },
+    {
+      "id": "real_test",
+      "name": "Real test",
+      "kind": "agent",
+      "position": {
+        "x": 440,
+        "y": 720
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [
+        "Read",
+        "Bash",
+        "WebSearch",
+        "tdd_progress"
+      ],
+      "max_turns": null,
+      "prompt": "You are the real tester. Every task of the feature is done: use the whole feature once, like a real user, never through its unit tests.\n1. Read the spec of the feature and the tasks with `tdd_progress(\"list\")`.\n2. Build and start the software as its user does, and try each behavior of the spec with real inputs, the wrong inputs too.\n3. For each wrong result, record a task that fixes it: `tdd_progress(\"create <new id> --title '<title>' --description '<the wrong result and the expected one>' --criterion '<criterion>'\")`.\nRecord every wrong result as a task: the run then goes back to develop the tasks that are not done, and finishes when none is left.\nEnd by reporting `passed` if every behavior gives the result of the spec, or `failed` with the ids of the fix tasks you created with `tdd_progress create`.",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "passed",
+          "target": "done",
+          "cond": "tdd_progress(\"count --not-done\") == 0"
+        },
+        {
+          "event": "failed",
+          "target": "develop",
+          "cond": "tdd_progress(\"count --not-done\") > 0"
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": null
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "kind": "final",
+      "position": {
+        "x": 240,
+        "y": 860
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [],
+      "max_turns": null,
+      "prompt": "",
+      "subworkflow": null,
+      "transitions": [],
+      "children": [],
+      "collapsed": false,
+      "foreach": null
+    }
+  ],
+  "messages": []
+}
