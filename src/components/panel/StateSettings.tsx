@@ -127,21 +127,6 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
             />
           </Field>
 
-          <label htmlFor="f-temp">Temperature</label>
-          <Field error={tools.error('temperature')}>
-            <SavedInput
-              id="f-temp"
-              type="number"
-              min={0}
-              max={1}
-              step={0.1}
-              value={state.temperature === null ? '' : String(state.temperature)}
-              onSave={(text) => saveNumber('temperature', text, Number.isFinite)}
-              invalid={invalid('temperature')}
-              onRestore={() => tools.clearError('temperature')}
-            />
-          </Field>
-
           <label htmlFor="f-effort">Effort</label>
           <Field error={tools.error('effort')}>
             <EffortSelect

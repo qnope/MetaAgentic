@@ -15,7 +15,6 @@ function state(id: string, name: string, kind: State['kind'], extra: Partial<Sta
     kind,
     position: { x: 0, y: 0 },
     model: null,
-    temperature: null,
     tools: [],
     max_turns: null,
     effort: null,

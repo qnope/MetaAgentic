@@ -53,7 +53,6 @@ export interface State {
   /** Relative to the box of the parent state, or to the canvas for the top level. */
   position: Position;
   model: string | null;
-  temperature: number | null;
   tools: string[];
   max_turns: number | null;
   /** The reasoning effort of an agent or tool state; null for the default effort of the workflow. */

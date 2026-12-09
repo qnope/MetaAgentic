@@ -20,7 +20,6 @@ function state(id: string, name: string, kind: StateKind, extra: Partial<State> 
     kind,
     position: { x: 0, y: 0 },
     model: kind === 'agent' || kind === 'tool' ? 'claude-sonnet-5-5' : null,
-    temperature: kind === 'agent' || kind === 'tool' ? 0.2 : null,
     tools: kind === 'agent' || kind === 'tool' ? ['Read'] : [],
     max_turns: kind === 'agent' || kind === 'tool' ? 8 : null,
     effort: null,
@@ -154,7 +153,7 @@ describe('SettingsTab with no selection', () => {
 });
 
 describe('SettingsTab with a selected agent', () => {
-  it('shows its name, kind without Initial, parent, model, temperature, the allowed tools and max turns', async () => {
+  it('shows its name, kind without Initial, parent, model, the allowed tools and max turns', async () => {
     renderTab({ type: 'state', id: 'reviewer' });
 
     expect(screen.getByLabelText('Name')).toHaveValue('Reviewer');
@@ -163,7 +162,6 @@ describe('SettingsTab with a selected agent', () => {
     expect(optionTexts(kind)).toEqual(['◆ Agent', '⚙ Tool', '☺ Human validation', '↪ Sub-workflow', '■ Final']);
     expect(screen.getByLabelText('Parent')).toHaveValue('dev');
     expect(screen.getByLabelText('Model')).toHaveValue('claude-sonnet-5-5');
-    expect(screen.getByLabelText('Temperature')).toHaveValue(0.2);
     await screen.findByRole('checkbox', { name: 'lint_code' });
     expect(boxNames()).toEqual(ALLOWED_TOOLS);
     for (const box of screen.getAllByRole('checkbox')) {
@@ -189,10 +187,6 @@ describe('SettingsTab with a selected agent', () => {
     await userEvent.type(model, 'gpt-5{Enter}');
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, model: 'gpt-5' });
 
-    fireEvent.change(screen.getByLabelText('Temperature'), { target: { value: '0.5' } });
-    fireEvent.blur(screen.getByLabelText('Temperature'));
-    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, temperature: 0.5 });
-
     await userEvent.click(screen.getByRole('checkbox', { name: 'Bash' }));
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, tools: ['Read', 'Bash'] });
 
@@ -204,12 +198,26 @@ describe('SettingsTab with a selected agent', () => {
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, max_turns: 12 });
   });
 
-  it('shows no model, temperature, tools nor max turns for a human state', () => {
+  it('B3: shows no temperature field for an agent state', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+    await screen.findByRole('checkbox', { name: 'lint_code' });
+
+    expect(screen.queryByLabelText(/temperature/i)).toBeNull();
+  });
+
+  it('B3: shows no temperature field for a tool state', async () => {
+    renderTab({ type: 'state', id: 'lint' });
+    await screen.findByRole('checkbox', { name: 'lint_code' });
+
+    expect(screen.getByLabelText('Model')).toHaveValue('claude-sonnet-5-5');
+    expect(screen.queryByLabelText(/temperature/i)).toBeNull();
+  });
+
+  it('shows no model, tools nor max turns for a human state', () => {
     renderTab({ type: 'state', id: 'check' });
 
     expect(screen.getByLabelText('Name')).toHaveValue('Check');
     expect(screen.queryByLabelText('Model')).toBeNull();
-    expect(screen.queryByLabelText('Temperature')).toBeNull();
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
     expect(screen.queryByLabelText('Max turns')).toBeNull();
   });
@@ -462,19 +470,19 @@ describe('SettingsTab fields back to their saved value (B61)', () => {
     expect(callTool).not.toHaveBeenCalled();
   });
 
-  it('clears a refused temperature once the saved temperature is typed back', async () => {
-    callTool.mockRejectedValue(new Error('The temperature must be between 0 and 1.'));
+  it('clears refused max turns once the saved max turns are typed back', async () => {
+    callTool.mockRejectedValue(new Error('The max turns must be at most 100.'));
     renderTab({ type: 'state', id: 'reviewer' });
-    const temperature = screen.getByLabelText('Temperature');
-    fireEvent.change(temperature, { target: { value: '0.9' } });
-    fireEvent.blur(temperature);
-    expect(await screen.findByText('The temperature must be between 0 and 1.')).toBeInTheDocument();
+    const turns = screen.getByLabelText('Max turns');
+    fireEvent.change(turns, { target: { value: '500' } });
+    fireEvent.blur(turns);
+    expect(await screen.findByText('The max turns must be at most 100.')).toBeInTheDocument();
 
-    fireEvent.change(temperature, { target: { value: '0.2' } });
-    fireEvent.blur(temperature);
+    fireEvent.change(turns, { target: { value: '8' } });
+    fireEvent.blur(turns);
 
-    expect(screen.queryByText('The temperature must be between 0 and 1.')).toBeNull();
-    expect(temperature).not.toHaveClass('bad');
+    expect(screen.queryByText('The max turns must be at most 100.')).toBeNull();
+    expect(turns).not.toHaveClass('bad');
     expect(callTool).toHaveBeenCalledTimes(1);
   });
 });

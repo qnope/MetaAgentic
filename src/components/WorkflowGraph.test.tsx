@@ -20,7 +20,6 @@ function state(
     kind,
     position: { x, y },
     model: null,
-    temperature: null,
     tools: [],
     max_turns: null,
     effort: null,
