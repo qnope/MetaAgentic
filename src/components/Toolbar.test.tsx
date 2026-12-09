@@ -1,10 +1,11 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { callTool } = vi.hoisted(() => ({ callTool: vi.fn() }));
 vi.mock('../api', () => ({ callTool }));
 
+import { autoLayout, statePositions } from '../autoLayout';
 import type { State, StateKind } from '../types';
 import Toolbar from './Toolbar';
 
@@ -50,10 +51,10 @@ describe('Toolbar', () => {
     expect(onAdded).toHaveBeenCalledWith('new-state');
   });
 
-  it('has no "+ Initial" button and no "Run" button', () => {
+  it('has no "+ Initial" button and no "Run" button: the five add buttons and "Arrange"', () => {
     render(<Toolbar workspace="dev" workflow="tdd" states={[]} onAdded={vi.fn()} />);
 
-    expect(screen.getAllByRole('button')).toHaveLength(5);
+    expect(screen.getAllByRole('button')).toHaveLength(6);
     expect(screen.queryByRole('button', { name: /initial/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /run/i })).toBeNull();
   });
@@ -68,6 +69,39 @@ describe('Toolbar', () => {
 
     expect(onError).toHaveBeenCalledWith('A state named "New agent" already exists.');
     expect(onAdded).not.toHaveBeenCalled();
+  });
+});
+
+describe('Toolbar "Arrange" (B18)', () => {
+  it('lays out the whole workflow again and saves every position with set_positions', async () => {
+    callTool.mockResolvedValue(null);
+    const initial = state('initial', 'Initial', 'initial');
+    initial.transitions = [{ event: '', target: 'box', cond: '' }];
+    const inner = state('in-initial', 'Initial', 'initial');
+    inner.transitions = [{ event: '', target: 'x', cond: '' }];
+    const box = state('box', 'Box', 'agent', [inner, state('x', 'X', 'agent')]);
+    box.transitions = [{ event: 'done', target: 'end', cond: '' }];
+    const states = [state('end', 'End', 'final'), box, initial];
+    render(<Toolbar workspace="dev" workflow="tdd" states={states} onAdded={vi.fn()} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Arrange' }));
+
+    const positions = statePositions(await autoLayout(states));
+    await waitFor(() =>
+      expect(callTool).toHaveBeenCalledWith('set_positions', { workspace: 'dev', workflow: 'tdd', positions }),
+    );
+    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(positions.find((p) => p.state === 'end')!.y).toBeGreaterThan(positions.find((p) => p.state === 'box')!.y);
+  });
+
+  it('reports the error of set_positions', async () => {
+    callTool.mockRejectedValue(new Error('The state "x" does not exist.'));
+    const onError = vi.fn();
+    render(<Toolbar workspace="dev" workflow="tdd" states={[state('initial', 'Initial', 'initial')]} onAdded={vi.fn()} onError={onError} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Arrange' }));
+
+    await waitFor(() => expect(onError).toHaveBeenCalledWith('The state "x" does not exist.'));
   });
 });
 

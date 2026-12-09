@@ -13,6 +13,7 @@ import { WorkflowGraph } from './components/WorkflowGraph';
 import { useWorkflowError } from './components/useWorkflowError';
 import { parentOf } from './tree';
 import type { Selection, State, Workflow, WorkflowRef } from './types';
+import { useAutoLayout } from './useAutoLayout';
 
 const EMPTY_GRAPH: DependencyGraphResult = { nodes: [], edges: [] };
 
@@ -49,6 +50,7 @@ export default function App() {
   const [focusId, setFocusId] = useState<string | null>(null);
   const openRef = useRef<WorkflowRef | null>(null);
   const [graphBanner, setGraphBanner] = useWorkflowError(workflow);
+  useAutoLayout(open, workflow);
 
   /** Loads the open workflow; closes it when it can no longer be loaded (e.g. deleted). */
   async function loadWorkflow() {
