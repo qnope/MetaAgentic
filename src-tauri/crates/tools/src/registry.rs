@@ -67,6 +67,22 @@ fn parse<T: DeserializeOwned>(name: &str, args: &Value) -> Result<T, String> {
         .map_err(|error| format!("Invalid arguments for the tool \"{name}\": {error}."))
 }
 
+/// An error that names the first argument of `args` that is not a property of `schema`, for the tools whose
+/// arguments serde cannot check itself (a flattened struct ignores unknown fields).
+fn reject_unknown_fields(name: &str, args: &Value, schema: &Value) -> Result<(), String> {
+    let unknown = args
+        .as_object()
+        .into_iter()
+        .flat_map(|fields| fields.keys())
+        .find(|field| schema["properties"].get(field.as_str()).is_none());
+    match unknown {
+        Some(field) => Err(format!(
+            "Invalid arguments for the tool \"{name}\": unknown field `{field}`."
+        )),
+        None => Ok(()),
+    }
+}
+
 // The arguments of the tools, named as in their schemas.
 
 #[derive(Deserialize)]
@@ -319,7 +335,6 @@ fn update_state_schema() -> Value {
             "kind": kind("The new kind of the state.", &ALL_KINDS),
             "position": position("The new position, relative to the box of its parent."),
             "model": text("The LLM model of an agent or tool state."),
-            "temperature": {"type": "number", "description": "The sampling temperature of the model."},
             "effort": effort("The reasoning effort of an agent or tool state; null to use the default effort of the workflow."),
             "tools": {
                 "type": "array",
@@ -530,6 +545,7 @@ const TOOLS: &[Tool] = &[
         description: "Changes a state at any depth; a missing field keeps its value. A state that becomes a Final step loses its outgoing transitions.",
         schema: update_state_schema,
         run: |store, args| {
+            reject_unknown_fields("update_state", args, &update_state_schema())?;
             let args: StateChangesArgs = parse("update_state", args)?;
             update_state(
                 store,

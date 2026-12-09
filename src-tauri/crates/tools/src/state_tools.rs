@@ -35,7 +35,6 @@ pub struct StateChanges {
     pub kind: Option<StateKind>,
     pub position: Option<Position>,
     pub model: Option<String>,
-    pub temperature: Option<f64>,
     /// `Some(None)` for an explicit null: the state then uses the default effort of the workflow.
     #[serde(deserialize_with = "change_to_null")]
     pub effort: Option<Option<Effort>>,
@@ -243,9 +242,6 @@ fn apply_settings(state: &mut State, changes: &StateChanges) {
     }
     if let Some(model) = &changes.model {
         state.model = Some(model.clone());
-    }
-    if let Some(temperature) = changes.temperature {
-        state.temperature = Some(temperature);
     }
     if let Some(effort) = changes.effort {
         state.effort = effort;

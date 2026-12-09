@@ -21,7 +21,6 @@ fn step(id: &str, name: &str, kind: StateKind, x: f64, y: f64) -> State {
         kind,
         position: Position { x, y },
         model: None,
-        temperature: None,
         effort: None,
         tools: vec![],
         max_turns: None,
@@ -45,7 +44,6 @@ fn transition(event: &str, target: &str) -> Transition {
 fn agent(id: &str, name: &str, x: f64, y: f64) -> State {
     State {
         model: Some("claude-opus-5-5".into()),
-        temperature: Some(0.2),
         tools: vec!["Read".into(), "Write".into()],
         max_turns: Some(40),
         prompt: format!("You are {name}.\nWrite the test first."),
