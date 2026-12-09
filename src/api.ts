@@ -36,3 +36,19 @@ export function modelSuggestions(): Promise<string[]> {
 export function onWorkflowChanged(cb: (changed: WorkflowChanged) => void): Promise<UnlistenFn> {
   return listen<WorkflowChanged>('workflow-changed', (event) => cb(event.payload));
 }
+
+/** The result of `install_workflow`: the absolute paths of the written files and the settings the client cannot apply. */
+export interface InstallResult {
+  files: string[];
+  warnings: string[];
+}
+
+/** Installs a workflow into a project folder as a skill of the client `target` (`claude` or `cursor`). */
+export function installWorkflow(
+  workspace: string,
+  workflow: string,
+  target: string,
+  folder: string,
+): Promise<InstallResult> {
+  return command<InstallResult>('install_workflow', { workspace, workflow, target, folder });
+}
