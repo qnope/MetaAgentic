@@ -61,6 +61,8 @@ export interface State {
   /** The system prompt. */
   prompt: string;
   subworkflow: WorkflowRef | null;
+  /** The call `function(arguments)` of an agent state whose items each run a branch of the state; absent or null for none. */
+  foreach?: string | null;
   /** The outgoing transitions, each to a sibling. */
   transitions: Transition[];
   /** The level inside this state: its Initial step, its other states and its Final steps. */

@@ -1,5 +1,5 @@
 // The settings of a selected state other than an Initial step: name, kind, parent, the model fields of
-// agent and tool states (with their effort and allowed tools), the workflow of a sub-workflow state, the outgoing transitions and "Delete state".
+// agent and tool states (with their effort and allowed tools), the "For each" call of an agent state, the workflow of a sub-workflow state, the outgoing transitions and "Delete state".
 import { useState } from 'react';
 import { KINDS } from '../../kinds';
 import { parentOf, siblingsOf } from '../../tree';
@@ -172,6 +172,22 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
               onSave={(text) => saveNumber('max_turns', text, (turns) => Number.isInteger(turns) && turns >= 1)}
               invalid={invalid('max_turns')}
               onRestore={() => tools.clearError('max_turns')}
+            />
+          </Field>
+        </>
+      )}
+
+      {state.kind === 'agent' && (
+        <>
+          <label htmlFor="f-foreach">For each</label>
+          <Field error={tools.error('foreach')}>
+            <SavedInput
+              id="f-foreach"
+              value={state.foreach ?? ''}
+              placeholder='e.g. tdd_progress("ready")'
+              onSave={(call) => update('foreach', call.trim() || null)}
+              invalid={invalid('foreach')}
+              onRestore={() => tools.clearError('foreach')}
             />
           </Field>
         </>
