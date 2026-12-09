@@ -71,11 +71,9 @@ fn install_workflow(
     workflow: String,
     target: String,
     folder: String,
-) -> Result<Vec<String>, String> {
-    let server = written_server(&store)?;
+) -> Result<install::Installed, String> {
     commands::install_workflow(
         &store,
-        &server,
         &workspace,
         &workflow,
         &target,

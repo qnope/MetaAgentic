@@ -5,7 +5,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use metaagentic_lib::{install, with_commands};
+use metaagentic_lib::agent_file::{self, Client};
+use metaagentic_lib::install::{self, Installed};
+use metaagentic_lib::with_commands;
 use model::{State, Store, Workflow};
 use serde_json::{Value, json};
 use tauri::WebviewWindowBuilder;
@@ -124,19 +126,8 @@ fn default_store() -> (TempDir, Store) {
     ]))
 }
 
-fn server(root: &TempDir) -> PathBuf {
-    let server = root.path().join("server.py");
-    fs::write(&server, "").unwrap();
-    server
-}
-
-fn install(
-    store: &Store,
-    root: &TempDir,
-    target: &str,
-    folder: &Path,
-) -> Result<Vec<String>, String> {
-    install::install_workflow(store, &server(root), "dev", "tdd", target, folder)
+fn install(store: &Store, target: &str, folder: &Path) -> Result<Installed, String> {
+    install::install_workflow(store, "dev", "tdd", target, folder)
 }
 
 fn read(path: &Path) -> String {
@@ -162,9 +153,17 @@ fn sorted(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
     paths
 }
 
-fn expected_files(folder: &Path, client: &str, mcp_file: &str) -> Vec<PathBuf> {
+/// The files of an install of "tdd" for `client` with its MCP file and its hooks file, `copy` the files of
+/// `.metaagentic/tdd/`.
+fn expected_files(
+    folder: &Path,
+    client: &str,
+    mcp_file: &str,
+    hooks_file: &str,
+    copy: &[&str],
+) -> Vec<PathBuf> {
     let base = folder.canonicalize().unwrap();
-    sorted(vec![
+    let mut files = vec![
         base.join(client)
             .join("skills")
             .join("tdd")
@@ -172,7 +171,43 @@ fn expected_files(folder: &Path, client: &str, mcp_file: &str) -> Vec<PathBuf> {
         base.join(client).join("agents").join("tdd-plan.md"),
         base.join(client).join("agents").join("tdd-develop.md"),
         base.join(mcp_file),
-    ])
+        base.join(hooks_file),
+    ];
+    files.extend(
+        copy.iter()
+            .map(|name| base.join(".metaagentic").join("tdd").join(name)),
+    );
+    sorted(files)
+}
+
+const COPY: [&str; 7] = [
+    "server.py",
+    "runs.py",
+    "conditions.py",
+    "pytools.py",
+    "guard.py",
+    "tdd.json",
+    "tdd.py",
+];
+
+fn claude_files(folder: &Path) -> Vec<PathBuf> {
+    expected_files(
+        folder,
+        ".claude",
+        ".mcp.json",
+        ".claude/settings.json",
+        &COPY,
+    )
+}
+
+fn cursor_files(folder: &Path) -> Vec<PathBuf> {
+    expected_files(
+        folder,
+        ".cursor",
+        ".cursor/mcp.json",
+        ".cursor/hooks.json",
+        &COPY,
+    )
 }
 
 fn as_paths(written: Vec<String>) -> Vec<PathBuf> {
@@ -180,31 +215,28 @@ fn as_paths(written: Vec<String>) -> Vec<PathBuf> {
 }
 
 #[test]
-fn a_claude_install_writes_the_skill_the_agents_and_the_mcp_file() {
-    let (root, store) = default_store();
+fn a_claude_install_writes_the_skill_the_agents_the_mcp_file_the_hooks_and_the_server_copy() {
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
 
-    let written = install(&store, &root, "claude", folder.path()).unwrap();
+    let installed = install(&store, "claude", folder.path()).unwrap();
 
-    let written = as_paths(written);
+    let written = as_paths(installed.files);
     assert!(
         written
             .iter()
             .all(|path| path.is_absolute() && path.is_file()),
         "{written:?}"
     );
-    assert_eq!(
-        written,
-        expected_files(folder.path(), ".claude", ".mcp.json")
-    );
+    assert_eq!(written, claude_files(folder.path()));
 }
 
 #[test]
 fn an_agent_file_has_its_name_description_model_and_prompt() {
-    let (root, store) = default_store();
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
 
-    install(&store, &root, "claude", folder.path()).unwrap();
+    install(&store, "claude", folder.path()).unwrap();
 
     let agents = folder.path().join(".claude").join("agents");
     let (header, body) = front_matter(&read(&agents.join("tdd-plan.md")));
@@ -229,8 +261,13 @@ fn an_agent_file_has_its_name_description_model_and_prompt() {
         header.iter().any(|line| line.starts_with("description: ")),
         "{header:?}"
     );
+    let default_model = store
+        .load_workflow("dev", "tdd")
+        .unwrap()
+        .settings
+        .default_model;
     assert!(
-        !header.iter().any(|line| line.starts_with("model:")),
+        header.contains(&format!("model: {default_model}")),
         "{header:?}"
     );
     assert_eq!(body, "Develop the task, test first.");
@@ -238,10 +275,10 @@ fn an_agent_file_has_its_name_description_model_and_prompt() {
 
 #[test]
 fn the_skill_has_the_name_and_a_description_of_the_workflow() {
-    let (root, store) = default_store();
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
 
-    install(&store, &root, "claude", folder.path()).unwrap();
+    install(&store, "claude", folder.path()).unwrap();
 
     let skill = folder
         .path()
@@ -260,11 +297,11 @@ fn the_skill_has_the_name_and_a_description_of_the_workflow() {
 }
 
 #[test]
-fn the_mcp_entry_starts_the_server_on_the_workflow_file_with_absolute_paths() {
-    let (root, store) = default_store();
+fn the_mcp_entry_starts_the_server_copy_on_the_workflow_copy_with_absolute_paths() {
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
 
-    install(&store, &root, "claude", folder.path()).unwrap();
+    install(&store, "claude", folder.path()).unwrap();
 
     let entry = &read_json(&folder.path().join(".mcp.json"))["mcpServers"]["tdd"];
     assert_eq!(entry["command"], "python3");
@@ -276,24 +313,33 @@ fn the_mcp_entry_starts_the_server_on_the_workflow_file_with_absolute_paths() {
         .collect();
     assert_eq!(args.len(), 2);
     assert!(args.iter().all(|path| path.is_absolute()), "{args:?}");
-    assert_eq!(args[0], server(&root).canonicalize().unwrap());
+    let copy = folder
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(".metaagentic")
+        .join("tdd");
+    assert_eq!(args[0], copy.join("server.py"));
+    assert_eq!(args[1], copy.join("tdd.json"));
     assert_eq!(
-        args[1],
-        store.workflow_file("dev", "tdd").canonicalize().unwrap()
+        read(&args[0]),
+        read(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcp-servers/workflow/server.py"))
+    );
+    assert_eq!(read(&args[1]), read(&store.workflow_file("dev", "tdd")));
+    assert_eq!(
+        read(&copy.join("tdd.py")),
+        read(&store.workflow_file("dev", "tdd").with_extension("py"))
     );
 }
 
 #[test]
 fn a_cursor_install_writes_the_same_files_under_cursor() {
-    let (root, store) = default_store();
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
 
-    let written = install(&store, &root, "cursor", folder.path()).unwrap();
+    let installed = install(&store, "cursor", folder.path()).unwrap();
 
-    assert_eq!(
-        as_paths(written),
-        expected_files(folder.path(), ".cursor", ".cursor/mcp.json")
-    );
+    assert_eq!(as_paths(installed.files), cursor_files(folder.path()));
     assert_eq!(
         read_json(&folder.path().join(".cursor").join("mcp.json"))["mcpServers"]["tdd"]["command"],
         "python3"
@@ -304,7 +350,7 @@ fn a_cursor_install_writes_the_same_files_under_cursor() {
 
 #[test]
 fn the_other_servers_of_the_mcp_file_are_kept_and_a_second_install_leaves_one_entry() {
-    let (root, store) = default_store();
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
     let mcp_file = folder.path().join(".cursor").join("mcp.json");
     fs::create_dir_all(mcp_file.parent().unwrap()).unwrap();
@@ -315,14 +361,14 @@ fn the_other_servers_of_the_mcp_file_are_kept_and_a_second_install_leaves_one_en
     )
     .unwrap();
 
-    install(&store, &root, "cursor", folder.path()).unwrap();
+    install(&store, "cursor", folder.path()).unwrap();
     let agent = folder
         .path()
         .join(".cursor")
         .join("agents")
         .join("tdd-plan.md");
     fs::write(&agent, "changed by hand").unwrap();
-    let written = install(&store, &root, "cursor", folder.path()).unwrap();
+    let installed = install(&store, "cursor", folder.path()).unwrap();
 
     let servers = read_json(&mcp_file)["mcpServers"]
         .as_object()
@@ -332,18 +378,15 @@ fn the_other_servers_of_the_mcp_file_are_kept_and_a_second_install_leaves_one_en
     names.sort();
     assert_eq!(names, vec!["other", "tdd"]);
     assert_eq!(servers["other"], other);
-    assert_eq!(
-        as_paths(written),
-        expected_files(folder.path(), ".cursor", ".cursor/mcp.json")
-    );
+    assert_eq!(as_paths(installed.files), cursor_files(folder.path()));
     assert!(read(&agent).contains("Plan the tasks of the feature."));
 }
 
 /// The text of the skill written by a Claude install of the workflow "tdd".
 fn skill_text() -> String {
-    let (root, store) = default_store();
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
-    install(&store, &root, "claude", folder.path()).unwrap();
+    install(&store, "claude", folder.path()).unwrap();
     read(
         &folder
             .path()
@@ -419,10 +462,10 @@ fn the_skill_leaves_a_state_with_conditions_by_run_next_and_another_by_run_event
 
 #[test]
 fn a_declared_tool_that_is_unknown_is_an_error_that_names_it_and_its_state_and_writes_nothing() {
-    let (root, store) = store_with_tdd(json!(["Read", "tdd-progress", "Browse"]));
+    let (_root, store) = store_with_tdd(json!(["Read", "tdd-progress", "Browse"]));
     let folder = tempfile::tempdir().unwrap();
 
-    let error = install(&store, &root, "claude", folder.path()).unwrap_err();
+    let error = install(&store, "claude", folder.path()).unwrap_err();
 
     assert!(error.contains("tdd-progress"), "{error}");
     assert!(error.contains("Browse"), "{error}");
@@ -433,10 +476,10 @@ fn a_declared_tool_that_is_unknown_is_an_error_that_names_it_and_its_state_and_w
 
 #[test]
 fn a_private_function_of_the_tools_file_is_not_an_accepted_tool() {
-    let (root, store) = store_with_tdd(json!(["_helper"]));
+    let (_root, store) = store_with_tdd(json!(["_helper"]));
     let folder = tempfile::tempdir().unwrap();
 
-    let error = install(&store, &root, "cursor", folder.path()).unwrap_err();
+    let error = install(&store, "cursor", folder.path()).unwrap_err();
 
     assert!(error.contains("_helper"), "{error}");
     assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
@@ -444,10 +487,10 @@ fn a_private_function_of_the_tools_file_is_not_an_accepted_tool() {
 
 #[test]
 fn an_unknown_target_is_an_error_that_lists_claude_and_cursor() {
-    let (root, store) = default_store();
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
 
-    let error = install(&store, &root, "vscode", folder.path()).unwrap_err();
+    let error = install(&store, "vscode", folder.path()).unwrap_err();
 
     assert!(error.contains("vscode"), "{error}");
     assert!(error.contains("claude"), "{error}");
@@ -457,18 +500,11 @@ fn an_unknown_target_is_an_error_that_lists_claude_and_cursor() {
 
 #[test]
 fn an_unknown_workflow_is_an_error_that_names_it() {
-    let (root, store) = default_store();
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
 
-    let error = install::install_workflow(
-        &store,
-        &server(&root),
-        "dev",
-        "missing",
-        "claude",
-        folder.path(),
-    )
-    .unwrap_err();
+    let error =
+        install::install_workflow(&store, "dev", "missing", "claude", folder.path()).unwrap_err();
 
     assert!(error.contains("missing"), "{error}");
 }
@@ -500,8 +536,9 @@ fn invoke_install(store: Store, args: Value) -> Result<Value, Value> {
 }
 
 #[test]
-fn the_command_install_workflow_writes_the_files_with_the_server_written_in_the_store_folder() {
-    let (root, store) = default_store();
+fn the_command_install_workflow_returns_the_files_and_the_warnings_with_the_server_copied_into_the_project()
+ {
+    let (_root, store) = default_store();
     let folder = tempfile::tempdir().unwrap();
 
     let written = invoke_install(
@@ -510,19 +547,19 @@ fn the_command_install_workflow_writes_the_files_with_the_server_written_in_the_
     )
     .unwrap();
 
-    let written: Vec<String> = serde_json::from_value(written).unwrap();
-    assert_eq!(
-        as_paths(written),
-        expected_files(folder.path(), ".claude", ".mcp.json")
-    );
+    let files: Vec<String> = serde_json::from_value(written["files"].clone()).unwrap();
+    assert_eq!(as_paths(files), claude_files(folder.path()));
+    assert_eq!(written["warnings"], json!([]));
     let args = &read_json(&folder.path().join(".mcp.json"))["mcpServers"]["tdd"]["args"];
     let server = PathBuf::from(args[0].as_str().unwrap());
     assert_eq!(
         server,
-        root.path()
+        folder
+            .path()
             .canonicalize()
             .unwrap()
-            .join(".workflow-server")
+            .join(".metaagentic")
+            .join("tdd")
             .join("server.py")
     );
     assert!(server.is_file());
@@ -540,4 +577,315 @@ fn the_command_install_workflow_with_an_unknown_target_is_an_error() {
     .unwrap_err();
 
     assert!(error.as_str().unwrap().contains("cursor"), "{error}");
+}
+
+/// A new project folder whose path holds a space, in a temporary folder.
+fn project_with_space() -> (TempDir, PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("my project");
+    fs::create_dir_all(&folder).unwrap();
+    (root, folder)
+}
+
+/// The output of the hook `command` run by the shell in `folder` on the hook input `input`, with no run started.
+fn run_hook(command: &str, folder: &Path, input: Value) -> String {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let home = tempfile::tempdir().unwrap();
+    let mut child = Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(folder)
+        .env("METAAGENTIC_HOME", home.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{command}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// The commands of the hooks of `event` in the Claude Code settings `settings`, any matcher.
+fn claude_commands(settings: &Value, event: &str) -> Vec<String> {
+    settings["hooks"][event]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| group["hooks"].as_array().unwrap().iter())
+        .map(|hook| hook["command"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn guard_commands(commands: Vec<String>) -> Vec<String> {
+    commands
+        .into_iter()
+        .filter(|command| command.contains("guard.py"))
+        .collect()
+}
+
+#[test]
+fn a_claude_install_adds_a_pre_tool_use_hook_on_the_agent_tool_and_a_stop_hook_running_the_copied_guard()
+ {
+    let (_store_root, store) = default_store();
+    let (_root, folder) = project_with_space();
+    let settings_file = folder.join(".claude").join("settings.json");
+    fs::create_dir_all(settings_file.parent().unwrap()).unwrap();
+    let other_hook =
+        json!({"matcher": "Bash", "hooks": [{"type": "command", "command": "echo bash"}]});
+    fs::write(
+        &settings_file,
+        json!({"permissions": {"allow": ["Read"]}, "hooks": {"PreToolUse": [other_hook]}})
+            .to_string(),
+    )
+    .unwrap();
+
+    install(&store, "claude", &folder).unwrap();
+
+    let settings = read_json(&settings_file);
+    assert_eq!(settings["permissions"], json!({"allow": ["Read"]}));
+    let groups = settings["hooks"]["PreToolUse"].as_array().unwrap();
+    assert!(groups.contains(&other_hook), "{settings}");
+    let guard_group = groups
+        .iter()
+        .find(|group| {
+            group["hooks"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains("guard.py")
+        })
+        .unwrap();
+    let matcher = guard_group["matcher"].as_str().unwrap();
+    assert!(matcher.split('|').any(|tool| tool == "Agent"), "{matcher}");
+    assert!(matcher.split('|').any(|tool| tool == "Task"), "{matcher}");
+    assert_eq!(guard_group["hooks"][0]["type"], "command");
+
+    let pre_agent = guard_commands(claude_commands(&settings, "PreToolUse"));
+    let stop = guard_commands(claude_commands(&settings, "Stop"));
+    assert_eq!((pre_agent.len(), stop.len()), (1, 1), "{settings}");
+    let guard = folder
+        .canonicalize()
+        .unwrap()
+        .join(".metaagentic")
+        .join("tdd")
+        .join("guard.py");
+    assert!(guard.is_file());
+    for command in pre_agent.iter().chain(&stop) {
+        assert!(command.contains(&guard.display().to_string()), "{command}");
+    }
+    let denied = run_hook(
+        &pre_agent[0],
+        &folder,
+        json!({"tool_name": "Agent", "tool_input": {"subagent_type": "tdd-plan"}, "cwd": folder}),
+    );
+    let denied: Value = serde_json::from_str(&denied).unwrap();
+    assert_eq!(denied["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(
+        denied["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap()
+            .contains("no run"),
+        "{denied}"
+    );
+    assert_eq!(run_hook(&stop[0], &folder, json!({"cwd": folder})), "");
+}
+
+#[test]
+fn a_cursor_install_adds_subagent_start_and_stop_hooks_running_the_copied_guard_and_keeps_another_hook()
+ {
+    let (_store_root, store) = default_store();
+    let (_root, folder) = project_with_space();
+    let hooks_file = folder.join(".cursor").join("hooks.json");
+    fs::create_dir_all(hooks_file.parent().unwrap()).unwrap();
+    let other_hook = json!({"command": "./format.sh"});
+    fs::write(
+        &hooks_file,
+        json!({"version": 1, "hooks": {"afterFileEdit": [other_hook], "stop": [{"command": "./notify.sh"}]}})
+            .to_string(),
+    )
+    .unwrap();
+
+    install(&store, "cursor", &folder).unwrap();
+
+    let hooks = read_json(&hooks_file);
+    assert_eq!(hooks["version"], 1);
+    assert_eq!(hooks["hooks"]["afterFileEdit"], json!([other_hook]));
+    let commands = |event: &str| -> Vec<String> {
+        hooks["hooks"][event]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hook| hook["command"].as_str().unwrap().to_string())
+            .collect()
+    };
+    assert!(commands("stop").contains(&"./notify.sh".to_string()));
+    let subagent_start = guard_commands(commands("subagentStart"));
+    let stop = guard_commands(commands("stop"));
+    assert_eq!((subagent_start.len(), stop.len()), (1, 1), "{hooks}");
+
+    let denied = run_hook(
+        &subagent_start[0],
+        &folder,
+        json!({"subagent_type": "tdd-develop", "cwd": folder}),
+    );
+    let denied: Value = serde_json::from_str(&denied).unwrap();
+    assert_eq!(denied["permission"], "deny");
+    let allowed = run_hook(&stop[0], &folder, json!({"cwd": folder}));
+    assert_eq!(serde_json::from_str::<Value>(&allowed).unwrap(), json!({}));
+}
+
+#[test]
+fn a_cursor_install_into_a_folder_with_no_hooks_file_writes_version_1() {
+    let (_store_root, store) = default_store();
+    let folder = tempfile::tempdir().unwrap();
+
+    install(&store, "cursor", folder.path()).unwrap();
+
+    let hooks = read_json(&folder.path().join(".cursor").join("hooks.json"));
+    assert_eq!(hooks["version"], 1);
+    for event in ["subagentStart", "stop"] {
+        let command = hooks["hooks"][event][0]["command"].as_str().unwrap();
+        assert!(command.contains("guard.py"), "{event}: {command}");
+    }
+}
+
+#[test]
+fn two_installs_leave_one_mcp_entry_and_one_guard_hook_of_each_event() {
+    let (_store_root, store) = default_store();
+    let folder = tempfile::tempdir().unwrap();
+
+    for target in ["claude", "claude", "cursor", "cursor"] {
+        install(&store, target, folder.path()).unwrap();
+    }
+
+    let settings = read_json(&folder.path().join(".claude").join("settings.json"));
+    assert_eq!(settings["hooks"]["PreToolUse"].as_array().unwrap().len(), 1);
+    assert_eq!(settings["hooks"]["Stop"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        guard_commands(claude_commands(&settings, "PreToolUse")).len(),
+        1
+    );
+    assert_eq!(guard_commands(claude_commands(&settings, "Stop")).len(), 1);
+    let hooks = read_json(&folder.path().join(".cursor").join("hooks.json"));
+    assert_eq!(hooks["hooks"]["subagentStart"].as_array().unwrap().len(), 1);
+    assert_eq!(hooks["hooks"]["stop"].as_array().unwrap().len(), 1);
+    for mcp_file in [".mcp.json", ".cursor/mcp.json"] {
+        let servers = read_json(&folder.path().join(mcp_file))["mcpServers"].clone();
+        assert_eq!(servers.as_object().unwrap().len(), 1, "{servers}");
+    }
+}
+
+/// The store of `default_store` with an effort and max turns on `plan`, and a default effort on the workflow.
+fn store_with_settings() -> (TempDir, Store, Workflow) {
+    let (root, store) = default_store();
+    let mut workflow = store.load_workflow("dev", "tdd").unwrap();
+    workflow.settings.default_effort = Some(model::Effort::Medium);
+    workflow.states[1].effort = Some(model::Effort::High);
+    workflow.states[1].max_turns = Some(12);
+    store.save_workflow("dev", &workflow).unwrap();
+    (root, store, workflow)
+}
+
+/// The agent states of the workflow "tdd": `plan`, and `develop` in the box `phase`.
+fn tdd_agent_states(workflow: &Workflow) -> [&State; 2] {
+    [&workflow.states[1], &workflow.states[2].children[1]]
+}
+
+#[test]
+fn the_agent_files_are_those_of_agent_file_and_a_claude_install_of_a_workflow_with_models_has_no_warning()
+ {
+    let (_store_root, store, workflow) = store_with_settings();
+    let folder = tempfile::tempdir().unwrap();
+
+    let installed = install(&store, "claude", folder.path()).unwrap();
+
+    let agents = folder.path().join(".claude").join("agents");
+    for state in tdd_agent_states(&workflow) {
+        let expected = agent_file::agent_file(&workflow, state, Client::Claude);
+        let name = format!("{}.md", agent_file::subagent(&workflow, state));
+        assert_eq!(read(&agents.join(name)), expected.text);
+    }
+    let (header, _) = front_matter(&read(&agents.join("tdd-plan.md")));
+    assert!(header.contains(&"effort: high".to_string()), "{header:?}");
+    assert!(header.contains(&"maxTurns: 12".to_string()), "{header:?}");
+    assert!(
+        header.iter().any(|line| line.starts_with("tools: ")),
+        "{header:?}"
+    );
+    assert!(installed.warnings.is_empty(), "{:?}", installed.warnings);
+}
+
+#[test]
+fn a_cursor_install_writes_the_cursor_agent_files_and_returns_their_warnings() {
+    let (_store_root, store, workflow) = store_with_settings();
+    let folder = tempfile::tempdir().unwrap();
+
+    let installed = install(&store, "cursor", folder.path()).unwrap();
+
+    let agents = folder.path().join(".cursor").join("agents");
+    let mut warnings = Vec::new();
+    for state in tdd_agent_states(&workflow) {
+        let expected = agent_file::agent_file(&workflow, state, Client::Cursor);
+        let name = format!("{}.md", agent_file::subagent(&workflow, state));
+        assert_eq!(read(&agents.join(name)), expected.text);
+        warnings.extend(expected.warnings);
+    }
+    assert!(!warnings.is_empty());
+    assert_eq!(installed.warnings, warnings);
+}
+
+#[test]
+fn a_workflow_with_no_tools_file_has_no_tools_copy() {
+    let (_store_root, store) = store_with_tdd(json!(["Read"]));
+    fs::remove_file(store.workflow_file("dev", "tdd").with_extension("py")).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+
+    let installed = install(&store, "claude", folder.path()).unwrap();
+
+    assert!(
+        !folder
+            .path()
+            .join(".metaagentic")
+            .join("tdd")
+            .join("tdd.py")
+            .exists()
+    );
+    assert_eq!(
+        as_paths(installed.files),
+        expected_files(
+            folder.path(),
+            ".claude",
+            ".mcp.json",
+            ".claude/settings.json",
+            &COPY[..6]
+        )
+    );
+}
+
+#[test]
+fn the_skill_tells_to_pass_run_to_the_python_tools_that_the_hooks_refuse_another_subagent_and_run_cancel()
+ {
+    let skill = skill_text();
+    let lower = skill.to_lowercase();
+
+    assert!(skill.contains("run_cancel(run)"), "{skill}");
+    assert!(lower.contains("hook"), "{skill}");
+    assert!(lower.contains("not the current state"), "{skill}");
+    let python_rule = skill
+        .lines()
+        .find(|line| line.contains("Python tool"))
+        .expect("a rule about the Python tools");
+    assert!(python_rule.contains("`run`"), "{python_rule}");
+    assert!(python_rule.contains("tdd_progress"), "{python_rule}");
 }

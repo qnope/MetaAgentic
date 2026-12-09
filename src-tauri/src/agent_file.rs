@@ -48,11 +48,17 @@ pub fn agent_file(workflow: &Workflow, state: &State, client: Client) -> AgentFi
             state.name, workflow.name
         ))
     );
-    let model = [state.model.as_deref(), Some(workflow.settings.default_model.as_str())]
-        .into_iter()
-        .flatten()
-        .find(|model| !model.is_empty());
-    let effort = state.effort.or(workflow.settings.default_effort).map(effort_word);
+    let model = [
+        state.model.as_deref(),
+        Some(workflow.settings.default_model.as_str()),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|model| !model.is_empty());
+    let effort = state
+        .effort
+        .or(workflow.settings.default_effort)
+        .map(effort_word);
     let mut warnings = Vec::new();
     match client {
         Client::Claude => {
@@ -66,7 +72,11 @@ pub fn agent_file(workflow: &Workflow, state: &State, client: Client) -> AgentFi
                 let _ = writeln!(header, "maxTurns: {max_turns}");
             }
             if !state.tools.is_empty() {
-                let _ = writeln!(header, "tools: {}", claude_tools(workflow, state).join(", "));
+                let _ = writeln!(
+                    header,
+                    "tools: {}",
+                    claude_tools(workflow, state).join(", ")
+                );
             }
         }
         Client::Cursor => {

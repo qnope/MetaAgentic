@@ -46,8 +46,17 @@ fn workflow(default_model: &str, default_effort: Option<Effort>, state: &State) 
     .unwrap()
 }
 
-fn build(client: Client, default_model: &str, default_effort: Option<Effort>, state: State) -> AgentFile {
-    agent_file(&workflow(default_model, default_effort, &state), &state, client)
+fn build(
+    client: Client,
+    default_model: &str,
+    default_effort: Option<Effort>,
+    state: State,
+) -> AgentFile {
+    agent_file(
+        &workflow(default_model, default_effort, &state),
+        &state,
+        client,
+    )
 }
 
 /// The lines of the front matter of an agent file.
@@ -58,7 +67,9 @@ fn front_matter(file: &AgentFile) -> Vec<String> {
 }
 
 fn has_line_starting(file: &AgentFile, prefix: &str) -> bool {
-    front_matter(file).iter().any(|line| line.starts_with(prefix))
+    front_matter(file)
+        .iter()
+        .any(|line| line.starts_with(prefix))
 }
 
 fn line(text: &str) -> String {
@@ -80,7 +91,10 @@ fn claude_writes_model_effort_max_turns_and_mapped_tools() {
     );
 
     let lines = front_matter(&file);
-    assert!(lines.contains(&line("model: claude-sonnet-5-5")), "{lines:?}");
+    assert!(
+        lines.contains(&line("model: claude-sonnet-5-5")),
+        "{lines:?}"
+    );
     assert!(lines.contains(&line("effort: high")), "{lines:?}");
     assert!(lines.contains(&line("maxTurns: 12")), "{lines:?}");
     assert!(
@@ -101,13 +115,22 @@ fn claude_writes_bash_once_for_git_and_bash() {
         state(json!({"tools": ["Git", "Bash", "Read"]})),
     );
 
-    assert!(front_matter(&file).contains(&line("tools: Bash, Read")), "{}", file.text);
+    assert!(
+        front_matter(&file).contains(&line("tools: Bash, Read")),
+        "{}",
+        file.text
+    );
 }
 
 #[test]
 fn state_without_model_or_effort_takes_the_workflow_defaults() {
     for client in [Client::Claude, Client::Cursor] {
-        let file = build(client, "claude-opus-5-5", Some(Effort::Medium), state(json!({})));
+        let file = build(
+            client,
+            "claude-opus-5-5",
+            Some(Effort::Medium),
+            state(json!({})),
+        );
         let lines = front_matter(&file);
         match client {
             Client::Claude => {
@@ -115,7 +138,10 @@ fn state_without_model_or_effort_takes_the_workflow_defaults() {
                 assert!(lines.contains(&line("effort: medium")), "{lines:?}");
             }
             Client::Cursor => {
-                assert!(lines.contains(&line("model: claude-opus-5-5[effort=medium]")), "{lines:?}");
+                assert!(
+                    lines.contains(&line("model: claude-opus-5-5[effort=medium]")),
+                    "{lines:?}"
+                );
             }
         }
     }
@@ -128,7 +154,11 @@ fn no_effort_anywhere_writes_no_effort() {
     assert!(front_matter(&claude).contains(&line("model: claude-opus-5-5")));
 
     let cursor = build(Client::Cursor, "claude-opus-5-5", None, state(json!({})));
-    assert!(front_matter(&cursor).contains(&line("model: claude-opus-5-5")), "{}", cursor.text);
+    assert!(
+        front_matter(&cursor).contains(&line("model: claude-opus-5-5")),
+        "{}",
+        cursor.text
+    );
     assert!(!cursor.text.contains('['), "{}", cursor.text);
 }
 
@@ -144,7 +174,11 @@ fn no_model_anywhere_writes_no_model_for_claude() {
 fn minimal_effort_is_written_low() {
     let minimal = json!({"model": "claude-sonnet-5-5", "effort": "minimal"});
     let claude = build(Client::Claude, "", None, state(minimal.clone()));
-    assert!(front_matter(&claude).contains(&line("effort: low")), "{}", claude.text);
+    assert!(
+        front_matter(&claude).contains(&line("effort: low")),
+        "{}",
+        claude.text
+    );
 
     let cursor = build(Client::Cursor, "", None, state(minimal));
     assert!(
@@ -159,7 +193,11 @@ fn other_efforts_are_written_as_they_are() {
     for word in ["low", "medium", "high", "max"] {
         let fields = json!({"model": "claude-sonnet-5-5", "effort": word});
         let claude = build(Client::Claude, "", None, state(fields.clone()));
-        assert!(front_matter(&claude).contains(&format!("effort: {word}")), "{}", claude.text);
+        assert!(
+            front_matter(&claude).contains(&format!("effort: {word}")),
+            "{}",
+            claude.text
+        );
 
         let cursor = build(Client::Cursor, "", None, state(fields));
         assert!(
@@ -189,7 +227,10 @@ fn cursor_carries_the_effort_in_brackets_after_the_model() {
     );
 
     let lines = front_matter(&file);
-    assert!(lines.contains(&line("model: claude-sonnet-5-5[effort=high]")), "{lines:?}");
+    assert!(
+        lines.contains(&line("model: claude-sonnet-5-5[effort=high]")),
+        "{lines:?}"
+    );
     assert!(!has_line_starting(&file, "effort:"), "{lines:?}");
     assert!(file.warnings.is_empty(), "{:?}", file.warnings);
 }
@@ -205,17 +246,35 @@ fn cursor_with_effort_and_no_model_writes_no_model_and_warns() {
 
 #[test]
 fn cursor_without_a_writing_tool_is_readonly() {
-    let file = build(Client::Cursor, "m", None, state(json!({"tools": ["Read", "tdd_progress"]})));
+    let file = build(
+        Client::Cursor,
+        "m",
+        None,
+        state(json!({"tools": ["Read", "tdd_progress"]})),
+    );
 
-    assert!(front_matter(&file).contains(&line("readonly: true")), "{}", file.text);
+    assert!(
+        front_matter(&file).contains(&line("readonly: true")),
+        "{}",
+        file.text
+    );
 }
 
 #[test]
 fn cursor_with_a_writing_tool_is_not_readonly() {
     for tool in ["Write", "Edit", "Bash", "Git"] {
-        let file = build(Client::Cursor, "m", None, state(json!({"tools": ["Read", tool]})));
+        let file = build(
+            Client::Cursor,
+            "m",
+            None,
+            state(json!({"tools": ["Read", tool]})),
+        );
 
-        assert!(!has_line_starting(&file, "readonly:"), "{tool}: {}", file.text);
+        assert!(
+            !has_line_starting(&file, "readonly:"),
+            "{tool}: {}",
+            file.text
+        );
     }
 }
 
@@ -241,18 +300,28 @@ fn cursor_warning_names_only_the_settings_it_drops() {
     let turns = build(Client::Cursor, "m", None, state(json!({"max_turns": 5})));
     assert_eq!(turns.warnings.len(), 1, "{:?}", turns.warnings);
     assert!(turns.warnings[0].contains("max_turns"));
-    assert!(!turns.warnings[0].contains("tools"), "{}", turns.warnings[0]);
+    assert!(
+        !turns.warnings[0].contains("tools"),
+        "{}",
+        turns.warnings[0]
+    );
 
     let tools = build(Client::Cursor, "m", None, state(json!({"tools": ["Read"]})));
     assert_eq!(tools.warnings.len(), 1, "{:?}", tools.warnings);
-    assert!(!tools.warnings[0].contains("max_turns"), "{}", tools.warnings[0]);
+    assert!(
+        !tools.warnings[0].contains("max_turns"),
+        "{}",
+        tools.warnings[0]
+    );
 }
 
 /// The `develop` state of the example workflow `tdd-loop.json`.
 fn example_develop() -> (Workflow, State) {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../workflows/examples/tdd-loop.json");
-    let workflow: Workflow =
-        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../workflows/examples/tdd-loop.json"
+    );
+    let workflow: Workflow = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let develop = find(&workflow.states, "develop").unwrap().clone();
     (workflow, develop)
 }
@@ -275,12 +344,20 @@ fn example_develop_for_claude_code() {
     let lines = front_matter(&file);
     assert_eq!(lines[0], "name: tdd-loop-develop");
     assert!(lines[1].starts_with("description: "), "{lines:?}");
-    assert!(lines.contains(&line("model: claude-sonnet-5-5")), "{lines:?}");
     assert!(
-        lines.contains(&line("tools: Read, Write, Edit, Bash, mcp__tdd-loop__tdd_progress")),
+        lines.contains(&line("model: claude-sonnet-5-5")),
         "{lines:?}"
     );
-    assert!(file.text.ends_with(&format!("---\n\n{}\n", develop.prompt.trim())));
+    assert!(
+        lines.contains(&line(
+            "tools: Read, Write, Edit, Bash, mcp__tdd-loop__tdd_progress"
+        )),
+        "{lines:?}"
+    );
+    assert!(
+        file.text
+            .ends_with(&format!("---\n\n{}\n", develop.prompt.trim()))
+    );
 }
 
 #[test]
@@ -291,5 +368,9 @@ fn example_develop_for_cursor() {
     assert!(!has_line_starting(&file, "tools:"), "{}", file.text);
     assert_eq!(file.warnings.len(), 1, "{:?}", file.warnings);
     assert!(file.warnings[0].contains("develop"));
-    assert!(file.warnings[0].contains("tdd_progress"), "{}", file.warnings[0]);
+    assert!(
+        file.warnings[0].contains("tdd_progress"),
+        "{}",
+        file.warnings[0]
+    );
 }
