@@ -309,6 +309,54 @@ class WebTest(unittest.TestCase):
             self.assertTrue(box["y"] - 0.5 <= middle[1] <= box["y"] + box["height"] + 0.5, (name, middle, box))
 
     # B31
+    def test_a_back_transition_goes_around_the_box_between_its_two_states(self):
+        # The remark: Research above the box Implement above Approve, and "no" from Approve back to Research.
+        workflow = {
+            "id": "big", "name": "Big", "updated": 0, "settings": {}, "messages": [],
+            "states": [
+                state("start", "initial", 165, 0, [("", "research")]),
+                state("research", x=100, y=40, transitions=[("planned", "implement")]),
+                state("implement", x=0, y=120, transitions=[("done", "approve")], children=[
+                    state("i_init", "initial", 20, 50, [("", "write_tests")]),
+                    state("write_tests", x=70, y=44, transitions=[("written", "write_code")]),
+                    state("write_code", x=300, y=44),
+                    state("i_end", "final", 300, 200),
+                ]),
+                state("approve", "human", x=100, y=480, transitions=[("no", "research"), ("yes", "end")]),
+                state("end", "final", x=100, y=600),
+            ],
+        }
+        runs, _ = self.runs_of(workflow, "blog")
+        runs.start("post")
+        top = web.snapshot(self.home)["projects"][0]["runs"][0]["states"]
+        pad = 16
+        rects = {item["id"]: (pad + item["x"], pad + item["y"], item["width"], item["height"]) for item in top}
+        edges = {edge["label"]: edge for edge in self.render()["post"]["edges"] if edge["label"]}
+        no = edges["no"]
+        numbers = [float(n) for n in re.findall(r"-?[\d.]+", no["d"])]
+        self.assertEqual(len(numbers), 6, no["d"])
+        x0, y0, cx, cy, x2, y2 = numbers
+        inside = lambda px, py, r: r[0] < px < r[0] + r[2] and r[1] < py < r[1] + r[3]
+        for i in range(1, 200):
+            t = i / 200
+            u = 1 - t
+            point = (u * u * x0 + 2 * u * t * cx + t * t * x2, u * u * y0 + 2 * u * t * cy + t * t * y2)
+            for name, rect in rects.items():
+                self.assertFalse(inside(*point, rect), (name, point))
+            for label, other in edges.items():
+                if label != "no":
+                    box = other["box"]
+                    self.assertFalse(inside(*point, (box["x"], box["y"], box["width"], box["height"])), (label, point))
+        box = no["box"]
+        middle = (0.25 * x0 + 0.5 * cx + 0.25 * x2, 0.25 * y0 + 0.5 * cy + 0.25 * y2)
+        self.assertTrue(box["x"] - 0.5 <= middle[0] <= box["x"] + box["width"] + 0.5, (middle, box))
+        self.assertTrue(box["y"] - 0.5 <= middle[1] <= box["y"] + box["height"] + 0.5, (middle, box))
+        for name, (x, y, width, height) in rects.items():
+            apart = (box["x"] + box["width"] <= x or x + width <= box["x"]
+                     or box["y"] + box["height"] <= y or y + height <= box["y"])
+            self.assertTrue(apart, (name, box))
+
+    # B31
     def test_the_page_highlights_the_current_state_and_its_boxes(self):
         self.two_projects()
         classes = {run: drawing["states"] for run, drawing in self.render().items()}

@@ -116,7 +116,8 @@ function place(states, dx, dy, depth, out) {
 }
 
 // The arrows have the geometry of the editor (src/graphLayout.ts: edgeGeom, levelEdges): from border to border,
-// bent by REVERSE_BEND px when the reverse transition exists, with the label on the middle of its own curve.
+// bent by REVERSE_BEND px when the reverse transition exists or farther around the other states of the level in its
+// way, with the label on the middle of its own curve.
 const REVERSE_BEND = 30;
 const SMALL_CHAR_WIDTH = 6.2;
 const LABEL_HEIGHT = 16;
@@ -156,22 +157,76 @@ function labelCenter(middle, normal, bent, size) {
     : { x: middle.x, y: middle.y + Math.sign(normal.y) * (size.height / 2 - LABEL_INSET) };
 }
 
+// A curve that crosses another state of its level bends farther, to the side that clears them all with the
+// smallest detour, by steps of DETOUR_STEP px, and keeps CLEARANCE px from them.
+const CLEARANCE = 8;
+const DETOUR_STEP = 8;
+const DETOUR_LIMIT = 4000;
+const SAMPLES = 40;
+
 /** The curve from shape `a` to shape `b`, bent by `bend` px to the left of its direction, and its label center. */
-function edgeGeom(a, b, bend, size) {
+function curve(a, b, bend, size) {
   const ca = center(a), cb = center(b);
   const dx = cb.x - ca.x, dy = cb.y - ca.y;
   const length = Math.hypot(dx, dy) || 1;
   const leave = clip(a, dx, dy, 0);
   const enter = clip(b, -dx, -dy, 0);
-  const cx = (leave.x + enter.x) / 2 + (-dy / length) * bend;
-  const cy = (leave.y + enter.y) / 2 + (dx / length) * bend;
-  const p0 = clip(a, cx - ca.x, cy - ca.y, 1);
-  const p2 = clip(b, cx - cb.x, cy - cb.y, 5);
-  const middle = { x: 0.25 * p0.x + 0.5 * cx + 0.25 * p2.x, y: 0.25 * p0.y + 0.5 * cy + 0.25 * p2.y };
+  const control = { x: (leave.x + enter.x) / 2 + (-dy / length) * bend,
+                    y: (leave.y + enter.y) / 2 + (dx / length) * bend };
+  const p0 = clip(a, control.x - ca.x, control.y - ca.y, 1);
+  const p2 = clip(b, control.x - cb.x, control.y - cb.y, 5);
+  const middle = { x: 0.25 * p0.x + 0.5 * control.x + 0.25 * p2.x, y: 0.25 * p0.y + 0.5 * control.y + 0.25 * p2.y };
   const normal = { x: (-dy / length) * Math.sign(bend), y: (dx / length) * Math.sign(bend) };
-  const label = labelCenter(middle, normal, bend !== 0, size);
-  const d = bend ? `M${p0.x},${p0.y} Q${cx},${cy} ${p2.x},${p2.y}` : `M${p0.x},${p0.y} L${p2.x},${p2.y}`;
-  return { d, lx: label.x, ly: label.y };
+  return { p0, control, p2, bend, label: labelCenter(middle, normal, bend !== 0, size) };
+}
+
+function grow(rect, by) {
+  return { x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by };
+}
+
+function strictlyInside(p, r) {
+  return p.x > r.x && p.x < r.x + r.width && p.y > r.y && p.y < r.y + r.height;
+}
+
+function overlap(a, b) {
+  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+/** Whether a point of the curve, its ends excluded, is inside one of the rectangles. */
+function crosses(c, rects) {
+  for (let i = 1; i < SAMPLES; i++) {
+    const t = i / SAMPLES, u = 1 - t;
+    const point = { x: u * u * c.p0.x + 2 * u * t * c.control.x + t * t * c.p2.x,
+                    y: u * u * c.p0.y + 2 * u * t * c.control.y + t * t * c.p2.y };
+    if (rects.some((rect) => strictlyInside(point, rect))) return true;
+  }
+  return false;
+}
+
+/** The curve around the `obstacles`, only to the side of `bend` when it is not 0, with its label outside every state. */
+function detour(a, b, bend, size, obstacles) {
+  const grown = obstacles.map((rect) => grow(rect, CLEARANCE));
+  const states = [...obstacles, a, b];
+  let best;
+  for (const side of bend ? [Math.sign(bend)] : [1, -1]) {
+    for (let amount = Math.max(Math.abs(bend), DETOUR_STEP); amount <= DETOUR_LIMIT; amount += DETOUR_STEP) {
+      const c = curve(a, b, side * amount, size);
+      const box = { x: c.label.x - size.width / 2, y: c.label.y - size.height / 2, ...size };
+      if (crosses(c, grown) || states.some((rect) => overlap(box, rect))) continue;
+      if (!best || amount < best.amount) best = { amount, curve: c };
+      break;
+    }
+  }
+  return best && best.curve;
+}
+
+/** The arrow from shape `a` to shape `b`, bent by `bend` px, or farther around the `obstacles` in its way. */
+function edgeGeom(a, b, bend, size, obstacles) {
+  let c = curve(a, b, bend, size);
+  if (crosses(c, obstacles)) c = detour(a, b, bend, size, obstacles) || c;
+  const { p0, control, p2 } = c;
+  const d = c.bend ? `M${p0.x},${p0.y} Q${control.x},${control.y} ${p2.x},${p2.y}` : `M${p0.x},${p0.y} L${p2.x},${p2.y}`;
+  return { d, lx: c.label.x, ly: c.label.y };
 }
 
 /** The shape of a placed state: the circle of an Initial step, else its rectangle. */
@@ -223,7 +278,10 @@ function drawGraph(run) {
       if (!to) continue;
       const reverse = to.state.transitions.some((back) => back.target === from.state.id);
       const size = labelSize(transition.event);
-      const edge = edgeGeom(shapeOf(from), shapeOf(to), reverse ? REVERSE_BEND : 0, size);
+      const obstacles = placed
+        .filter((item) => item.siblings === from.siblings && item !== from && item !== to)
+        .map((item) => item.rect);
+      const edge = edgeGeom(shapeOf(from), shapeOf(to), reverse ? REVERSE_BEND : 0, size, obstacles);
       const group = svg('g', { class: 'edge' });
       group.append(svg('path', { d: edge.d, 'marker-end': `url(#arrow-${run.key})` }));
       if (transition.event) {
