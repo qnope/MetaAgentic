@@ -611,5 +611,404 @@ class UnknownFunctionRunsTest(unittest.TestCase):
     def test_entering_a_for_each_state_on_an_unknown_function_is_an_error_and_the_run_is_unchanged(self):
         self.assert_refused_unchanged(lambda: self.runs.event("first", "develop"), "function(arguments)")
 
+
+def subworkflow_state(id, ref, foreach, transitions=()):
+    """A sub-workflow state that runs the workflow `ref` (`{workspace, workflow}`) once per item of `foreach`."""
+    result = state(id, "subworkflow", transitions, foreach=foreach)
+    result["subworkflow"] = ref
+    return result
+
+
+def parent_workflow(mode="parallel", ref=None):
+    """Initial -> Plan -> Each, a "for each" sub-workflow state on tasks("ready") running `child` -> Final; Each goes
+    to Final by `all_done` or by `next` when count() == 0."""
+    return {
+        "id": "parent", "name": "Parent", "updated": 0,
+        "settings": {"default_model": "m", "max_iterations": 10, "mode": mode},
+        "messages": [],
+        "states": [
+            state("init", "initial", [("", "plan")]),
+            state("plan", transitions=[("planned", "each")]),
+            subworkflow_state("each", ref or {"workspace": "ws", "workflow": "child"}, 'tasks("ready")',
+                              [("all_done", "final"), ("", "final", "count() == 0")]),
+            state("final", "final"),
+        ],
+    }
+
+
+def child_workflow(id="child"):
+    """Initial -> Dev -> Review -> Final; Dev goes to Review by `developed` or by `next`, Review back to Dev by
+    `rejected`."""
+    return {
+        "id": id, "name": id.title(), "updated": 0,
+        "settings": {"default_model": "m", "max_iterations": 10, "mode": "parallel"},
+        "messages": [],
+        "states": [
+            state("child_init", "initial", [("", "dev")]),
+            state("dev", transitions=[("developed", "review"), ("", "review", "count() >= 0")]),
+            state("review", transitions=[("approved", "child_final"), ("rejected", "dev")]),
+            state("child_final", "final"),
+        ],
+    }
+
+
+class ChildRunsCase(unittest.TestCase):
+    """The tool `tasks` gives the ready tasks of T1, T2 and T3 (T3 depends on T1), `count` the tasks not done; the
+    callbacks record the child runs opened and ended."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self.tmp.name)
+        self.home = self.base / "home"
+        self.project_root = self.base / "my-project"
+        self.project_root.mkdir()
+        self.tasks = {"T1": [], "T2": [], "T3": ["T1"]}
+        self.done = set()
+        self.opened = []
+        self.ended = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, name, args):
+        if name == "tasks":
+            return [{"id": task} for task, needs in self.tasks.items()
+                    if task not in self.done and all(need in self.done for need in needs)]
+        if name == "count":
+            return len(set(self.tasks) - self.done)
+        raise AssertionError(f"unexpected tool {name}")
+
+    def on_child_open(self, child):
+        self.opened.append(child["run"])
+        return f"/worktrees/{child['run'].replace('/', '-')}"
+
+    def on_child_end(self, child):
+        self.ended.append(child["run"])
+
+    def runs_on(self, workflow_file, callbacks):
+        extra = {"on_child_open": self.on_child_open, "on_child_end": self.on_child_end} if callbacks else {}
+        return Runs(workflow_file, project_root=self.project_root, home=self.home, call=self.call, **extra)
+
+    def finish_child(self, runs, task):
+        self.done.add(task)
+        runs.event(f"feat/{task}", "developed")
+        return runs.event(f"feat/{task}", "approved")
+
+
+class ChildRunsTest(ChildRunsCase):
+    """Runs of `parent` whose "for each" sub-workflow state opens one child run of `child` per ready task."""
+
+    def setUp(self):
+        super().setUp()
+        self.workspace = self.base / "ws"
+        self.workspace.mkdir()
+        self.workflow_file = self.workspace / "parent.json"
+        (self.workspace / "child.json").write_text(json.dumps(child_workflow()))
+        self.folder = self.home / "workflow-runs" / "my-project" / "parent"
+
+    def runs_of(self, mode="parallel", ref=None, callbacks=False):
+        self.workflow_file.write_text(json.dumps(parent_workflow(mode, ref)))
+        return self.runs_on(self.workflow_file, callbacks)
+
+    def planned(self, mode="parallel", callbacks=False):
+        runs = self.runs_of(mode, callbacks=callbacks)
+        runs.start("feat")
+        runs.event("feat", "planned")
+        return runs
+
+    def child_runs(self, status):
+        return [child["run"] for child in status["children"]]
+
+    def assert_refused_unchanged(self, request, *expected):
+        before = (self.folder / "feat.json").read_text()
+        with self.assertRaises(RunError) as error:
+            request()
+        for text in expected:
+            self.assertIn(text, str(error.exception))
+        self.assertEqual((self.folder / "feat.json").read_text(), before)
+
+    def message_of(self, request):
+        with self.assertRaises(RunError) as error:
+            request()
+        return str(error.exception)
+
+    # B4
+    def test_entering_a_for_each_sub_workflow_state_opens_one_child_run_per_item_at_its_first_step(self):
+        runs = self.planned()
+        parent = runs.status("feat")
+        self.assertEqual(parent["current"], "each")
+        self.assertEqual(self.child_runs(parent), ["feat/T1", "feat/T2"])
+        for task in ("T1", "T2"):
+            child = runs.status(f"feat/{task}")
+            self.assertEqual(child["current"], "dev")
+            self.assertEqual(child["workflow"], "child")
+            self.assertEqual(child["item"], {"id": task})
+            self.assertFalse(child["finished"])
+
+    # B5
+    def test_sequential_mode_opens_one_child_run_then_the_next_when_it_ends(self):
+        runs = self.planned("sequential")
+        self.assertEqual(self.child_runs(runs.status("feat")), ["feat/T1"])
+        with self.assertRaises(RunError):
+            runs.status("feat/T2")
+        self.finish_child(runs, "T1")
+        parent = runs.status("feat")
+        self.assertEqual([child["run"] for child in parent["children"] if not child["finished"]], ["feat/T2"])
+        self.assertEqual(runs.status("feat/T2")["current"], "dev")
+
+    # B6
+    def test_event_next_status_and_cancel_on_a_child_run_follow_the_sub_workflow(self):
+        runs = self.planned()
+        self.assertEqual(runs.event("feat/T1", "developed")["current"], "review")
+        self.assertEqual(runs.event("feat/T1", "rejected")["current"], "dev")
+        self.assertEqual(runs.next("feat/T1")["current"], "review")
+        status = runs.status("feat/T1")
+        self.assertEqual(status["run"], "feat/T1")
+        self.assertEqual(status["events"], ["approved", "rejected"])
+        self.assertEqual([move["state"] for move in status["history"]], ["dev", "review", "dev", "review"])
+        with self.assertRaises(RunError) as error:
+            runs.event("feat/T1", "planned")
+        self.assertIn("approved", str(error.exception))
+        cancelled = runs.cancel("feat/T2")
+        self.assertTrue(cancelled["finished"])
+        self.assertTrue(cancelled["cancelled"])
+        self.assertEqual(runs.status("feat")["current"], "each")
+
+    # B8
+    def test_a_child_reaching_final_is_finished_and_the_for_each_call_opens_only_new_items(self):
+        runs = self.planned()
+        status = self.finish_child(runs, "T1")
+        self.assertTrue(status["finished"])
+        self.assertFalse(status["cancelled"])
+        parent = runs.status("feat")
+        self.assertEqual(self.child_runs(parent), ["feat/T2", "feat/T3", "feat/T1"])
+        self.assertEqual(runs.status("feat/T3")["current"], "dev")
+        self.finish_child(runs, "T2")
+        parent = runs.status("feat")
+        self.assertEqual(sorted(self.child_runs(parent)), ["feat/T1", "feat/T2", "feat/T3"])
+
+    # B9
+    def test_event_and_next_on_the_parent_with_an_unfinished_child_are_errors_naming_it(self):
+        runs = self.planned()
+        self.finish_child(runs, "T1")
+        self.assert_refused_unchanged(lambda: runs.event("feat", "all_done"), "feat/T2", "feat/T3")
+        self.assert_refused_unchanged(lambda: runs.next("feat"), "feat/T2", "feat/T3")
+        self.assertNotIn("feat/T1", self.message_of(lambda: runs.next("feat")))
+
+    # B9, A1
+    def test_next_on_the_parent_once_every_child_is_finished_follows_the_transitions(self):
+        runs = self.planned()
+        self.finish_child(runs, "T1")
+        self.finish_child(runs, "T2")
+        self.finish_child(runs, "T3")
+        status = runs.next("feat")
+        self.assertEqual(status["current"], "final")
+        self.assertTrue(status["finished"])
+
+    # B10, A2
+    def test_status_of_the_parent_lists_its_children_open_ones_first_and_parallel(self):
+        runs = self.planned()
+        self.finish_child(runs, "T1")
+        runs.event("feat/T2", "developed")
+        parent = runs.status("feat")
+        self.assertTrue(parent["parallel"])
+        self.assertEqual(parent["children"], [
+            {"run": "feat/T2", "item": {"id": "T2"}, "current": "review", "finished": False, "cancelled": False,
+             "worktree": None},
+            {"run": "feat/T3", "item": {"id": "T3"}, "current": "dev", "finished": False, "cancelled": False,
+             "worktree": None},
+            {"run": "feat/T1", "item": {"id": "T1"}, "current": "child_final", "finished": True, "cancelled": False,
+             "worktree": None},
+        ])
+
+    def test_status_of_the_parent_in_sequential_mode_is_not_parallel(self):
+        self.assertFalse(self.planned("sequential").status("feat")["parallel"])
+
+    # B11, A2
+    def test_cancel_of_the_parent_cancels_it_and_every_unfinished_child(self):
+        runs = self.planned()
+        self.finish_child(runs, "T1")
+        status = runs.cancel("feat")
+        self.assertTrue(status["cancelled"])
+        for task, cancelled in (("T1", False), ("T2", True), ("T3", True)):
+            child = runs.status(f"feat/{task}")
+            self.assertTrue(child["finished"])
+            self.assertEqual(child["cancelled"], cancelled)
+        self.assertEqual({child["run"]: child["cancelled"] for child in status["children"]},
+                         {"feat/T1": False, "feat/T2": True, "feat/T3": True})
+
+    # B14
+    def test_the_sub_workflow_is_found_next_to_the_parent_file(self):
+        (self.workspace / "beside.json").write_text(json.dumps(child_workflow("beside")))
+        runs = self.runs_of(ref={"workspace": "no-such-folder", "workflow": "beside"})
+        runs.start("feat")
+        runs.event("feat", "planned")
+        self.assertEqual(runs.status("feat/T1")["workflow"], "beside")
+        self.assertEqual(runs.event("feat/T1", "developed")["current"], "review")
+
+    def test_the_sub_workflow_is_found_in_the_folder_of_its_workspace(self):
+        other = self.base / "other"
+        other.mkdir()
+        (other / "elsewhere.json").write_text(json.dumps(child_workflow("elsewhere")))
+        runs = self.runs_of(ref={"workspace": "other", "workflow": "elsewhere"})
+        runs.start("feat")
+        runs.event("feat", "planned")
+        self.assertEqual(runs.status("feat/T1")["workflow"], "elsewhere")
+        self.assertEqual(runs.event("feat/T1", "developed")["current"], "review")
+
+    def test_a_missing_sub_workflow_is_an_error_at_start_naming_it(self):
+        runs = self.runs_of(ref={"workspace": "other", "workflow": "ghost"})
+        with self.assertRaises(RunError) as error:
+            runs.start("feat")
+        self.assertIn("ghost", str(error.exception))
+        self.assertFalse((self.folder / "feat.json").exists())
+
+    # T5 hooks
+    def test_on_child_open_gives_the_worktree_and_on_child_end_is_called_at_the_final_step(self):
+        runs = self.planned(callbacks=True)
+        self.assertEqual(self.opened, ["feat/T1", "feat/T2"])
+        self.assertEqual(self.ended, [])
+        self.assertEqual(runs.status("feat/T1")["worktree"], "/worktrees/feat-T1")
+        self.finish_child(runs, "T1")
+        self.assertEqual(self.ended, ["feat/T1"])
+        self.assertEqual(self.opened, ["feat/T1", "feat/T2", "feat/T3"])
+        worktrees = {child["run"]: child["worktree"] for child in runs.status("feat")["children"]}
+        self.assertEqual(worktrees["feat/T3"], "/worktrees/feat-T3")
+
+
+def box_workflow(foreach='tasks("ready")'):
+    """Initial -> Plan -> tasks_box, a box with Initial -> Dev -> Review -> Final that runs once per item of
+    `foreach` -> Final; the box goes to Final by `all_done` or by `next` when count() == 0."""
+    box = state("tasks_box", transitions=[("all_done", "final"), ("", "final", "count() == 0")], children=[
+        state("box_init", "initial", [("", "dev")]),
+        state("dev", transitions=[("developed", "review"), ("", "review", "count() >= 0")]),
+        state("review", transitions=[("approved", "box_final"), ("rejected", "dev")]),
+        state("box_final", "final"),
+    ], foreach=foreach)
+    return {
+        "id": "boxed", "name": "Boxed", "updated": 0,
+        "settings": {"default_model": "m", "max_iterations": 10, "mode": "parallel"},
+        "messages": [],
+        "states": [
+            state("init", "initial", [("", "plan")]),
+            state("plan", transitions=[("planned", "tasks_box")]),
+            box,
+            state("final", "final"),
+        ],
+    }
+
+
+class BoxChildRunsTest(ChildRunsCase):
+    """Runs of `boxed` whose box `tasks_box` opens one child run of the level inside it per ready task."""
+
+    def setUp(self):
+        super().setUp()
+        self.workflow_file = self.base / "boxed.json"
+        self.folder = self.home / "workflow-runs" / "my-project" / "boxed"
+
+    def planned(self, foreach='tasks("ready")', callbacks=False):
+        self.workflow_file.write_text(json.dumps(box_workflow(foreach)))
+        runs = self.runs_on(self.workflow_file, callbacks)
+        runs.start("feat")
+        runs.event("feat", "planned")
+        return runs
+
+    # B24, A1
+    def test_entering_a_box_with_foreach_opens_one_child_run_per_item_at_the_first_step_inside_it(self):
+        runs = self.planned()
+        parent = runs.status("feat")
+        self.assertEqual(parent["current"], "tasks_box")
+        self.assertEqual([child["run"] for child in parent["children"]], ["feat/T1", "feat/T2"])
+        for task in ("T1", "T2"):
+            child = runs.status(f"feat/{task}")
+            self.assertEqual(child["current"], "dev")
+            self.assertEqual(child["parent"], "feat")
+            self.assertEqual(child["item"], {"id": task})
+            self.assertFalse(child["finished"])
+
+    # B24 (B6, B8)
+    def test_event_on_a_box_child_follows_the_level_inside_and_its_final_ends_it_and_calls_the_foreach_again(self):
+        runs = self.planned()
+        self.assertEqual(runs.event("feat/T1", "developed")["current"], "review")
+        self.assertEqual(runs.event("feat/T1", "rejected")["current"], "dev")
+        self.assertEqual(runs.next("feat/T1")["current"], "review")
+        self.assertEqual(runs.status("feat/T1")["events"], ["approved", "rejected"])
+        self.done.add("T1")
+        status = runs.event("feat/T1", "approved")
+        self.assertEqual(status["current"], "box_final")
+        self.assertTrue(status["finished"])
+        self.assertFalse(status["cancelled"])
+        parent = runs.status("feat")
+        self.assertEqual(parent["current"], "tasks_box")
+        self.assertEqual([child["run"] for child in parent["children"]], ["feat/T2", "feat/T3", "feat/T1"])
+        self.assertEqual(runs.status("feat/T3")["current"], "dev")
+
+    # B24
+    def test_an_event_of_the_box_itself_sent_to_a_child_run_is_an_error_and_the_child_is_unchanged(self):
+        runs = self.planned()
+        before = (self.folder / "feat" / "T1.json").read_text()
+        with self.assertRaises(RunError) as error:
+            runs.event("feat/T1", "all_done")
+        self.assertIn("developed", str(error.exception))
+        self.assertEqual((self.folder / "feat" / "T1.json").read_text(), before)
+        self.assertNotIn("all_done", runs.status("feat/T1")["events"])
+
+    # B24 (B9), A1
+    def test_the_parent_leaves_the_box_only_once_every_child_is_finished(self):
+        runs = self.planned()
+        self.finish_child(runs, "T1")
+        with self.assertRaises(RunError) as error:
+            runs.next("feat")
+        self.assertIn("feat/T2", str(error.exception))
+        self.finish_child(runs, "T2")
+        self.finish_child(runs, "T3")
+        status = runs.next("feat")
+        self.assertEqual(status["current"], "final")
+        self.assertTrue(status["finished"])
+
+    # B24 (B10)
+    def test_status_of_the_parent_on_the_box_lists_its_children_open_ones_first_and_parallel(self):
+        runs = self.planned()
+        self.finish_child(runs, "T1")
+        runs.event("feat/T2", "developed")
+        parent = runs.status("feat")
+        self.assertTrue(parent["parallel"])
+        self.assertEqual(parent["children"], [
+            {"run": "feat/T2", "item": {"id": "T2"}, "current": "review", "finished": False, "cancelled": False,
+             "worktree": None},
+            {"run": "feat/T3", "item": {"id": "T3"}, "current": "dev", "finished": False, "cancelled": False,
+             "worktree": None},
+            {"run": "feat/T1", "item": {"id": "T1"}, "current": "box_final", "finished": True, "cancelled": False,
+             "worktree": None},
+        ])
+
+    # B24 (B11)
+    def test_cancel_of_the_parent_on_the_box_cancels_every_unfinished_child(self):
+        runs = self.planned()
+        self.finish_child(runs, "T1")
+        status = runs.cancel("feat")
+        self.assertTrue(status["cancelled"])
+        self.assertEqual({child["run"]: child["cancelled"] for child in status["children"]},
+                         {"feat/T1": False, "feat/T2": True, "feat/T3": True})
+
+    # B24 (B12, B13)
+    def test_on_child_open_gives_the_worktree_of_a_box_child_and_on_child_end_is_called_at_the_box_final(self):
+        runs = self.planned(callbacks=True)
+        self.assertEqual(self.opened, ["feat/T1", "feat/T2"])
+        self.assertEqual(runs.status("feat/T1")["worktree"], "/worktrees/feat-T1")
+        self.finish_child(runs, "T1")
+        self.assertEqual(self.ended, ["feat/T1"])
+        self.assertEqual(self.opened, ["feat/T1", "feat/T2", "feat/T3"])
+
+    def test_a_box_with_no_foreach_is_entered_as_before(self):
+        runs = self.planned(foreach=None)
+        status = runs.status("feat")
+        self.assertEqual(status["current"], "dev")
+        self.assertEqual(status["boxes"], ["tasks_box"])
+        self.assertIsNone(status["children"])
+        self.assertEqual(runs.event("feat", "all_done")["current"], "final")
+
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,22 @@
 // The SVG of one level of a workflow graph: its arrows, its nodes, and its boxes with their own level inside.
 import type { MouseEvent } from 'react';
-import { BOX_HEADER, INITIAL_SIZE, NH, NW, fitText, innerCount, isBox, levelEdges, shortName, stateSize, type Edge } from '../graphLayout';
+import {
+  BOX_HEADER,
+  INITIAL_SIZE,
+  NH,
+  NW,
+  STACK_DEPTH,
+  STACK_SHIFT,
+  fitText,
+  foreachBadge,
+  innerCount,
+  isBox,
+  levelEdges,
+  shortName,
+  stateSize,
+  type Badge,
+  type Edge,
+} from '../graphLayout';
 import { KINDS } from '../kinds';
 import type { Selection, State, WorkflowRef } from '../types';
 import type { DragOffset } from './useGraphDrag';
@@ -32,6 +48,35 @@ function subtitle(state: State, context: GraphContext): string {
   if (state.kind === 'agent' || state.kind === 'tool') return state.model ?? label;
   if (state.kind === 'subworkflow') return state.subworkflow ? context.workflowLabel(state.subworkflow) : label;
   return label;
+}
+
+/**
+ * The text under the name of a node: the id of the sub-workflow of a stack, short enough to be read whole, else its
+ * subtitle.
+ */
+function nodeSubtitle(state: State, badge: Badge | null, context: GraphContext): string {
+  return badge && state.subworkflow ? state.subworkflow.workflow : subtitle(state, context);
+}
+
+/** The cards (of a node) or frames (of a box) drawn behind the front one of a stack, each shifted down and right. */
+function StackBehind(props: { className: string; width: number; height: number; rx: number; stroke?: string }) {
+  return (
+    <>
+      {STACK_DEPTH.map((depth) => (
+        <rect key={depth} x={depth * STACK_SHIFT} y={depth * STACK_SHIFT} {...props} />
+      ))}
+    </>
+  );
+}
+
+/** The badge `∥ for each <call>` right of a stack, with `· worktree` when each child run has its own git worktree. */
+function ForEachBadge({ badge, color }: { badge: Badge; color: string }) {
+  return (
+    <text className="badge foreach" x={badge.x} y={badge.baseline} fill={color} fontSize={10}>
+      ∥ for each {badge.call}
+      {badge.worktree && <tspan className="worktree" fill="#9aa2b4"> · worktree</tspan>}
+    </text>
+  );
 }
 
 function translate(state: State): string {
@@ -142,16 +187,19 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
   const kind = KINDS[state.kind];
   const collapsed = state.children.length > 0;
   const lines = collapsed ? COLLAPSED_LINES : NODE_LINES;
-  const sub = subtitle(state, context);
+  const badge = foreachBadge(state);
+  const full = subtitle(state, context);
+  const sub = nodeSubtitle(state, badge, context);
   return (
     <g
-      className={stateClass('node', state, context)}
+      className={stateClass(badge ? 'node stacked' : 'node', state, context)}
       data-id={state.id}
       transform={translate(state)}
       {...stateHandlers(state, context)}
       onDoubleClick={() => state.subworkflow && context.onOpen(state.subworkflow)}
     >
-      <title>{`${state.name}\n${sub}`}</title>
+      <title>{badge ? `${state.name}\n${full}\n∥ for each ${badge.call}` : `${state.name}\n${full}`}</title>
+      {badge && <StackBehind className="card" width={NW} height={NH} rx={10} />}
       <rect className="body" width={NW} height={NH} rx={10} />
       {state.kind === 'final' && (
         <rect x={4} y={4} width={NW - 8} height={NH - 8} rx={7} fill="none" stroke={FINAL_BORDER} strokeWidth={1.2} />
@@ -173,6 +221,7 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
           </text>
         </>
       )}
+      {badge && <ForEachBadge badge={badge} color={kind.color} />}
     </g>
   );
 }
@@ -181,8 +230,15 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
 function Box({ state, context }: { state: State; context: GraphContext }) {
   const kind = KINDS[state.kind];
   const { width, height } = stateSize(state);
+  const badge = foreachBadge(state);
   return (
-    <g className={stateClass('box', state, context)} data-id={state.id} transform={translate(state)}>
+    <g className={stateClass(badge ? 'box stacked' : 'box', state, context)} data-id={state.id} transform={translate(state)}>
+      {badge && (
+        <>
+          <StackBehind className="frame-back" width={width} height={height} rx={12} stroke={kind.color} />
+          <rect className="frame-under" width={width} height={height} rx={12} />
+        </>
+      )}
       <rect className="frame" width={width} height={height} rx={12} fill={`${kind.color}0f`} stroke={kind.color} strokeWidth={1.5} />
       <g className="box-h" {...stateHandlers(state, context)}>
         <rect className="head" width={width} height={BOX_HEADER} rx={12} fill={`${kind.color}22`} />
@@ -196,6 +252,7 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
           </tspan>
         </text>
       </g>
+      {badge && <ForEachBadge badge={badge} color={kind.color} />}
       <Level states={state.children} context={context} />
     </g>
   );

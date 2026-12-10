@@ -1,6 +1,7 @@
 """Tests of server.py: the MCP server of a workflow, over stdio."""
 import asyncio
 import json
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -30,6 +31,16 @@ WORKFLOW = {
         state("final", "final"),
     ],
 }
+
+
+DEV_STATES = [
+    state("init", "initial", [("", "dev")]),
+    state("dev", transitions=[("done", "final")]),
+    state("final", "final"),
+]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(SERVER.parent))
+BOX_CHILD_RUNS = hasattr(__import__("runs"), "_box_workflow")  # The child runs of a box come with T4.
 
 
 class ServerTest(unittest.TestCase):
@@ -71,8 +82,9 @@ class ServerTest(unittest.TestCase):
     def write_tools(self, source):
         (self.workspace / "flow.py").write_text(textwrap.dedent(source), encoding="utf-8")
 
-    def write_workflow(self, states):
-        self.workflow_file.write_text(json.dumps({**WORKFLOW, "states": states}), encoding="utf-8")
+    def write_workflow(self, states, settings=None):
+        self.workflow_file.write_text(json.dumps({**WORKFLOW, "states": states, "settings": settings or {}}),
+                                      encoding="utf-8")
 
     def test_no_tools_file_lists_only_the_progress_tools(self):
         self.assertEqual(self.tool_names(), PROGRESS_TOOLS)
@@ -337,6 +349,243 @@ class ServerTest(unittest.TestCase):
         status = json.loads(result.content[0].text)
         self.assertTrue(status["finished"])
         self.assertTrue(status["cancelled"])
+
+
+    # Child runs of a "for each" sub-workflow state
+
+    def child_workflows(self, child_states, worktree=False, tools=None, items=("T1",), settings=None):
+        """The workflow flow: init -> each (for each `items()`, sub-workflow `task`) -> final; `task` has
+        `child_states`."""
+        self.write_tools(tools or f'''
+            def items():
+                return {list(items)!r}
+        ''')
+        each = state("each", "subworkflow", [("", "final")], foreach="items()")
+        each["subworkflow"] = {"workspace": "workspace", "workflow": "task"}
+        each["worktree"] = worktree
+        self.write_workflow([state("init", "initial", [("", "each")]), each, state("final", "final")],
+                            settings=settings)
+        self.write_task(child_states)
+
+    def write_task(self, child_states):
+        (self.workspace / "task.json").write_text(json.dumps({**WORKFLOW, "id": "task", "states": child_states}),
+                                                  encoding="utf-8")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.project), *args], check=True, capture_output=True,
+                              text=True).stdout
+
+    def branches(self):
+        return self.git("branch", "--format=%(refname:short)").split()
+
+    def git_project(self):
+        self.git("init", "-q")
+        self.git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-q", "--allow-empty",
+                 "-m", "a")
+        return self.branches
+
+    def worktree_folder(self, child):
+        return self.project.resolve() / ".worktrees" / child.replace("/", "-")
+
+    # B7
+    def test_condition_of_a_child_run_calls_the_tool_with_the_state_file_of_the_root_run(self):
+        self.child_workflows([
+            state("init", "initial", [("", "dev")]),
+            state("dev", transitions=[("", "final", f"seen() == {self.tools_file_of('feat')!r}")]),
+            state("final", "final"),
+        ], tools='''
+            def items():
+                return ["T1"]
+
+            def seen(state_file):
+                return state_file
+        ''')
+        result = self.call_after_start("run_next", {"run": "feat/T1"}, run="feat")
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertTrue(json.loads(result.content[0].text)["finished"])
+
+    def test_status_set_in_a_child_run_is_seen_by_the_root_run(self):
+        self.child_workflows([
+            state("init", "initial", [("", "dev")]),
+            state("dev", transitions=[("done", "final")], tools=["tasks"]),
+            state("final", "final"),
+        ], tools='''
+            import json
+            from pathlib import Path
+
+            def items():
+                return ["T1"]
+
+            def tasks(command: str, state_file):
+                path = Path(state_file)
+                statuses = json.loads(path.read_text()) if path.is_file() else {}
+                if command.startswith("status "):
+                    _, task, status = command.split()
+                    statuses[task] = status
+                    path.write_text(json.dumps(statuses))
+                return statuses
+        ''')
+
+        async def body(session):
+            await session.call_tool("run_start", {"run": "feat"})
+            set_in_child = await session.call_tool("tasks", {"command": "status T1 done", "run": "feat/T1"})
+            seen_by_root = await session.call_tool("tasks", {"command": "ready", "run": "feat"})
+            return set_in_child, seen_by_root
+        set_in_child, seen_by_root = self.session(body)
+        self.assertFalse(set_in_child.is_error, set_in_child.content[0].text)
+        self.assertEqual(json.loads(seen_by_root.content[0].text), {"T1": "done"})
+
+    def test_tools_file_of_the_sub_workflow_adds_its_tools(self):
+        self.child_workflows([
+            state("init", "initial", [("", "dev")]),
+            state("dev", transitions=[("", "final", "checked() == 1")]),
+            state("final", "final"),
+        ])
+        (self.workspace / "task.py").write_text("def checked():\n    return 1\n", encoding="utf-8")
+        self.assertIn("checked", self.tool_names())
+        result = self.call_after_start("run_next", {"run": "feat/T1"}, run="feat")
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertTrue(json.loads(result.content[0].text)["finished"])
+
+    # B12, B13
+    def test_worktree_of_a_child_run_is_opened_shown_and_removed_at_its_final_step(self):
+        branches = self.git_project()
+        self.child_workflows(DEV_STATES, worktree=True)
+        folder = self.project.resolve() / ".worktrees" / "feat-T1"
+
+        async def body(session):
+            await session.call_tool("run_start", {"run": "feat"})
+            opened = await session.call_tool("run_status", {"run": "feat"})
+            exists = folder.is_dir()
+            ended = await session.call_tool("run_event", {"run": "feat/T1", "event": "done"})
+            return opened, exists, ended
+        opened, exists, ended = self.session(body)
+        self.assertFalse(opened.is_error, opened.content[0].text)
+        self.assertEqual(json.loads(opened.content[0].text)["children"][0]["worktree"], str(folder))
+        self.assertTrue(exists)
+        self.assertFalse(ended.is_error, ended.content[0].text)
+        self.assertFalse(folder.exists())
+        self.assertIn("feat/T1", branches())
+
+    def test_worktree_in_a_project_that_is_not_a_git_repository_is_an_error_and_no_run_is_saved(self):
+        self.child_workflows(DEV_STATES, worktree=True)
+        result = self.call_after_start("run_status", {"run": "feat"}, run="feat")
+        self.assertTrue(result.is_error)
+        runs = self.home / "workflow-runs" / "project" / "flow"
+        self.assertFalse((runs / "feat.json").exists())
+        self.assertFalse((runs / "feat").exists())
+
+    def test_worktree_false_opens_the_child_run_without_git(self):
+        self.child_workflows(DEV_STATES, worktree=False)
+        result = self.call_after_start("run_status", {"run": "feat"}, run="feat")
+        self.assertFalse(result.is_error, result.content[0].text)
+        self.assertEqual(json.loads(result.content[0].text)["children"][0]["worktree"], None)
+        self.assertFalse((self.project / ".worktrees").exists())
+    def test_worktree_that_cannot_be_removed_is_kept_with_a_warning_and_the_next_child_run_opens(self):
+        self.git_project()
+        self.child_workflows(DEV_STATES, worktree=True, items=("T1", "T2"), settings={"mode": "sequential"})
+        folder = self.worktree_folder("feat/T1")
+
+        async def body(session):
+            await session.call_tool("run_start", {"run": "feat"})
+            (folder / "untracked.txt").write_text("work", encoding="utf-8")
+            ended = await session.call_tool("run_event", {"run": "feat/T1", "event": "done"})
+            child = await session.call_tool("run_status", {"run": "feat/T1"})
+            parent = await session.call_tool("run_status", {"run": "feat"})
+            return ended, child, parent
+        ended, child, parent = self.session(body)
+        self.assertFalse(ended.is_error, ended.content[0].text)
+        self.assertTrue(json.loads(ended.content[0].text)["finished"])
+        self.assertIn(str(folder), json.loads(ended.content[0].text)["warning"])
+        self.assertIn(str(folder), json.loads(child.content[0].text)["warning"])
+        self.assertTrue((folder / "untracked.txt").is_file())
+        children = {each["run"]: each for each in json.loads(parent.content[0].text)["children"]}
+        self.assertEqual(children["feat/T2"]["worktree"], str(self.worktree_folder("feat/T2")))
+
+    def test_failed_worktree_of_a_later_item_removes_the_child_runs_and_worktrees_opened_before_it(self):
+        self.git_project()
+        self.git("branch", "feat/T2")
+        self.child_workflows(DEV_STATES, worktree=True, items=("T1", "T2"))
+
+        async def body(session):
+            failed = await session.call_tool("run_start", {"run": "feat"})
+            left = {"worktree": self.worktree_folder("feat/T1").exists(), "branches": self.branches()}
+            self.git("branch", "-D", "feat/T2")
+            retried = await session.call_tool("run_start", {"run": "feat"})
+            return failed, left, retried
+        failed, left, retried = self.session(body)
+        self.assertTrue(failed.is_error)
+        self.assertFalse(left["worktree"])
+        self.assertNotIn("feat/T1", left["branches"])
+        self.assertFalse(retried.is_error, retried.content[0].text)
+        worktrees = [each["worktree"] for each in json.loads(retried.content[0].text)["children"]]
+        self.assertEqual(worktrees, [str(self.worktree_folder("feat/T1")), str(self.worktree_folder("feat/T2"))])
+
+    def test_failed_worktree_leaves_no_run_file(self):
+        self.git_project()
+        self.git("branch", "feat/T2")
+        self.child_workflows(DEV_STATES, worktree=True, items=("T1", "T2"))
+        result = self.call_after_start("run_status", {"run": "feat"}, run="feat")
+        self.assertTrue(result.is_error)
+        runs = self.home / "workflow-runs" / "project" / "flow"
+        self.assertFalse((runs / "feat.json").exists())
+        self.assertFalse((runs / "feat").exists())
+
+    def two_foreach_states(self, first, second):
+        """The workflow flow: init -> first (for each `first_items()` = A) -> next -> second (for each
+        `second_items()` = B) -> final."""
+        self.write_tools('''
+            def first_items():
+                return ["A"]
+
+            def second_items():
+                return ["B"]
+        ''')
+        first.update(id="first", foreach="first_items()",
+                     transitions=[{"event": "next", "target": "second", "cond": ""}])
+        second.update(id="second", foreach="second_items()",
+                      transitions=[{"event": "next", "target": "final", "cond": ""}])
+        self.write_workflow([state("init", "initial", [("", "first")]), first, second, state("final", "final")])
+
+    def worktrees_of_the_two_foreach_states(self):
+        """The worktrees of the child run feat/A of the first state and feat/B of the second one."""
+        async def body(session):
+            await session.call_tool("run_start", {"run": "feat"})
+            first = await session.call_tool("run_status", {"run": "feat/A"})
+            await session.call_tool("run_event", {"run": "feat/A", "event": "done"})
+            await session.call_tool("run_event", {"run": "feat", "event": "next"})
+            second = await session.call_tool("run_status", {"run": "feat/B"})
+            return first, second
+        first, second = self.session(body)
+        self.assertFalse(first.is_error, first.content[0].text)
+        self.assertFalse(second.is_error, second.content[0].text)
+        return json.loads(first.content[0].text)["worktree"], json.loads(second.content[0].text)["worktree"]
+
+    def test_two_foreach_states_of_one_sub_workflow_follow_each_their_own_worktree_flag(self):
+        self.git_project()
+        self.write_task(DEV_STATES)
+
+        def each(worktree):
+            sub = state("each", "subworkflow")
+            sub.update(subworkflow={"workspace": "workspace", "workflow": "task"}, worktree=worktree)
+            return sub
+        self.two_foreach_states(each(False), each(True))
+        self.assertEqual(self.worktrees_of_the_two_foreach_states(), (None, str(self.worktree_folder("feat/B"))))
+
+    @unittest.skipUnless(BOX_CHILD_RUNS, "runs.py of this branch opens no child run of a box (T4)")
+    def test_two_foreach_boxes_follow_each_their_own_worktree_flag(self):
+        self.git_project()
+
+        def box(worktree, prefix):
+            each = state("box")
+            each.update(worktree=worktree, children=[
+                state(f"{prefix}_init", "initial", [("", f"{prefix}_dev")]),
+                state(f"{prefix}_dev", transitions=[("done", f"{prefix}_final")]),
+                state(f"{prefix}_final", "final"),
+            ])
+            return each
+        self.two_foreach_states(box(False, "a"), box(True, "b"))
+        self.assertEqual(self.worktrees_of_the_two_foreach_states(), (None, str(self.worktree_folder("feat/B"))))
 
 
 if __name__ == "__main__":

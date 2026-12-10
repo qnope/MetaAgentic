@@ -347,5 +347,6 @@ pub(crate) fn step(id: String, name: &str, kind: StateKind, position: Position) 
         children: vec![],
         collapsed: false,
         foreach: None,
+        worktree: false,
     }
 }

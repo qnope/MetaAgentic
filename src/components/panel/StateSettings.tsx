@@ -1,5 +1,7 @@
 // The settings of a selected state other than an Initial step: name, kind, parent, the model fields of
-// agent and tool states (with their effort and allowed tools), the "For each" call of an agent state, the workflow of a sub-workflow state, the outgoing transitions and "Delete state".
+// agent and tool states (with their effort and allowed tools), the "For each" call of an agent state, a sub-workflow state
+// or a box, with "One git worktree per run" for the last two, the workflow of a sub-workflow state, the outgoing
+// transitions and "Delete state".
 import { useState } from 'react';
 import { KINDS } from '../../kinds';
 import { parentOf, siblingsOf } from '../../tree';
@@ -54,6 +56,8 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
   const { invalid } = tools;
   const badClass = (field: string) => (invalid(field) ? 'bad' : undefined);
   const hasModel = state.kind === 'agent' || state.kind === 'tool';
+  // A sub-workflow state or a box opens one child run per item of its "for each" call, each maybe in a worktree.
+  const runsChildren = state.kind === 'subworkflow' || state.children.length > 0;
 
   function saveNumber(field: string, text: string, isValid: (value: number) => boolean) {
     const value = Number(text);
@@ -162,7 +166,7 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
         </>
       )}
 
-      {state.kind === 'agent' && (
+      {(state.kind === 'agent' || runsChildren) && (
         <>
           <label htmlFor="f-foreach">For each</label>
           <Field error={tools.error('foreach')}>
@@ -173,6 +177,22 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
               onSave={(call) => update('foreach', call.trim() || null)}
               invalid={invalid('foreach')}
               onRestore={() => tools.clearError('foreach')}
+            />
+          </Field>
+        </>
+      )}
+
+      {runsChildren && (
+        <>
+          <label htmlFor="f-worktree">One git worktree per run</label>
+          <Field error={tools.error('worktree')}>
+            <input
+              id="f-worktree"
+              type="checkbox"
+              className={badClass('worktree')}
+              checked={state.worktree ?? false}
+              disabled={!state.foreach}
+              onChange={(event) => update('worktree', event.target.checked)}
             />
           </Field>
         </>

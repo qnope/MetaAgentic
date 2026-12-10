@@ -30,6 +30,7 @@ fn step(id: &str, name: &str, kind: StateKind, x: f64, y: f64) -> State {
         children: vec![],
         collapsed: false,
         foreach: None,
+        worktree: false,
     }
 }
 

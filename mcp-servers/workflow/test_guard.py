@@ -28,7 +28,7 @@ def workflow():
     """Initial -> plan -> approve (human) -> work (a box: Initial -> develop -> review) -> Final."""
     return {"id": WORKFLOW_ID, "name": "TDD loop", "states": [
         state("start", "initial", [("", "plan")]),
-        state("plan", transitions=[("planned", "approve")]),
+        state("plan", transitions=[("planned", "approve"), ("split", "tasks")]),
         state("approve", "human", [("approved", "work")]),
         state("work", transitions=[("done", "end")], children=[
             state("work_init", "initial", [("", "develop")]),
@@ -36,6 +36,32 @@ def workflow():
             state("review"),
         ]),
         state("end", "final"),
+        subworkflow_state("tasks"),
+        {**state("tasks_box", transitions=[("boxed", "end")], children=[
+            state("box_init", "initial", [("", "box_dev")]),
+            state("box_dev", transitions=[("developed", "box_review")]),
+            state("box_review", transitions=[("approved", "box_end")]),
+            state("box_end", "final"),
+        ]), "foreach": 'tasks("ready")'},
+    ]}
+
+
+SUBWORKFLOW_ID = "dev-review-task"
+
+
+def subworkflow_state(id):
+    """A "for each" sub-workflow state that runs `dev-review-task` once per ready task."""
+    return {**state(id, "subworkflow", [("tasks_done", "end")]), "foreach": 'tasks("ready")',
+            "subworkflow": {"workspace": "examples", "workflow": SUBWORKFLOW_ID}}
+
+
+def subworkflow():
+    """Initial -> dev -> review -> Final."""
+    return {"id": SUBWORKFLOW_ID, "name": "Dev review task", "states": [
+        state("sub_start", "initial", [("", "dev")]),
+        state("dev", transitions=[("developed", "review")]),
+        state("review", transitions=[("approved", "sub_end"), ("rejected", "dev")]),
+        state("sub_end", "final"),
     ]}
 
 
@@ -49,6 +75,8 @@ class GuardTest(unittest.TestCase):
         self.project.mkdir()
         self.workflow_file = self.root / f"{WORKFLOW_ID}.json"
         self.workflow_file.write_text(json.dumps(workflow()), encoding="utf-8")
+        self.subworkflow_file = self.root / f"{SUBWORKFLOW_ID}.json"
+        self.subworkflow_file.write_text(json.dumps(subworkflow()), encoding="utf-8")
         self.runs = self.home / "workflow-runs" / "my-project" / WORKFLOW_ID
 
     def add_run(self, run, current, finished=False, branches=None, project="my-project"):
@@ -57,6 +85,21 @@ class GuardTest(unittest.TestCase):
         (folder / f"{run}.json").write_text(json.dumps({
             "run": run, "project": project, "workflow": WORKFLOW_ID, "current": current,
             "finished": finished, "branches": branches, "history": []}), encoding="utf-8")
+
+    def add_child(self, parent, item, current, finished=False, workflow_id=SUBWORKFLOW_ID):
+        """A child run `<parent>/<item>` of the sub-workflow `workflow_id` (the workflow itself for a box), stored
+        as runs.py does: `<parent>/<item>.json` next to the file of the parent, which lists it in its children."""
+        run = f"{parent}/{item}"
+        workflow_file = self.workflow_file if workflow_id == WORKFLOW_ID else self.subworkflow_file
+        (self.runs / parent).mkdir(parents=True, exist_ok=True)
+        (self.runs / parent / f"{item}.json").write_text(json.dumps({
+            "run": run, "parent": parent, "item": item, "project": "my-project", "workflow": workflow_id,
+            "workflow_file": str(workflow_file), "current": current, "finished": finished, "cancelled": False,
+            "branches": None, "children": None, "worktree": None, "history": []}), encoding="utf-8")
+        parent_file = self.runs / f"{parent}.json"
+        data = json.loads(parent_file.read_text(encoding="utf-8"))
+        data["children"] = (data.get("children") or []) + [{"run": run, "item": item}]
+        parent_file.write_text(json.dumps(data), encoding="utf-8")
 
     def hook(self, client, event, hook_input):
         hook_input = {"cwd": str(self.project), **hook_input}
@@ -220,6 +263,78 @@ class GuardTest(unittest.TestCase):
 
     def test_cursor_stop_with_no_unfinished_run_gives_an_empty_object(self):
         self.add_run("feature-a", "end", finished=True)
+        self.assertEqual(self.cursor_stop(), {})
+
+    # B15: child runs of a "for each" sub-workflow state or box
+
+    def test_subagent_of_the_state_of_an_unfinished_child_run_is_allowed(self):
+        self.add_run("feat", "tasks")
+        self.add_child("feat", "T1", "dev")
+        self.assert_allowed(self.claude_agent("dev-review-task-dev"))
+        self.assertEqual(self.cursor_agent("dev-review-task-dev"), {"permission": "allow"})
+
+    def test_subagent_of_a_state_of_the_subworkflow_with_no_child_on_it_is_denied_with_the_child_runs(self):
+        self.add_run("feat", "tasks")
+        self.add_child("feat", "T1", "dev")
+        self.add_child("feat", "T2", "review", finished=True)
+        reason = self.deny_reason(self.claude_agent("dev-review-task-review"))
+        self.assertIn('run "feat/T1" is on "dev"', reason)
+        self.assertNotIn("feat/T2", reason)
+        message = self.cursor_agent("dev-review-task-review")
+        self.assertEqual(message["permission"], "deny")
+        self.assertIn('run "feat/T1" is on "dev"', message["user_message"])
+
+    def test_subagent_of_a_state_of_a_child_is_allowed_beside_other_children(self):
+        self.add_run("feat", "tasks")
+        self.add_child("feat", "T1", "dev")
+        self.add_child("feat", "T2", "review")
+        self.assert_allowed(self.claude_agent("dev-review-task-review"))
+        self.assert_allowed(self.claude_agent("dev-review-task-dev"))
+
+    def test_subagent_of_the_subworkflow_with_no_child_run_is_denied(self):
+        self.add_run("feat", "plan")
+        self.assertIn('"plan"', self.deny_reason(self.claude_agent("dev-review-task-dev")))
+
+    def test_subagent_of_a_state_inside_a_box_is_allowed_when_a_child_of_the_box_is_on_it(self):
+        self.add_run("feat", "tasks_box")
+        self.add_child("feat", "T1", "box_dev", workflow_id=WORKFLOW_ID)
+        self.assert_allowed(self.claude_agent("tdd-loop-box_dev"))
+        reason = self.deny_reason(self.claude_agent("tdd-loop-box_review"))
+        self.assertIn('run "feat/T1" is on "box_dev"', reason)
+
+    def test_child_runs_opened_by_the_server_are_guarded(self):
+        runs = Runs(self.workflow_file, project_root=self.project, home=self.home, call=lambda function, args: ["T1"])
+        runs.start("feat")
+        runs.event("feat", "split")
+        self.assert_allowed(self.claude_agent("dev-review-task-dev"))
+        self.assertIn('run "feat/T1" is on "dev"', self.deny_reason(self.claude_agent("dev-review-task-review")))
+        self.assertIn('run_event("feat/T1", "developed")', self.claude_stop()["reason"])
+
+    # B16
+
+    def test_stop_with_an_unfinished_child_run_blocks_with_the_child_its_state_and_the_next_call(self):
+        self.add_run("feat", "tasks")
+        self.add_child("feat", "T1", "dev")
+        self.add_child("feat", "T2", "review", finished=True)
+        reason = self.claude_stop()["reason"]
+        self.assertIn('run "feat/T1" is on "dev"', reason)
+        self.assertIn('run_event("feat/T1", "developed")', reason)
+        self.assertNotIn("feat/T2", reason)
+        self.assertNotIn('run_event("feat", "tasks_done")', reason)
+        self.assertIn('run_event("feat/T1", "developed")', self.cursor_stop()["followup_message"])
+
+    def test_stop_with_a_child_of_a_box_names_the_events_inside_the_box_only(self):
+        self.add_run("feat", "tasks_box")
+        self.add_child("feat", "T1", "box_dev", workflow_id=WORKFLOW_ID)
+        reason = self.claude_stop()["reason"]
+        self.assertIn('run "feat/T1" is on "box_dev"', reason)
+        self.assertIn('run_event("feat/T1", "developed")', reason)
+        self.assertNotIn("boxed", reason)
+
+    def test_stop_is_allowed_when_every_child_and_the_parent_are_finished(self):
+        self.add_run("feat", "end", finished=True)
+        self.add_child("feat", "T1", "sub_end", finished=True)
+        self.assertIsNone(self.claude_stop())
         self.assertEqual(self.cursor_stop(), {})
 
     # Command line

@@ -347,3 +347,90 @@ describe('levelEdges around a sibling in the way (B31)', () => {
     expect(middle.x).toBeCloseTo((start.x + end.x) / 2, 0);
   });
 });
+
+describe('levelEdges of transitions between the same two states', () => {
+  const labelBox = (edge: Edge): Box => ({ x: edge.lx - edge.lw / 2, y: edge.ly - edge.lh / 2, width: edge.lw, height: edge.lh });
+  const overlap = (a: Box, b: Box) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  /** The distance from the label to its own curve: 0 when the curve touches it. */
+  const toCurve = (edge: Edge) => Math.min(...along(edge.d, 200).map((point) => toBorder(point, labelBox(edge))));
+
+  function expectDistinct(edges: Edge[]) {
+    for (const [i, edge] of edges.entries()) {
+      expect(toCurve(edge)).toBeLessThan(1);
+      for (const other of edges.slice(i + 1)) {
+        expect(edge.d).not.toBe(other.d);
+        expect([edge.lx, edge.ly]).not.toEqual([other.lx, other.ly]);
+        expect(overlap(labelBox(edge), labelBox(other))).toBe(false);
+      }
+    }
+  }
+
+  it('draws two transitions from Tasks to Done as two curves, each label visible on its own curve', () => {
+    // The remark: Tasks -> Done "done" and "stuck", drawn on top of each other.
+    const level = [
+      state('tasks', 'subworkflow', 240, 300, [
+        to('done', 'done', 'tasks("count --not-done") == 0'),
+        to('done', 'stuck', 'tasks("count --not-done") > 0'),
+      ]),
+      state('done', 'final', 240, 440),
+    ];
+    expectDistinct(levelEdges(level));
+  });
+
+  it('draws two transitions from Review to Dev apart from each other and from the reverse Dev -> Review', () => {
+    // The remark: Review -> Dev "approved" and "rejected", only "rejected" visible.
+    const level = [
+      state('dev', 'agent', 240, 160, [to('review', 'developed')]),
+      state('review', 'agent', 440, 300, [to('dev', 'approved'), to('dev', 'rejected')]),
+    ];
+    const edges = levelEdges(level);
+    expect(edges).toHaveLength(3);
+    expectDistinct(edges);
+  });
+
+  it('keeps the labels of Review -> Dev approved, rejected and Dev -> Review apart, whatever the distance between the states', () => {
+    // The remark: in a tight box after "Arrange", "rejected" covers "approved".
+    for (const gap of [0, 10, 30, 50, 80, 150, 300]) {
+      const below = [
+        state('dev', 'agent', 32, 104, [to('review', 'developed')]),
+        state('review', 'agent', 24, 104 + NH + gap, [to('dev', 'approved'), to('dev', 'rejected')]),
+      ];
+      const beside = [
+        state('dev', 'agent', 32, 104, [to('review', 'developed')]),
+        state('review', 'agent', 32 + NW + gap, 110, [to('dev', 'approved'), to('dev', 'rejected')]),
+      ];
+      expectDistinct(levelEdges(below));
+      expectDistinct(levelEdges(beside));
+    }
+  });
+
+  it('keeps apart the labels of three transitions between two close states', () => {
+    const level = [
+      state('a', 'agent', 0, 0, [to('b', 'first'), to('b', 'second'), to('b', 'third')]),
+      state('b', 'agent', 0, NH + 20),
+    ];
+    expectDistinct(levelEdges(level));
+  });
+});
+
+describe('stateSize of a box with the arrows of its children', () => {
+  // The remark: the box "Tasks box" after "Arrange", the label "merged" of Dev -> End on its border.
+  const box = state('tasks-box', 'agent', 20, 194, [], [
+    state('initial-2', 'initial', 97, 34, [to('dev')]),
+    state('dev', 'agent', 32, 104, [to('review', 'developed'), to('end-2', 'merged')]),
+    state('end-2', 'final', 49, 312),
+    state('review', 'agent', 24, 208, [to('dev', 'approved'), to('dev', 'rejected')]),
+  ]);
+
+  it('holds every label and every arrow of its children inside its frame, under its header', () => {
+    const size = stateSize(box);
+    const frame = { x: 0, y: BOX_HEADER, width: size.width, height: size.height - BOX_HEADER };
+    const within = (r: Box) => r.x >= frame.x && r.y >= frame.y && r.x + r.width <= frame.width && r.y + r.height <= size.height;
+    const edges = levelEdges(box.children);
+    for (const edge of edges.filter((e) => e.label)) {
+      expect(within({ x: edge.lx - edge.lw / 2, y: edge.ly - edge.lh / 2, width: edge.lw, height: edge.lh })).toBe(true);
+    }
+    for (const edge of edges) for (const p of along(edge.d)) expect(within({ ...p, width: 0, height: 0 })).toBe(true);
+  });
+});

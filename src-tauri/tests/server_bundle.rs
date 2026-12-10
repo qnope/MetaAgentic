@@ -6,12 +6,13 @@ use metaagentic_lib::server_bundle;
 use model::Store;
 use tools::workspace_tools;
 
-const SCRIPTS: [&str; 5] = [
+const SCRIPTS: [&str; 6] = [
     "server.py",
     "runs.py",
     "conditions.py",
     "pytools.py",
     "guard.py",
+    "worktrees.py",
 ];
 
 /// The text of a script of `mcp-servers/workflow/` in the repository, read at test time.

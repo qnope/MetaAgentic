@@ -1,6 +1,8 @@
 /* The styles of `prototype/workflow-editor.html` (same colors and sizes), with the window filling the screen,
    plus the elements the prototype does not have: boxes, context menu, rename input, view toggle, banners. */
 * { box-sizing: border-box; }
+/* Dark native controls (scroll bars, drop-down lists) in every webview, WebKitGTK included. */
+:root { color-scheme: dark; }
 html, body, #root { height: 100%; }
 body { margin: 0; background: #0b0d12; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #d7dbe4; }
 .app { height: 100%; overflow: hidden; background: #12151c; display: flex; flex-direction: column; }
@@ -90,8 +92,15 @@ body { margin: 0; background: #0b0d12; font: 13px/1.45 -apple-system, BlinkMacSy
 .field { display: flex; flex-direction: column; gap: 3px; }
 .err { color: #ff7a7a; font-size: 12px; min-height: 0; }
 input[type=text], input[type=number], select, textarea.prompt { background: #151924; border: 1px solid #2a303d; color: #e6e9f0; border-radius: 6px; padding: 6px 8px; font: inherit; width: 100%; }
+/* The native look of a select draws a light field in WebKitGTK, over the colors above: drawn by hand, with its arrow. */
+select {
+  appearance: none; -webkit-appearance: none; padding-right: 26px; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a92a5' stroke-width='1.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 9px center;
+}
+option { background: #151924; color: #e6e9f0; }
 input:focus, select:focus, textarea.prompt:focus { outline: none; border-color: #5b7cfa; }
-.pick select { width: 200px; padding: 4px 6px; }
+.pick select { width: 200px; padding: 4px 26px 4px 6px; }
 textarea.prompt { height: 100%; min-height: 210px; resize: none; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.55; }
 .tools { display: flex; flex-wrap: wrap; gap: 6px 14px; padding-top: 5px; }
 .tools label { color: #c3c9d6; padding: 0; display: flex; gap: 5px; align-items: center; }
@@ -126,13 +135,20 @@ pre.scxml .tag { color: #7aa2ff; } pre.scxml .attr { color: #e0b45a; } pre.scxml
 .box .box-h:hover .head { filter: brightness(1.25); }
 .node .toggle:hover, .box .toggle:hover { fill: #fff; }
 
+/* Stacks: a sub-workflow state or a box whose "for each" call opens several child runs at the same time. */
+.node.stacked rect.card { fill: #1a1f2b; stroke: #343b4c; stroke-width: 1.5; }
+.box.stacked rect.frame-back { fill: #12151c; stroke-width: 1; stroke-opacity: .6; }
+/* Opaque under the translucent front frame, so that the frames behind it do not show through. */
+.box.stacked rect.frame-under { fill: #12151c; }
+text.badge.foreach { font-weight: 600; pointer-events: none; }
+
 /* Banners: the tool errors of the sidebar, the graph and the panel. */
 .side .banner { margin: 0 8px 8px; font-size: 12px; }
 /* Out of the scrolling graph, so that it stays in view whatever the scroll. */
 .graph-view { flex: 1; position: relative; min-height: 0; display: flex; flex-direction: column; }
 .graph-view > .banner { position: absolute; top: 10px; left: 12px; right: 12px; z-index: 1; margin: 0; }
 .err:empty { display: none; }
-input.bad, select.bad, textarea.bad { border-color: #ff6b6b; background: #2a1719; }
+input.bad, select.bad, textarea.bad { border-color: #ff6b6b; background-color: #2a1719; }
 
 /* Context menu of the sidebar ("Rename" / "Delete"). */
 .menu { z-index: 10; min-width: 130px; padding: 4px; display: flex; flex-direction: column; background: #1a1e28; border: 1px solid #2f3647; border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.5); }

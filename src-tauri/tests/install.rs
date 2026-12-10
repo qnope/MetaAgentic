@@ -180,12 +180,13 @@ fn expected_files(
     sorted(files)
 }
 
-const COPY: [&str; 7] = [
+const COPY: [&str; 8] = [
     "server.py",
     "runs.py",
     "conditions.py",
     "pytools.py",
     "guard.py",
+    "worktrees.py",
     "tdd.json",
     "tdd.py",
 ];
@@ -868,7 +869,7 @@ fn a_workflow_with_no_tools_file_has_no_tools_copy() {
             ".claude",
             ".mcp.json",
             ".claude/settings.json",
-            &COPY[..6]
+            &COPY[..7]
         )
     );
 }
@@ -888,4 +889,405 @@ fn the_skill_tells_to_pass_run_to_the_python_tools_that_the_hooks_refuse_another
         .expect("a rule about the Python tools");
     assert!(python_rule.contains("`run`"), "{python_rule}");
     assert!(python_rule.contains("tdd_progress"), "{python_rule}");
+}
+
+const TASKS_READY: &str = r#"tasks("ready")"#;
+
+/// The states of the sub-workflow "dev-review-task": `dev` (agent with `tasks`) then `review` (agent with
+/// `tasks` and `note`, the function of its own tools file), then `done`.
+fn dev_review_states() -> Vec<State> {
+    serde_json::from_value(json!([
+        state("initial", "initial", json!({"transitions": [transition("", "dev", "")]})),
+        state("dev", "agent", json!({
+            "prompt": "Develop the task in its worktree.",
+            "tools": ["Bash", "tasks"],
+            "transitions": [transition("developed", "review", "")],
+        })),
+        state("review", "agent", json!({
+            "prompt": "Review the task.",
+            "tools": ["Read", "tasks", "note"],
+            "transitions": [transition("approved", "done", ""), transition("rejected", "dev", "")],
+        })),
+        state("done", "final", json!({})),
+    ]))
+    .unwrap()
+}
+
+/// The states of "plan-dev-review": `planify` (agent with `tasks`), then `work`, then `end`.
+fn plan_dev_review_states(work: Value) -> Vec<State> {
+    serde_json::from_value(json!([
+        state(
+            "initial",
+            "initial",
+            json!({"transitions": [transition("", "planify", "")]})
+        ),
+        state(
+            "planify",
+            "agent",
+            json!({
+                "prompt": "Plan the tasks.",
+                "tools": ["tasks"],
+                "transitions": [transition("planned", "work", "")],
+            })
+        ),
+        work,
+        state("end", "final", json!({})),
+    ]))
+    .unwrap()
+}
+
+/// The sub-workflow state `work` that runs "dev-review-task", with the extra fields `fields`.
+fn work_state(fields: Value) -> Value {
+    let mut work = state(
+        "work",
+        "subworkflow",
+        json!({
+            "subworkflow": {"workspace": "dev", "workflow": "dev-review-task"},
+            "transitions": [transition("finished", "end", "")],
+        }),
+    );
+    for (key, value) in fields.as_object().unwrap() {
+        work[key] = value.clone();
+    }
+    work
+}
+
+/// A store with the workspace "dev", the workflow "plan-dev-review" (tools file with `tasks`) whose states are
+/// `plan_dev_review_states(work)`, and its sub-workflow "dev-review-task" (tools file with `note`).
+fn store_with_plan_dev_review(work: Value) -> (TempDir, Store) {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    workspace_tools::create_workspace(&store, "Dev").unwrap();
+    for (name, id, states, tools) in [
+        (
+            "Dev review task",
+            "dev-review-task",
+            dev_review_states(),
+            "def note(text):\n    return text\n",
+        ),
+        (
+            "Plan dev review",
+            "plan-dev-review",
+            plan_dev_review_states(work.clone()),
+            "def tasks(command, run=None):\n    return []\n",
+        ),
+    ] {
+        workflow_tools::create_workflow(&store, "dev", name).unwrap();
+        let workflow = Workflow {
+            states,
+            ..store.load_workflow("dev", id).unwrap()
+        };
+        store.save_workflow("dev", &workflow).unwrap();
+        python_tools::write_python_tools(&store, "dev", id, tools).unwrap();
+    }
+    (root, store)
+}
+
+fn parallel_store(worktree: bool) -> (TempDir, Store) {
+    store_with_plan_dev_review(work_state(
+        json!({"foreach": TASKS_READY, "worktree": worktree}),
+    ))
+}
+
+fn install_plan_dev_review(store: &Store, target: &str, folder: &Path) -> Installed {
+    install::install_workflow(store, "dev", "plan-dev-review", target, folder).unwrap()
+}
+
+fn plan_dev_review_skill(store: &Store, folder: &Path) -> String {
+    install_plan_dev_review(store, "claude", folder);
+    read(
+        &folder
+            .join(".claude")
+            .join("skills")
+            .join("plan-dev-review")
+            .join("SKILL.md"),
+    )
+}
+
+/// The files of an install of "plan-dev-review" for `client`; `copy` and `agents` the extra file names of the
+/// copy and of the agents folder.
+fn plan_dev_review_files(
+    folder: &Path,
+    client: &str,
+    mcp_file: &str,
+    hooks_file: &str,
+    copy: &[&str],
+    agents: &[&str],
+) -> Vec<PathBuf> {
+    let base = folder.canonicalize().unwrap();
+    let mut files = vec![
+        base.join(client)
+            .join("skills")
+            .join("plan-dev-review")
+            .join("SKILL.md"),
+        base.join(mcp_file),
+        base.join(hooks_file),
+    ];
+    files.extend(
+        agents
+            .iter()
+            .map(|name| base.join(client).join("agents").join(name)),
+    );
+    files.extend(
+        COPY[..6]
+            .iter()
+            .chain(copy)
+            .map(|name| base.join(".metaagentic").join("plan-dev-review").join(name)),
+    );
+    sorted(files)
+}
+
+const PARALLEL_COPY: [&str; 4] = [
+    "plan-dev-review.json",
+    "plan-dev-review.py",
+    "dev-review-task.json",
+    "dev-review-task.py",
+];
+
+const PARALLEL_AGENTS: [&str; 3] = [
+    "plan-dev-review-planify.md",
+    "dev-review-task-dev.md",
+    "dev-review-task-review.md",
+];
+
+#[test]
+fn a_claude_install_copies_the_for_each_sub_workflow_and_its_tools_file_next_to_the_workflow_copy()
+{
+    let (_root, store) = parallel_store(true);
+    let folder = tempfile::tempdir().unwrap();
+
+    let installed = install_plan_dev_review(&store, "claude", folder.path());
+
+    assert_eq!(
+        as_paths(installed.files),
+        plan_dev_review_files(
+            folder.path(),
+            ".claude",
+            ".mcp.json",
+            ".claude/settings.json",
+            &PARALLEL_COPY,
+            &PARALLEL_AGENTS
+        )
+    );
+    let copy = folder.path().join(".metaagentic").join("plan-dev-review");
+    for name in ["dev-review-task.json", "dev-review-task.py"] {
+        let source = store.workspace_folder("dev").join(name);
+        assert_eq!(read(&copy.join(name)), read(&source), "{name}");
+    }
+}
+
+#[test]
+fn a_cursor_install_writes_the_same_sub_workflow_files_under_cursor() {
+    let (_root, store) = parallel_store(false);
+    let folder = tempfile::tempdir().unwrap();
+
+    let installed = install_plan_dev_review(&store, "cursor", folder.path());
+
+    assert_eq!(
+        as_paths(installed.files),
+        plan_dev_review_files(
+            folder.path(),
+            ".cursor",
+            ".cursor/mcp.json",
+            ".cursor/hooks.json",
+            &PARALLEL_COPY,
+            &PARALLEL_AGENTS
+        )
+    );
+}
+
+#[test]
+fn a_sub_workflow_with_no_tools_file_is_copied_without_one() {
+    let (_root, store) = parallel_store(false);
+    fs::remove_file(store.workspace_folder("dev").join("dev-review-task.py")).unwrap();
+    let mut sub = store.load_workflow("dev", "dev-review-task").unwrap();
+    sub.states[2].tools = vec!["Read".to_string(), "tasks".to_string()];
+    store.save_workflow("dev", &sub).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+
+    let installed = install_plan_dev_review(&store, "claude", folder.path());
+
+    assert_eq!(
+        as_paths(installed.files),
+        plan_dev_review_files(
+            folder.path(),
+            ".claude",
+            ".mcp.json",
+            ".claude/settings.json",
+            &PARALLEL_COPY[..3],
+            &PARALLEL_AGENTS
+        )
+    );
+}
+
+#[test]
+fn the_agent_files_of_the_sub_workflow_are_named_after_it_and_call_the_tools_of_the_parent_server()
+{
+    let (_root, store) = parallel_store(true);
+    let folder = tempfile::tempdir().unwrap();
+
+    install_plan_dev_review(&store, "claude", folder.path());
+
+    let agents = folder.path().join(".claude").join("agents");
+    let (header, body) = front_matter(&read(&agents.join("dev-review-task-dev.md")));
+    assert!(
+        header.contains(&"name: dev-review-task-dev".to_string()),
+        "{header:?}"
+    );
+    assert!(
+        header.contains(&"tools: Bash, mcp__plan-dev-review__tasks".to_string()),
+        "{header:?}"
+    );
+    assert_eq!(body, "Develop the task in its worktree.");
+    let (header, _) = front_matter(&read(&agents.join("dev-review-task-review.md")));
+    assert!(
+        header.contains(
+            &"tools: Read, mcp__plan-dev-review__tasks, mcp__plan-dev-review__note".to_string()
+        ),
+        "{header:?}"
+    );
+}
+
+#[test]
+fn an_unknown_tool_of_a_sub_workflow_state_is_an_error_and_writes_nothing() {
+    let (_root, store) = parallel_store(false);
+    let mut sub = store.load_workflow("dev", "dev-review-task").unwrap();
+    sub.states[1].tools.push("deploy".to_string());
+    store.save_workflow("dev", &sub).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+
+    let error =
+        install::install_workflow(&store, "dev", "plan-dev-review", "claude", folder.path())
+            .unwrap_err();
+
+    assert!(error.contains("deploy"), "{error}");
+    assert!(error.contains("dev"), "{error}");
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+}
+
+/// Checks that `block` (lowercase) tells that N runs run at the same time, one per item, all their subagents in
+/// one single message, each with its run name `<run>/<item>`, ending by itself at its Final step.
+fn assert_parallel_text(block: &str) {
+    for words in [
+        "at the same time",
+        "one per item",
+        "one single message",
+        "`<run>/<item>`",
+        "final step",
+    ] {
+        assert!(block.contains(words), "{words}: {block}");
+    }
+    assert!(block.contains(&TASKS_READY.to_lowercase()), "{block}");
+}
+
+#[test]
+fn the_skill_tells_that_a_for_each_sub_workflow_state_runs_its_runs_at_the_same_time() {
+    let (_root, store) = parallel_store(false);
+    let folder = tempfile::tempdir().unwrap();
+
+    let skill = plan_dev_review_skill(&store, folder.path());
+
+    let work = block_of(&skill, "`work` (").join("\n").to_lowercase();
+    assert_parallel_text(&work);
+    assert!(work.contains("`dev-review-task`"), "{work}");
+    assert!(!work.contains("worktree"), "{work}");
+}
+
+#[test]
+fn the_skill_of_a_for_each_sub_workflow_state_with_a_worktree_names_the_folder_of_run_status() {
+    let (_root, store) = parallel_store(true);
+    let folder = tempfile::tempdir().unwrap();
+
+    let skill = plan_dev_review_skill(&store, folder.path());
+
+    let work = block_of(&skill, "`work` (").join("\n").to_lowercase();
+    assert_parallel_text(&work);
+    assert!(work.contains("worktree"), "{work}");
+    assert!(work.contains("folder"), "{work}");
+    assert!(work.contains("run_status"), "{work}");
+}
+
+#[test]
+fn the_skill_tells_that_a_for_each_box_runs_its_runs_at_the_same_time() {
+    let (_root, store) = store_with_plan_dev_review(state(
+        "work",
+        "human",
+        json!({
+            "foreach": TASKS_READY,
+            "transitions": [transition("finished", "end", "")],
+            "children": [
+                state("work-initial", "initial", json!({"transitions": [transition("", "build", "")]})),
+                state("build", "agent", json!({
+                    "prompt": "Build the task.",
+                    "tools": ["tasks"],
+                    "transitions": [transition("built", "work-end", "")],
+                })),
+                state("work-end", "final", json!({})),
+            ],
+        }),
+    ));
+    let folder = tempfile::tempdir().unwrap();
+
+    let skill = plan_dev_review_skill(&store, folder.path());
+
+    let work = block_of(&skill, "`work` (").join("\n").to_lowercase();
+    assert_parallel_text(&work);
+    assert!(
+        skill.contains("plan-dev-review-build"),
+        "the states of the box are listed: {skill}"
+    );
+    assert!(!skill.contains("dev-review-task"), "{skill}");
+}
+
+#[test]
+fn the_skill_has_a_section_per_sub_workflow_listing_its_states() {
+    let (_root, store) = parallel_store(false);
+    let folder = tempfile::tempdir().unwrap();
+
+    let skill = plan_dev_review_skill(&store, folder.path());
+
+    let section = skill
+        .split("\n## ")
+        .find(|section| section.starts_with("Sub-workflow") && section.contains("dev-review-task"))
+        .unwrap_or_else(|| panic!("no section of the sub-workflow: {skill}"));
+    let dev = block_of(section, "`dev` (").join("\n");
+    assert!(dev.contains("`dev-review-task-dev`"), "{dev}");
+    assert!(dev.contains("developed"), "{dev}");
+    let review = block_of(section, "`review` (").join("\n");
+    assert!(review.contains("`dev-review-task-review`"), "{review}");
+    assert!(review.contains("rejected"), "{review}");
+    assert!(section.contains("`done` ("), "{section}");
+}
+
+#[test]
+fn a_sub_workflow_state_with_no_for_each_is_installed_as_before() {
+    let (_root, store) = store_with_plan_dev_review(work_state(json!({})));
+    let folder = tempfile::tempdir().unwrap();
+
+    let installed = install_plan_dev_review(&store, "claude", folder.path());
+
+    assert_eq!(
+        as_paths(installed.files),
+        plan_dev_review_files(
+            folder.path(),
+            ".claude",
+            ".mcp.json",
+            ".claude/settings.json",
+            &PARALLEL_COPY[..2],
+            &PARALLEL_AGENTS[..1]
+        )
+    );
+    let skill = read(
+        &folder
+            .path()
+            .join(".claude")
+            .join("skills")
+            .join("plan-dev-review")
+            .join("SKILL.md"),
+    );
+    assert!(skill.contains("run that workflow"), "{skill}");
+    let lower = skill.to_lowercase();
+    assert!(!lower.contains("at the same time"), "{skill}");
+    assert!(!lower.contains("<run>/<item>"), "{skill}");
+    assert!(!skill.contains("dev-review-task"), "{skill}");
 }
