@@ -4,16 +4,21 @@
 Start it from the project root: `python3 mcp-servers/workflow/server.py <path of the workflow JSON file>`.
 Tools: `run_start`, `run_event`, `run_status`, `run_next`, `run_branch_done` and `run_cancel` (the runs of the
 workflow, see runs.py), then one tool per public function of the tools file of the workflow,
-`<workflow file minus .json>.py` (see pytools.py). The conditions and the "for each" calls of the runs call these
-Python tools.
+`<workflow file minus .json>.py`, and of the tools file of each sub-workflow it runs (see pytools.py). The
+conditions and the "for each" calls of the runs, child runs included, call these Python tools.
 
 A Python tool with a parameter `state_file` keeps one state per run: the client passes `run`, and the function gets
 `state_file` = `<runs folder>/<project>/<workflow id>/<run>.tools.json`; the conditions and the "for each" calls made
-while moving a run get the state file of that run. Such a tool is refused while the current state of the run does
-not declare it in its `tools` and another state does.
+while moving a run get the state file of that run. A child run `<run>/<item>` shares the state file of its root
+run `<run>`. Such a tool is refused while the current state of the run does not declare it in its `tools` and another
+state of the workflow of the run (the sub-workflow of a child run) does.
+
+The child runs of a "for each" state with `worktree: true` each get a git worktree of the project (see
+worktrees.py), opened with the child run and removed at its Final step (see WorktreeRuns).
 Needs the official SDK: `pip install "mcp>=2"`.
 """
 import json
+import os
 import sys
 from contextvars import ContextVar
 
@@ -26,7 +31,8 @@ import mcp_types as types  # noqa: E402
 from mcp.server.lowlevel import Server  # noqa: E402
 from mcp.server.stdio import stdio_server  # noqa: E402
 
-from pytools import PyTool, ToolCallError, call_tool, load_tools  # noqa: E402
+import worktrees  # noqa: E402
+from pytools import PyTool, ToolCallError, call_tool, load_tools, state_file  # noqa: E402
 from runs import RunError, Runs, runs_folder  # noqa: E402
 
 RUN = {"type": "string", "description": "The name of the run."}
@@ -76,27 +82,117 @@ def progress_tools(runs):
     ]
 
 
+def walk(states):
+    """The states, boxes and their children included."""
+    for state in states:
+        yield state
+        yield from walk(state.get("children") or [])
+
+
 def declaring_states(states, tool):
     """The ids of the states, boxes and their children included, whose `tools` declare `tool`."""
-    ids = []
-    for state in states:
-        if tool in (state.get("tools") or []):
-            ids.append(state["id"])
-        ids += declaring_states(state.get("children") or [], tool)
-    return ids
+    return [state["id"] for state in walk(states) if tool in (state.get("tools") or [])]
+
+
+def foreach_states(states):
+    """The states with a `foreach`, boxes and their children included."""
+    return [state for state in walk(states) if state.get("foreach")]
+
+
+def subworkflow_file(runs, state):
+    """The resolved file of the sub-workflow run by the "for each" state `state`; None for a box or a missing file
+    (run_start names it)."""
+    if state.get("kind") != "subworkflow" or not state.get("subworkflow"):
+        return None
+    try:
+        return runs._subworkflow(state)[0].resolve()
+    except RunError:
+        return None
+
+
+def subworkflow_files(runs, states):
+    """The files of the sub-workflows run by the "for each" sub-workflow states `states`."""
+    return [file for file in (subworkflow_file(runs, state) for state in foreach_states(states)) if file]
+
+
+class WorktreeRuns(Runs):
+    """The runs of the workflow, whose child runs get a git worktree of the project at `project_root` when their
+    "for each" state has `worktree: true`.
+
+    Opening the child runs of a state is all or nothing: when a worktree cannot be added, the child runs and the
+    worktrees already opened by the same opening are removed, and the parent is not saved. A worktree that cannot be
+    removed at the Final step of its child run is kept, with a `warning` in the status of the child run.
+    """
+
+    def __init__(self, workflow_file, project_root):
+        super().__init__(workflow_file, on_child_open=self._add_worktree, on_child_end=self._remove_worktree)
+        self.project_root = project_root
+        self._opening = None  # The "for each" state whose child runs are being opened, and their worktrees.
+
+    def _open_new_children(self, workflow, data, state):
+        outer = self._opening
+        self._opening = {"state": state, "worktrees": []}
+        known = len(data["children"])
+        try:
+            super()._open_new_children(workflow, data, state)
+        except Exception:
+            self._undo_opening(data["children"][known:], self._opening["worktrees"])
+            raise
+        finally:
+            self._opening = outer
+
+    def _add_worktree(self, child):
+        """The worktree of a new child run, when the "for each" state being opened asks for one."""
+        if not self._opening["state"].get("worktree"):
+            return None
+        try:
+            path = worktrees.add(self.project_root, child["run"])
+        except worktrees.WorktreeError as error:
+            raise RunError(str(error)) from error
+        self._opening["worktrees"].append((child["run"], path))
+        return path
+
+    def _undo_opening(self, children, added):
+        """Removes the files of the child runs `children` and the worktrees and branches `added`."""
+        for run, path in added:
+            try:
+                worktrees.discard(self.project_root, run, path)
+            except worktrees.WorktreeError:
+                pass  # The error that undoes the opening is the one to report.
+        for child in children:
+            file = self._path(child["run"])
+            file.unlink(missing_ok=True)
+            if not any(file.parent.iterdir()):
+                file.parent.rmdir()
+
+    def _remove_worktree(self, child):
+        """Removes the worktree of a child run at its Final step, its branch kept; else keeps it with a warning."""
+        if not child.get("worktree"):
+            return
+        try:
+            worktrees.remove(self.project_root, child["worktree"])
+        except worktrees.WorktreeError as error:
+            child["warning"] = f"{error}; the worktree is kept"
+            self._save(self._path(child["run"]), child)
+
+    def _status(self, workflow, data):
+        status = super()._status(workflow, data)
+        if data.get("warning"):
+            status["warning"] = data["warning"]
+        return status
 
 
 def build_server(workflow_file):
     workflow_file = Path(workflow_file)
-    python_tools = {tool.name: tool for tool in load_tools(workflow_file.with_suffix(".py"))}
+    project_root = os.getcwd()
     moving_run = ContextVar("moving_run", default=None)  # The run of the client call: its conditions use its state.
 
     def workflow():
         return json.loads(workflow_file.read_text(encoding="utf-8"))
 
-    def state_file(run):
-        """The state file of the Python tools in the run `run`."""
-        return str(runs_folder(runs.home) / runs.project / workflow()["id"] / f"{run}.tools.json")
+    def run_state_file(run):
+        """The state file of the Python tools in the run `run`: that of its root run."""
+        return state_file(runs_folder(runs.home) / runs.project / workflow()["id"], run)
 
     def call_python_tool(function, args):
         """The value of the Python tool `function` called with `args`: the conditions and "for each" calls."""
@@ -104,7 +200,7 @@ def build_server(workflow_file):
             raise ToolCallError(f'unknown Python tool "{function}"')
         tool = python_tools[function]
         if tool.per_run:
-            return tool.fn(*args, state_file=state_file(moving_run.get()))
+            return tool.fn(*args, state_file=run_state_file(moving_run.get()))
         return tool.fn(*args)
 
     def per_run_arguments(tool, arguments):
@@ -115,16 +211,23 @@ def build_server(workflow_file):
         if not run:
             raise ToolCallError(f'the tool "{tool.name}" needs the name of the run in "run"')
         try:
-            current = runs.status(run)["current"]
+            run_workflow, data = runs._load(run)
         except RunError as error:
             raise ToolCallError(str(error)) from error
-        declaring = declaring_states(workflow()["states"], tool.name)
+        current = data["current"]
+        declaring = declaring_states(run_workflow["states"], tool.name)
         if declaring and current not in declaring:
             raise ToolCallError(f'the tool "{tool.name}" is not declared by the current state "{current}" of the run '
                                 f'"{run}": it is declared by ' + ", ".join(f'"{id}"' for id in declaring))
-        return {**arguments, "state_file": state_file(run)}
+        return {**arguments, "state_file": run_state_file(run)}
 
-    runs = Runs(workflow_file, call=call_python_tool if python_tools else None, functions=list(python_tools))
+    runs = WorktreeRuns(workflow_file, project_root)
+    python_tools = {}
+    for file in [workflow_file] + subworkflow_files(runs, workflow()["states"]):
+        for tool in load_tools(file.with_suffix(".py")):
+            python_tools.setdefault(tool.name, tool)
+    runs.call = call_python_tool if python_tools else None
+    runs.functions = list(python_tools)
     tools = progress_tools(runs) + list(python_tools.values())
     by_name = {tool.name: tool for tool in tools}
 

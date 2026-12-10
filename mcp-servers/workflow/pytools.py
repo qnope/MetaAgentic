@@ -5,10 +5,13 @@ imported) whose name does not start with `_` is a tool: its name, its docstring 
 schema with one property per parameter, the parameters without a default required.
 
 A function with a parameter `state_file` keeps one state per run: its schema has no `state_file` but a required
-`run` (the name of the run), and the server calls it with the state file of that run (see server.py).
+`run` (the name of the run), and the server calls it with the state file of that run (see server.py). A child run
+`<run>/<item>` shares the state file of its root run `<run>`.
 
 API:
 - `load_tools(path)`: the tools of the file at `path`, in file order; none when the file does not exist.
+- `state_file(folder, run)`: the state file of the run `run` in the runs folder `folder` of the workflow: the one of
+  its root run.
 - `call_tool(tool, arguments)`: the return value of the function as JSON text; raises `ToolCallError` with the
   message of an exception raised by the function.
 """
@@ -51,6 +54,16 @@ def load_tools(path):
     functions.sort(key=lambda fn: fn.__code__.co_firstlineno)
     return [PyTool(fn.__name__, inspect.getdoc(fn) or "", _input_schema(fn), fn,
                    STATE_FILE in inspect.signature(fn).parameters) for fn in functions]
+
+
+def state_file(folder, run):
+    """The state file of the Python tools in the run `run`: that of its root run, shared by its child runs."""
+    return str(Path(folder) / f"{root_run(run)}.tools.json")
+
+
+def root_run(run):
+    """The top-level run of `run`: `feat` for the child run `feat/T1`."""
+    return run.split("/")[0]
 
 
 def call_tool(tool, arguments):

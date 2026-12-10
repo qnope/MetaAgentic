@@ -8,7 +8,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from pytools import ToolCallError, call_tool, load_tools  # noqa: E402
+from pytools import ToolCallError, call_tool, load_tools, state_file  # noqa: E402
 
 
 class PyToolsTest(unittest.TestCase):
@@ -97,6 +97,11 @@ class PyToolsTest(unittest.TestCase):
         self.assertEqual(tools["f"].input_schema,
                          {"type": "object", "properties": {"command": {"type": "string"}, "n": {"type": "integer"}},
                           "required": ["command"]})
+
+    # B7
+    def test_state_file_of_a_child_run_is_the_state_file_of_its_root_run(self):
+        self.assertEqual(state_file(self.folder, "feat/T1"), str(self.folder / "feat.tools.json"))
+        self.assertEqual(state_file(self.folder, "feat"), str(self.folder / "feat.tools.json"))
 
 
 if __name__ == "__main__":
