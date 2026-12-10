@@ -1,7 +1,8 @@
 //! The install of a workflow into a project folder, for Claude Code or Cursor: a skill that drives the
 //! workflow through its MCP server, one agent file per agent state, a copy of the server and of the workflow in
 //! `.metaagentic/<workflow id>/`, the server in the MCP file of the project and the guard hooks in the hooks file
-//! of the client, the other content of these files kept.
+//! of the client, the other content of these files kept. The sub-workflows that a "for each" state runs in
+//! parallel are copied next to the workflow, with one agent file per agent state and a section of the skill each.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -11,7 +12,7 @@ use model::{State, StateKind, Store, Workflow};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::agent_file::{Client, agent_file, subagent};
+use crate::agent_file::{Client, agent_file_on_server, subagent};
 
 /// The tools of the client that a state may declare (`BUILT_IN_TOOLS` of the tool checklist of the panel).
 const BUILT_IN_TOOLS: [&str; 6] = ["Read", "Write", "Edit", "Bash", "WebSearch", "Git"];
@@ -133,17 +134,22 @@ impl ProjectCopy {
         command.contains(&shell_quote(&self.guard()))
     }
 
-    /// Writes the server, the workflow file `workflow_file` and its tools file when there is one (else removes
-    /// an older copy of it); returns the absolute paths of the written files.
-    fn write(&self, workflow_file: &Path) -> Result<Vec<String>, String> {
+    /// Writes the server and each workflow file of `workflows` (its file and its id) as `<id>.json`, with its
+    /// tools file `<id>.py` when there is one (else removes an older copy of it); returns the absolute paths of
+    /// the files of the copy.
+    fn write(&self, workflows: &[(PathBuf, &str)]) -> Result<Vec<String>, String> {
         crate::server_bundle::write_server(&self.folder)?;
-        let mut copied = vec![(workflow_file.to_path_buf(), self.workflow_file.clone())];
-        let tools_file = workflow_file.with_extension("py");
-        let tools_copy = self.workflow_file.with_extension("py");
-        if tools_file.is_file() {
-            copied.push((tools_file, tools_copy));
-        } else if tools_copy.exists() {
-            fs::remove_file(&tools_copy).map_err(|error| file_error(&tools_copy, error))?;
+        let mut copied = Vec::new();
+        for (workflow_file, id) in workflows {
+            let workflow_copy = self.folder.join(format!("{id}.json"));
+            let tools_file = workflow_file.with_extension("py");
+            let tools_copy = workflow_copy.with_extension("py");
+            copied.push((workflow_file.clone(), workflow_copy));
+            if tools_file.is_file() {
+                copied.push((tools_file, tools_copy));
+            } else if tools_copy.exists() {
+                fs::remove_file(&tools_copy).map_err(|error| file_error(&tools_copy, error))?;
+            }
         }
         for (from, to) in &copied {
             fs::copy(from, to).map_err(|error| file_error(from, error))?;
@@ -179,6 +185,10 @@ pub fn install_workflow(
         .map_err(|error| error.to_string())?;
     let python_tools = python_tool_names(store, workspace_id, &workflow.id)?;
     check_tools(&workflow, &python_tools)?;
+    let subworkflows = parallel_subworkflows(store, &workflow)?;
+    for subworkflow in &subworkflows {
+        check_tools(&subworkflow.workflow, &subworkflow.python_tools)?;
+    }
 
     fs::create_dir_all(folder).map_err(|error| file_error(folder, error))?;
     let folder = folder
@@ -188,18 +198,21 @@ pub fn install_workflow(
     let client = target.client_folder(&folder);
     let mut files = vec![(
         client.join("skills").join(&workflow.id).join("SKILL.md"),
-        skill(&workflow, &python_tools),
+        skill(&workflow, &python_tools, &subworkflows),
     )];
     let mut warnings = Vec::new();
-    for state in agent_states(&workflow.states) {
-        let agent = agent_file(&workflow, state, target.client());
-        warnings.extend(agent.warnings);
-        files.push((
-            client
-                .join("agents")
-                .join(format!("{}.md", subagent(&workflow, state))),
-            agent.text,
-        ));
+    let installed = std::iter::once(&workflow).chain(subworkflows.iter().map(|sub| &sub.workflow));
+    for level in installed {
+        for state in agent_states(&level.states) {
+            let agent = agent_file_on_server(level, state, target.client(), &workflow.id);
+            warnings.extend(agent.warnings);
+            files.push((
+                client
+                    .join("agents")
+                    .join(format!("{}.md", subagent(level, state))),
+                agent.text,
+            ));
+        }
     }
     let mcp_file = target.mcp_file(&folder);
     let mcp_entry = json!({
@@ -216,7 +229,16 @@ pub fn install_workflow(
         with_guard_hooks(&hooks_file, target, &copy)?,
     ));
 
-    let mut written = copy.write(&store.workflow_file(workspace_id, workflow_id))?;
+    let mut copied = vec![(
+        store.workflow_file(workspace_id, &workflow.id),
+        workflow.id.as_str(),
+    )];
+    copied.extend(
+        subworkflows
+            .iter()
+            .map(|sub| (sub.file.clone(), sub.workflow.id.as_str())),
+    );
+    let mut written = copy.write(&copied)?;
     for (path, text) in files {
         written.push(write(&path, &text)?);
     }
@@ -226,7 +248,57 @@ pub fn install_workflow(
     })
 }
 
-/// The public functions of the tools file of the workflow.
+/// A sub-workflow that a "for each" state runs in parallel: the workflow, its file in the store and its Python
+/// tools, those of the workflows that run it included.
+struct Subworkflow {
+    workflow: Workflow,
+    file: PathBuf,
+    python_tools: Vec<String>,
+}
+
+/// Whether entering `state` opens one child run per item of its `foreach`: a "for each" sub-workflow state or
+/// box. A "for each" agent state opens branches instead.
+fn opens_child_runs(state: &State) -> bool {
+    state.foreach.is_some()
+        && (!state.children.is_empty()
+            || (state.kind == StateKind::Subworkflow && state.subworkflow.is_some()))
+}
+
+/// The sub-workflows run by the "for each" sub-workflow states of `workflow`, at any depth, each once.
+fn parallel_subworkflows(store: &Store, workflow: &Workflow) -> Result<Vec<Subworkflow>, String> {
+    let mut subworkflows: Vec<Subworkflow> = Vec::new();
+    for state in all_states(&workflow.states) {
+        let Some(reference) = state
+            .subworkflow
+            .as_ref()
+            .filter(|_| opens_child_runs(state))
+        else {
+            continue;
+        };
+        if subworkflows
+            .iter()
+            .any(|sub| sub.workflow.id == reference.workflow)
+        {
+            continue;
+        }
+        let loaded = store
+            .load_workflow(&reference.workspace, &reference.workflow)
+            .map_err(|error| {
+                format!(
+                    "The sub-workflow {}/{} of the state {}: {error}",
+                    reference.workspace, reference.workflow, state.id
+                )
+            })?;
+        subworkflows.push(Subworkflow {
+            python_tools: python_tool_names(store, &reference.workspace, &loaded.id)?,
+            file: store.workflow_file(&reference.workspace, &loaded.id),
+            workflow: loaded,
+        });
+    }
+    Ok(subworkflows)
+}
+
+/// The public functions of the tools file of the workflow, those of the workflows that run it included.
 fn python_tool_names(
     store: &Store,
     workspace_id: &str,
@@ -287,8 +359,9 @@ fn agent_states(states: &[State]) -> Vec<&State> {
         .collect()
 }
 
-/// The skill that drives the workflow: its graph and the rules to follow a run with the MCP server.
-fn skill(workflow: &Workflow, python_tools: &[String]) -> String {
+/// The skill that drives the workflow: its graph and the rules to follow a run with the MCP server, then one
+/// section per sub-workflow run in parallel.
+fn skill(workflow: &Workflow, python_tools: &[String], subworkflows: &[Subworkflow]) -> String {
     let id = &workflow.id;
     let description = one_line(&format!(
         "Runs the workflow {} step by step with its MCP server {id}, one subagent per agent step.",
@@ -302,6 +375,12 @@ fn skill(workflow: &Workflow, python_tools: &[String]) -> String {
          the work of each state, with its subagent for an agent state.\n"
     );
     text.push_str(RULES);
+    if all_states(&workflow.states)
+        .into_iter()
+        .any(opens_child_runs)
+    {
+        text.push_str(CHILD_RUN_RULE);
+    }
     if !python_tools.is_empty() {
         let names: Vec<String> = python_tools
             .iter()
@@ -320,6 +399,17 @@ fn skill(workflow: &Workflow, python_tools: &[String]) -> String {
          its Initial step leads to its first state, and its Final steps end the box.\n\n",
     );
     write_level(&mut text, workflow, &workflow.states, 0);
+    for subworkflow in subworkflows {
+        let sub = &subworkflow.workflow;
+        let _ = writeln!(text, "## Sub-workflow `{}` ({})\n", sub.id, sub.name);
+        let _ = writeln!(
+            text,
+            "Each child run of a \"for each\" state on `{}` walks these states, from its Initial step to a \
+             Final step, where it ends by itself. Here `run` is the run name of the child run, `<run>/<item>`.\n",
+            sub.id
+        );
+        write_level(&mut text, sub, &sub.states, 0);
+    }
     text
 }
 
@@ -348,6 +438,14 @@ current state of an unfinished run, and they refuse to stop while a run is unfin
 read its reason and do the call it names.
 ";
 
+/// The rule of the "for each" sub-workflow states and boxes, for the workflows that have one.
+const CHILD_RUN_RULE: &str = "8. A \"for each\" sub-workflow state or box runs N runs of its sub-workflow, or of \
+the level inside the box, at the same time: the server opens one child run per item of its call, named \
+`<run>/<item>`. Start the subagents of every open child run in one single message, drive each child run with \
+its own run name in `run_event`, `run_next` and `run_status`, and leave the state once every child run has \
+reached its Final step.
+";
+
 /// The states of a level as markdown blocks, one per state, separated by blank lines.
 fn write_level(text: &mut String, workflow: &Workflow, states: &[State], depth: usize) {
     let indent = "  ".repeat(depth);
@@ -366,7 +464,9 @@ fn write_level(text: &mut String, workflow: &Workflow, states: &[State], depth: 
                 subagent(workflow, state)
             );
         }
-        if let Some(call) = &state.foreach {
+        if opens_child_runs(state) {
+            write_child_runs(text, workflow, state, &indent);
+        } else if let Some(call) = &state.foreach {
             let _ = writeln!(
                 text,
                 "{indent}  - For each item of `{call}`: one subagent per open branch, all in one single \
@@ -378,6 +478,58 @@ fn write_level(text: &mut String, workflow: &Workflow, states: &[State], depth: 
         if !state.children.is_empty() {
             write_level(text, workflow, &state.children, depth + 1);
         }
+    }
+}
+
+/// How to run the "for each" sub-workflow state or box `state` of `workflow`: N child runs at the same time.
+fn write_child_runs(text: &mut String, workflow: &Workflow, state: &State, indent: &str) {
+    let call = state.foreach.as_deref().unwrap_or_default();
+    let (runs, of) = match &state.subworkflow {
+        Some(reference) if state.children.is_empty() => (
+            format!("N runs of the sub-workflow `{}`", reference.workflow),
+            format!(
+                "of the sub-workflow `{}` (its section below)",
+                reference.workflow
+            ),
+        ),
+        _ => (
+            "N runs of the level inside this box".to_string(),
+            "of the level inside this box (its states below)".to_string(),
+        ),
+    };
+    let mut lines = vec![
+        format!(
+            "In parallel: {runs} run at the same time, one per item of `{call}`: the server opens one child \
+             run {of} per item."
+        ),
+        "Start the subagents of every open child run (the `children` of `run_status(run)`) all in one \
+         single message."
+            .to_string(),
+        "Drive each child run with its own run name `<run>/<item>` (its `run` in `children`) in \
+         `run_event`, `run_next` and `run_status`."
+            .to_string(),
+        format!(
+            "A child run ends by itself at its Final step; the server then calls `{call}` again and may open \
+             new child runs: start their subagents too, all in one single message. Leave this state only \
+             when every child run is finished."
+        ),
+    ];
+    if workflow.settings.mode == model::Mode::Sequential {
+        lines.push(
+            "The workflow is in the mode sequential: the server opens these child runs one at a time, the \
+             next one when the open one ends."
+                .to_string(),
+        );
+    }
+    if state.worktree {
+        lines.push(
+            "Each child run works in its own git worktree: give its subagents the folder `worktree` of its \
+             entry in `run_status(run)`, and tell them to work only in that folder."
+                .to_string(),
+        );
+    }
+    for line in lines {
+        let _ = writeln!(text, "{indent}  - {line}");
     }
 }
 
