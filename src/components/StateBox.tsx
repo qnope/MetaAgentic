@@ -34,6 +34,43 @@ function subtitle(state: State, context: GraphContext): string {
   return label;
 }
 
+/**
+ * The "for each" call of a sub-workflow state or of a state with children, whose items each open a child run at the
+ * same time; null for any other state, drawn as a single node or box.
+ */
+function parallelCall(state: State): string | null {
+  const runsChildren = state.kind === 'subworkflow' || state.children.length > 0;
+  return runsChildren && state.foreach ? state.foreach : null;
+}
+
+/** How far each card or frame of a stack is shifted from the one in front of it, and the cards behind the front one. */
+const STACK_SHIFT = 5;
+const STACK_DEPTH = [2, 1];
+
+/** The y of the baseline of the badge of a stack, over its top border. */
+const STACK_BADGE_Y = -7;
+
+/** The cards (of a node) or frames (of a box) drawn behind the front one of a stack, each shifted down and right. */
+function StackBehind(props: { className: string; width: number; height: number; rx: number; stroke?: string }) {
+  return (
+    <>
+      {STACK_DEPTH.map((depth) => (
+        <rect key={depth} x={depth * STACK_SHIFT} y={depth * STACK_SHIFT} {...props} />
+      ))}
+    </>
+  );
+}
+
+/** The badge `∥ for each <call>` over a stack, with `· worktree` when each child run has its own git worktree. */
+function ForEachBadge({ state, call, color }: { state: State; call: string; color: string }) {
+  return (
+    <text className="badge foreach" x={0} y={STACK_BADGE_Y} fill={color} fontSize={10}>
+      ∥ for each {call}
+      {state.worktree && <tspan className="worktree" fill="#9aa2b4"> · worktree</tspan>}
+    </text>
+  );
+}
+
 function translate(state: State): string {
   return `translate(${state.position.x},${state.position.y})`;
 }
@@ -143,15 +180,17 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
   const collapsed = state.children.length > 0;
   const lines = collapsed ? COLLAPSED_LINES : NODE_LINES;
   const sub = subtitle(state, context);
+  const call = parallelCall(state);
   return (
     <g
-      className={stateClass('node', state, context)}
+      className={stateClass(call ? 'node stacked' : 'node', state, context)}
       data-id={state.id}
       transform={translate(state)}
       {...stateHandlers(state, context)}
       onDoubleClick={() => state.subworkflow && context.onOpen(state.subworkflow)}
     >
-      <title>{`${state.name}\n${sub}`}</title>
+      <title>{call ? `${state.name}\n${sub}\n∥ for each ${call}` : `${state.name}\n${sub}`}</title>
+      {call && <StackBehind className="card" width={NW} height={NH} rx={10} />}
       <rect className="body" width={NW} height={NH} rx={10} />
       {state.kind === 'final' && (
         <rect x={4} y={4} width={NW - 8} height={NH - 8} rx={7} fill="none" stroke={FINAL_BORDER} strokeWidth={1.2} />
@@ -173,6 +212,7 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
           </text>
         </>
       )}
+      {call && <ForEachBadge state={state} call={call} color={kind.color} />}
     </g>
   );
 }
@@ -181,8 +221,15 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
 function Box({ state, context }: { state: State; context: GraphContext }) {
   const kind = KINDS[state.kind];
   const { width, height } = stateSize(state);
+  const call = parallelCall(state);
   return (
-    <g className={stateClass('box', state, context)} data-id={state.id} transform={translate(state)}>
+    <g className={stateClass(call ? 'box stacked' : 'box', state, context)} data-id={state.id} transform={translate(state)}>
+      {call && (
+        <>
+          <StackBehind className="frame-back" width={width} height={height} rx={12} stroke={kind.color} />
+          <rect className="frame-under" width={width} height={height} rx={12} />
+        </>
+      )}
       <rect className="frame" width={width} height={height} rx={12} fill={`${kind.color}0f`} stroke={kind.color} strokeWidth={1.5} />
       <g className="box-h" {...stateHandlers(state, context)}>
         <rect className="head" width={width} height={BOX_HEADER} rx={12} fill={`${kind.color}22`} />
@@ -196,6 +243,7 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
           </tspan>
         </text>
       </g>
+      {call && <ForEachBadge state={state} call={call} color={kind.color} />}
       <Level states={state.children} context={context} />
     </g>
   );

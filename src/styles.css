@@ -126,6 +126,13 @@ pre.scxml .tag { color: #7aa2ff; } pre.scxml .attr { color: #e0b45a; } pre.scxml
 .box .box-h:hover .head { filter: brightness(1.25); }
 .node .toggle:hover, .box .toggle:hover { fill: #fff; }
 
+/* Stacks: a sub-workflow state or a box whose "for each" call opens several child runs at the same time. */
+.node.stacked rect.card { fill: #1a1f2b; stroke: #343b4c; stroke-width: 1.5; }
+.box.stacked rect.frame-back { fill: #12151c; stroke-width: 1; stroke-opacity: .6; }
+/* Opaque under the translucent front frame, so that the frames behind it do not show through. */
+.box.stacked rect.frame-under { fill: #12151c; }
+text.badge.foreach { font-weight: 600; pointer-events: none; }
+
 /* Banners: the tool errors of the sidebar, the graph and the panel. */
 .side .banner { margin: 0 8px 8px; font-size: 12px; }
 /* Out of the scrolling graph, so that it stays in view whatever the scroll. */

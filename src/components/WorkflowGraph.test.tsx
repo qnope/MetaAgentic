@@ -457,3 +457,59 @@ describe('WorkflowGraph scrolling', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 });
+
+describe('WorkflowGraph parallel "for each" states (B20)', () => {
+  const tasks = (fields: Partial<State> = {}) =>
+    state('tasks', 'subworkflow', 100, 100, {
+      name: 'Tasks',
+      subworkflow: { workspace: 'dev', workflow: 'dev-review-task' },
+      foreach: 'tasks("ready")',
+      ...fields,
+    });
+
+  it('A1: draws a sub-workflow state with a foreach as a stack of cards with its badge and its sub-workflow', () => {
+    const { container } = draw([tasks()], (ref) => ref.workflow);
+    const node = element(container, 'tasks');
+    expect(node).toHaveClass('node', 'stacked');
+    expect(node.querySelectorAll('rect.card')).toHaveLength(2);
+    expect(node.querySelector('text.foreach')!.textContent).toBe('∥ for each tasks("ready")');
+    expect(node.querySelector('text.sub')!.textContent).toBe('dev-review-task');
+  });
+
+  it('A1: shows worktree in the badge of a state with worktree true', () => {
+    const { container } = draw([tasks({ worktree: true })]);
+    const badge = element(container, 'tasks').querySelector('text.foreach')!;
+    expect(badge.textContent).toContain('∥ for each tasks("ready")');
+    expect(badge.textContent).toContain('worktree');
+  });
+
+  it('draws a box with a foreach as a stack of frames with the same badge', () => {
+    const box = state('tasks_box', 'agent', 100, 100, {
+      foreach: 'tasks("ready")',
+      worktree: true,
+      children: [
+        state('in', 'initial', 20, 60, { transitions: [to('dev')] }),
+        state('dev', 'agent', 80, 50),
+      ],
+    });
+    const { container } = draw([box]);
+    const drawn = element(container, 'tasks_box');
+    expect(drawn).toHaveClass('box', 'stacked');
+    expect(drawn.querySelectorAll(':scope > rect.frame-back')).toHaveLength(2);
+    const badge = drawn.querySelector(':scope > text.foreach')!;
+    expect(badge.textContent).toContain('∥ for each tasks("ready")');
+    expect(badge.textContent).toContain('worktree');
+  });
+
+  it('draws a sub-workflow state and a box with no foreach as today: no stack, no badge', () => {
+    const box = state('plain_box', 'agent', 400, 100, {
+      children: [state('in', 'initial', 20, 60, { transitions: [to('dev')] }), state('dev', 'agent', 80, 50)],
+    });
+    const { container } = draw([tasks({ foreach: null }), box]);
+    for (const id of ['tasks', 'plain_box']) {
+      const drawn = element(container, id);
+      expect(drawn).not.toHaveClass('stacked');
+      expect(drawn.querySelector('rect.card, rect.frame-back, text.foreach')).toBeNull();
+    }
+  });
+});

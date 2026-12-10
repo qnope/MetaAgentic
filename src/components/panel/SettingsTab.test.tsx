@@ -586,7 +586,6 @@ describe('SettingsTab for each (B27)', () => {
   it.each([
     ['tool', 'lint'],
     ['human', 'check'],
-    ['sub-workflow', 'sub'],
     ['Final', 'inner-end'],
   ])('shows no "For each" field for a %s state', (_kind, id) => {
     renderTab({ type: 'state', id });

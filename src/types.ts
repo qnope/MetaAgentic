@@ -60,8 +60,13 @@ export interface State {
   /** The system prompt. */
   prompt: string;
   subworkflow: WorkflowRef | null;
-  /** The call `function(arguments)` of an agent state whose items each run a branch of the state; absent or null for none. */
+  /**
+   * The call `function(arguments)` whose items each run a branch of an agent state, or a child run of a sub-workflow
+   * state or of a box; absent or null for none.
+   */
   foreach?: string | null;
+  /** True when each child run of the "for each" call works in its own git worktree; absent means false. */
+  worktree?: boolean;
   /** The outgoing transitions, each to a sibling. */
   transitions: Transition[];
   /** The level inside this state: its Initial step, its other states and its Final steps. */
