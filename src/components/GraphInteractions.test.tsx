@@ -13,7 +13,6 @@ function state(id: string, kind: StateKind, x: number, y: number, fields: Partia
     kind,
     position: { x, y },
     model: null,
-    temperature: null,
     tools: [],
     max_turns: null,
     effort: null,

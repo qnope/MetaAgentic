@@ -78,6 +78,26 @@ class PyToolsTest(unittest.TestCase):
             call_tool(tools["f"], {})
         self.assertIn("bad", str(caught.exception))
 
+    # B16
+    def test_state_file_parameter_is_replaced_by_a_required_run_property(self):
+        tools = self.tools('''
+            def f(command: str, state_file: str):
+                return command
+        ''')
+        schema = tools["f"].input_schema
+        self.assertEqual(set(schema["properties"]), {"command", "run"})
+        self.assertEqual(schema["properties"]["run"]["type"], "string")
+        self.assertEqual(sorted(schema["required"]), ["command", "run"])
+
+    def test_function_without_state_file_has_no_run_property(self):
+        tools = self.tools('''
+            def f(command: str, n: int = 1):
+                return command
+        ''')
+        self.assertEqual(tools["f"].input_schema,
+                         {"type": "object", "properties": {"command": {"type": "string"}, "n": {"type": "integer"}},
+                          "required": ["command"]})
+
 
 if __name__ == "__main__":
     unittest.main()

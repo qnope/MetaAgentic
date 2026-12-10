@@ -1,19 +1,10 @@
-//! The `mcpServers` JSON that starts the workflow server `mcp-servers/workflow/server.py` for one workflow, to
-//! paste in the MCP settings of Claude Code or Cursor.
+//! The `mcpServers` JSON that starts a written copy of the workflow server (`server_bundle`) for one workflow,
+//! to paste in the MCP settings of Claude Code or Cursor.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use model::Store;
 use serde_json::{Value, json};
-
-/// The server script `mcp-servers/workflow/server.py` of the repository.
-pub fn server_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("mcp-servers")
-        .join("workflow")
-        .join("server.py")
-}
 
 /// `{"mcpServers": {<workflow id>: {"command": "python3", "args": [<server>, <workflow file>]}}}`, both paths
 /// absolute; an error that names the workflow when its file does not exist.

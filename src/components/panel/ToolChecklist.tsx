@@ -5,7 +5,7 @@ import { callTool } from '../../api';
 
 const BUILT_IN_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git'];
 
-const PROGRESS_TOOLS = ['run_start', 'run_event', 'run_status', 'run_next', 'run_branch_done'];
+const PROGRESS_TOOLS = ['run_start', 'run_event', 'run_status', 'run_next', 'run_branch_done', 'run_cancel'];
 
 interface ToolChecklistProps {
   workspace: string;

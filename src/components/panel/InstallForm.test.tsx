@@ -52,7 +52,7 @@ describe('InstallForm', () => {
   });
 
   it('invokes install_workflow with the workspace, the workflow, the target and the folder, then lists the files', async () => {
-    invoke.mockResolvedValue(written);
+    invoke.mockResolvedValue({ files: written, warnings: [] });
     render(<InstallForm workspace="dev" workflow="tdd-loop" />);
 
     fireEvent.change(screen.getByLabelText('Client'), { target: { value: 'cursor' } });
@@ -70,7 +70,7 @@ describe('InstallForm', () => {
   });
 
   it('installs for Claude Code when the client is not changed', async () => {
-    invoke.mockResolvedValue(['/p/.mcp.json']);
+    invoke.mockResolvedValue({ files: ['/p/.mcp.json'], warnings: [] });
     render(<InstallForm workspace="dev" workflow="tdd-loop" />);
 
     typeFolder('/p');
@@ -85,8 +85,37 @@ describe('InstallForm', () => {
     });
   });
 
+  it('shows the written files, then each warning on its own line', async () => {
+    const files = ['/p/.cursor/agents/tdd-loop-develop.md', '/p/.cursor/mcp.json'];
+    const warnings = [
+      'State develop: Cursor does not apply max_turns',
+      'State review: Cursor does not apply the allowed tools Read, Grep',
+    ];
+    invoke.mockResolvedValue({ files, warnings });
+    render(<InstallForm workspace="dev" workflow="tdd-loop" />);
+    typeFolder('/p');
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+
+    await screen.findByText(warnings[1]);
+    const lines = screen.getAllByRole('listitem').map((item) => item.textContent);
+    expect(lines).toEqual([...files, ...warnings]);
+    const [filesList, warningsList] = screen.getAllByRole('list');
+    expect(Array.from(filesList.children).map((item) => item.textContent)).toEqual(files);
+    expect(Array.from(warningsList.children).map((item) => item.textContent)).toEqual(warnings);
+  });
+
+  it('shows no warning section when the install returns no warning', async () => {
+    invoke.mockResolvedValue({ files: ['/p/.mcp.json'], warnings: [] });
+    render(<InstallForm workspace="dev" workflow="tdd-loop" />);
+    typeFolder('/p');
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+
+    await screen.findByText('/p/.mcp.json');
+    expect(screen.getAllByRole('list')).toHaveLength(1);
+  });
+
   it('shows the error of a rejected install_workflow instead of the files', async () => {
-    invoke.mockResolvedValueOnce(written);
+    invoke.mockResolvedValueOnce({ files: written, warnings: [] });
     render(<InstallForm workspace="dev" workflow="tdd-loop" />);
     typeFolder('/home/me/project');
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
@@ -126,7 +155,7 @@ describe('McpTab with the install form', () => {
   });
 
   it('installs the open workflow of the tab', async () => {
-    invoke.mockImplementation((command: string) => Promise.resolve(command === 'mcp_config' ? config : ['/p/.mcp.json']));
+    invoke.mockImplementation((command: string) => Promise.resolve(command === 'mcp_config' ? config : { files: ['/p/.mcp.json'], warnings: [] }));
     render(<McpTab workspace="dev" workflow="tdd-loop" />);
     await screen.findByText(formatted, exact);
 

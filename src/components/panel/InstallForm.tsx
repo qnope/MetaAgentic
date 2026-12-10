@@ -1,7 +1,8 @@
 // The "Install" form of the MCP tab: writes the open workflow into a project folder as a Claude Code or Cursor
-// skill, its agents and its MCP server, with the command `install_workflow`, then lists the written files.
-import { invoke } from '@tauri-apps/api/core';
+// skill, its agents and its MCP server, with the command `install_workflow`, then lists the written files and
+// the warnings of the settings that the client cannot apply.
 import { useState } from 'react';
+import { installWorkflow, type InstallResult } from '../../api';
 
 interface InstallFormProps {
   /** The id of the workspace of the workflow. */
@@ -17,8 +18,8 @@ const TARGETS: { value: Target; label: string }[] = [
   { value: 'cursor', label: 'Cursor' },
 ];
 
-/** The files written by the last install, or its error. */
-type Outcome = { files: string[] } | { error: string } | null;
+/** The files and warnings of the last install, or its error. */
+type Outcome = InstallResult | { error: string } | null;
 
 export function InstallForm({ workspace, workflow }: InstallFormProps) {
   const [target, setTarget] = useState<Target>('claude');
@@ -28,11 +29,8 @@ export function InstallForm({ workspace, workflow }: InstallFormProps) {
 
   function install() {
     setInstalling(true);
-    invoke<string[]>('install_workflow', { workspace, workflow, target, folder: folder.trim() })
-      .then(
-        (files) => setOutcome({ files }),
-        (error) => setOutcome({ error: error instanceof Error ? error.message : String(error) }),
-      )
+    installWorkflow(workspace, workflow, target, folder.trim())
+      .then(setOutcome, (error: Error) => setOutcome({ error: error.message }))
       .finally(() => setInstalling(false));
   }
 
@@ -60,6 +58,13 @@ export function InstallForm({ workspace, workflow }: InstallFormProps) {
         <ul className="installed">
           {outcome.files.map((file) => (
             <li key={file}>{file}</li>
+          ))}
+        </ul>
+      )}
+      {outcome && 'warnings' in outcome && outcome.warnings.length > 0 && (
+        <ul className="install-warnings">
+          {outcome.warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
           ))}
         </ul>
       )}

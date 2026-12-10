@@ -107,12 +107,13 @@ impl Store {
     }
 
     /// Every workspace with its workflows, sorted by id. A file that cannot be read is left out and reported.
+    /// A hidden folder (name starting with ".", such as `.workflow-server`) is not a workspace.
     pub fn load(&self) -> Loaded {
         let mut errors = Vec::new();
         let mut workspaces = Vec::new();
         for folder in sorted_entries(&self.root, &mut errors)
             .into_iter()
-            .filter(|path| path.is_dir())
+            .filter(|path| path.is_dir() && !is_hidden(path))
         {
             match read_json(&folder.join(WORKSPACE_FILE)) {
                 Ok(workspace) => {
@@ -140,6 +141,11 @@ fn load_workflows(folder: &Path, errors: &mut Vec<StoreError>) -> Vec<Workflow> 
         .filter(|path| path.file_name().is_some_and(|name| name != WORKSPACE_FILE))
         .filter_map(|path| read_json(&path).map_err(|error| errors.push(error)).ok())
         .collect()
+}
+
+fn is_hidden(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with('.'))
 }
 
 fn sorted_entries(folder: &Path, errors: &mut Vec<StoreError>) -> Vec<PathBuf> {

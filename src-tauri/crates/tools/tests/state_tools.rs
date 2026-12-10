@@ -429,7 +429,6 @@ fn update_state_saves_the_fields_given_and_keeps_the_others() {
     let changes = StateChanges {
         prompt: Some("Plan the work.".to_string()),
         position: Some(Position { x: 12.0, y: 34.0 }),
-        temperature: Some(0.5),
         tools: Some(vec!["read_file".to_string()]),
         max_turns: Some(8),
         model: Some("gpt-5".to_string()),
@@ -442,7 +441,6 @@ fn update_state_saves_the_fields_given_and_keeps_the_others() {
     assert_eq!(planner.kind, StateKind::Agent);
     assert_eq!(planner.prompt, "Plan the work.");
     assert_eq!(planner.position, Position { x: 12.0, y: 34.0 });
-    assert_eq!(planner.temperature, Some(0.5));
     assert_eq!(planner.tools, vec!["read_file".to_string()]);
     assert_eq!(planner.max_turns, Some(8));
     assert_eq!(planner.model, Some("gpt-5".to_string()));
@@ -962,4 +960,5 @@ fn update_state_schema_of_the_registry_describes_foreach_and_lists_the_run_tools
     let tools = properties["tools"]["description"].as_str().unwrap();
     assert!(tools.contains("run_next"), "{tools}");
     assert!(tools.contains("run_branch_done"), "{tools}");
+    assert!(tools.contains("run_cancel"), "{tools}");
 }

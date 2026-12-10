@@ -11,3 +11,6 @@ __pycache__/
 
 # The state files of the tools of the example workflows
 workflows/examples/*.state.json
+
+# Cargo target folders of the task worktrees
+.worktrees-target-*/

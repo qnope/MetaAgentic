@@ -1,9 +1,12 @@
 """Tests of the reference TDD workflow `tdd-loop.json` and of its tools file `tdd-loop.py`.
 
 Each test copies the tools file (and the workflow) into a temporary folder and loads it as the workflow server
-does, so that the state file `tdd-loop.state.json` is written next to the copy and the real one is never touched.
+does, and gives `tdd_progress` a state file in this temporary folder.
 """
+import asyncio
+import functools
 import json
+import os
 import re
 import shutil
 import sys
@@ -11,8 +14,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from mcp.client.session import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
 FOLDER = Path(__file__).resolve().parent
 SERVER_FOLDER = FOLDER.parent.parent / "mcp-servers" / "workflow"
+SERVER = SERVER_FOLDER / "server.py"
 sys.path.insert(0, str(SERVER_FOLDER))
 sys.dont_write_bytecode = True
 
@@ -27,10 +34,11 @@ COMMANDS = ("create", "list", "ready", "status", "remark", "real-test", "count")
 ALLOWED_STATUSES = ("todo", "in_progress", "review", "done", "blocked")
 
 
-def load_tdd_progress(folder):
-    """The `tdd_progress` function of the tools file in `folder`, loaded as the workflow server loads it."""
+def load_tdd_progress(folder, state_file):
+    """The `tdd_progress` function of the tools file in `folder`, loaded as the workflow server loads it, with its
+    state kept in `state_file`."""
     tools = {tool.name: tool.fn for tool in load_tools(Path(folder) / "tdd-loop.py")}
-    return tools["tdd_progress"]
+    return functools.partial(tools["tdd_progress"], state_file=str(state_file))
 
 
 def ids(tasks):
@@ -42,18 +50,21 @@ class TddProgressTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.folder = Path(self.tmp.name)
         shutil.copy(TOOLS_FILE, self.folder / "tdd-loop.py")
-        self.state_file = self.folder / "tdd-loop.state.json"
-        self.tdd = load_tdd_progress(self.folder)
+        self.state_file = self.folder / "runs" / "a.tools.json"
+        self.tdd = load_tdd_progress(self.folder, self.state_file)
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def progress_of_another_run(self):
+        return load_tdd_progress(self.folder, self.folder / "runs" / "b.tools.json")
 
     def assert_usage_of_every_command(self, error):
         for command in COMMANDS:
             self.assertIn(command, str(error.exception))
 
-    # B1
-    def test_create_gives_a_todo_task_saved_next_to_the_tools_file(self):
+    # B1, B21
+    def test_create_gives_a_todo_task_saved_in_the_state_file(self):
         task = self.tdd("create T1 --title 'Parse' --description 'Parse the file' "
                         "--criterion 'Empty file gives []' --criterion 'Bad line is an error'")
         expected = {"id": "T1", "title": "Parse", "description": "Parse the file",
@@ -100,10 +111,10 @@ class TddProgressTest(unittest.TestCase):
 
     def test_list_reads_the_state_file_again_at_each_call(self):
         self.tdd("create T1 --title Parse")
-        other = load_tdd_progress(self.folder)
+        other = load_tdd_progress(self.folder, self.state_file)
         other("create T2 --title Save")
         self.assertEqual(ids(self.tdd("list")), ["T1", "T2"])
-        self.assertEqual(ids(load_tdd_progress(self.folder)("list")), ["T1", "T2"])
+        self.assertEqual(ids(load_tdd_progress(self.folder, self.state_file)("list")), ["T1", "T2"])
 
     # B4
     def test_list_with_a_status_gives_only_the_tasks_with_this_status(self):
@@ -163,7 +174,7 @@ class TddProgressTest(unittest.TestCase):
         self.assertIs(self.tdd("real-test"), False)
         self.tdd("real-test yes")
         self.assertIs(self.tdd("real-test"), True)
-        self.assertIs(load_tdd_progress(self.folder)("real-test"), True)
+        self.assertIs(load_tdd_progress(self.folder, self.state_file)("real-test"), True)
         self.tdd("real-test no")
         self.assertIs(self.tdd("real-test"), False)
 
@@ -201,6 +212,29 @@ class TddProgressTest(unittest.TestCase):
         self.assertEqual(ids(self.tdd("ready")), ["T1"])
         self.tdd("status T1 done")
         self.assertEqual(ids(self.tdd("ready")), ["T2"])
+
+    # B19, B21
+    def test_a_task_created_in_one_state_file_is_absent_from_another(self):
+        other = self.progress_of_another_run()
+        self.tdd("create T1 --title X")
+        self.assertEqual(other("list"), [])
+        self.assertEqual(ids(self.tdd("list")), ["T1"])
+
+    # B21
+    def test_real_test_yes_in_one_state_file_leaves_another_false(self):
+        other = self.progress_of_another_run()
+        self.tdd("real-test yes")
+        self.assertIs(other("real-test"), False)
+        self.assertIs(self.tdd("real-test"), True)
+
+    # B21
+    def test_no_state_file_is_written_next_to_the_tools_file(self):
+        self.tdd("create T1 --title X")
+        self.tdd("status T1 done")
+        self.tdd("remark T1 'Fine'")
+        self.tdd("real-test yes")
+        self.assertTrue(self.state_file.is_file())
+        self.assertEqual(sorted(path.name for path in self.folder.iterdir()), ["runs", "tdd-loop.py"])
 
 
 def all_states(states):
@@ -261,10 +295,11 @@ class ReferenceWorkflowRunTest(unittest.TestCase):
         folder.mkdir()
         shutil.copy(WORKFLOW_FILE, folder / "tdd-loop.json")
         shutil.copy(TOOLS_FILE, folder / "tdd-loop.py")
+        state_file = str(base / "home" / "r.tools.json")
         tools = {tool.name: tool.fn for tool in load_tools(folder / "tdd-loop.py")}
-        self.tdd = tools["tdd_progress"]
+        self.tdd = functools.partial(tools["tdd_progress"], state_file=state_file)
         self.runs = Runs(folder / "tdd-loop.json", project_root=base, home=base / "home",
-                         call=lambda function, args: tools[function](*args))
+                         call=lambda function, args: tools[function](*args, state_file=state_file))
         self.workflow = json.loads(WORKFLOW_FILE.read_text(encoding="utf-8"))
 
     def tearDown(self):
@@ -376,6 +411,57 @@ class ReferenceWorkflowRunTest(unittest.TestCase):
         while not status["finished"]:
             status = self.runs.next("r")
         self.assertIs(status["conditions"][-1]["value"], False)
+
+
+class ReferenceWorkflowServerTest(unittest.TestCase):
+    """B19 and A1: two runs of `tdd-loop` through the workflow server keep their tasks apart."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.workflows = base / "workflows"
+        self.workflows.mkdir()
+        shutil.copy(WORKFLOW_FILE, self.workflows / "tdd-loop.json")
+        shutil.copy(TOOLS_FILE, self.workflows / "tdd-loop.py")
+        self.home = base / "home"
+        self.home.mkdir()
+        self.project = base / "project"
+        self.project.mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def session(self, body):
+        """Runs `body(session)` against the server started on the copy of `tdd-loop.json`; returns its result."""
+        params = StdioServerParameters(
+            command=sys.executable, args=[str(SERVER), str(self.workflows / "tdd-loop.json")], cwd=str(self.project),
+            env={**os.environ, "HOME": str(self.home), "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+
+        async def main():
+            async with stdio_client(params) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    return await body(session)
+
+        return asyncio.run(asyncio.wait_for(main(), 60))
+
+    def test_t1_created_in_run_a_is_absent_from_run_b(self):
+        async def body(session):
+            async def tdd(command, run):
+                result = await session.call_tool("tdd_progress", {"command": command, "run": run})
+                self.assertFalse(result.is_error, result.content[0].text)
+                return json.loads(result.content[0].text)
+
+            await session.call_tool("run_start", {"run": "a"})
+            await session.call_tool("run_start", {"run": "b"})
+            await tdd("create T1 --title X", "a")
+            return await tdd("list", "b"), await tdd("list", "a")
+
+        in_b, in_a = self.session(body)
+        self.assertEqual(in_b, [])
+        self.assertEqual(ids(in_a), ["T1"])
+        self.assertEqual(sorted(path.name for path in self.workflows.iterdir()), ["tdd-loop.json", "tdd-loop.py"])
 
 
 if __name__ == "__main__":

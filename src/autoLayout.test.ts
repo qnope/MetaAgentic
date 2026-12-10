@@ -11,7 +11,6 @@ function state(id: string, kind: StateKind, targets: [string, string][] = [], ch
     kind,
     position: { x: 0, y: 0 },
     model: null,
-    temperature: null,
     tools: [],
     max_turns: null,
     effort: null,

@@ -220,7 +220,7 @@ fn each_tool_runs_with_the_arguments_named_as_the_ui_sends_them() {
     let updated = call(
         &store,
         "update_state",
-        &with(json!({"state": plan, "prompt": "Plan it.", "temperature": 0.5, "max_turns": 3, "tools": ["read"]})),
+        &with(json!({"state": plan, "prompt": "Plan it.", "max_turns": 3, "tools": ["read"]})),
     )
     .unwrap();
     assert_eq!(updated["prompt"], "Plan it.");
@@ -506,4 +506,68 @@ fn each_new_tool_with_a_missing_argument_is_an_error_that_names_the_tool_and_the
         assert!(error.contains(tool), "{error}");
         assert!(error.contains(missing), "{error}");
     }
+}
+
+/// The workflow of `workflow(store)` with the agent "Plan", whose file has `"temperature": 0.3` on every state
+/// as written before the temperature was removed; returns the ids of the workspace, the workflow and "Plan".
+fn workflow_file_with_temperature(store: &Store) -> (String, String, String) {
+    let (workspace, workflow) = workflow(store);
+    let plan = id_of(
+        &call(
+            store,
+            "add_state",
+            &json!({"workspace": workspace, "workflow": workflow, "kind": "agent", "name": "Plan"}),
+        )
+        .unwrap(),
+    );
+    let file = store.workflow_file(&workspace, &workflow);
+    let mut saved: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    for state in saved["states"].as_array_mut().unwrap() {
+        state["temperature"] = json!(0.3);
+    }
+    fs::write(&file, saved.to_string()).unwrap();
+    (workspace, workflow, plan)
+}
+
+#[test]
+fn update_state_on_a_file_with_a_temperature_saves_it_with_no_temperature() {
+    let (_root, store) = empty_store();
+    let (workspace, workflow, plan) = workflow_file_with_temperature(&store);
+
+    call(
+        &store,
+        "update_state",
+        &json!({"workspace": workspace, "workflow": workflow, "state": plan, "prompt": "Plan it."}),
+    )
+    .unwrap();
+
+    let text = fs::read_to_string(store.workflow_file(&workspace, &workflow)).unwrap();
+    assert!(text.contains("Plan it."));
+    assert!(!text.contains("temperature"));
+}
+
+#[test]
+fn update_state_with_a_temperature_is_an_error_naming_the_field_and_saves_nothing() {
+    let (_root, store) = empty_store();
+    let (workspace, workflow, plan) = workflow_file_with_temperature(&store);
+    let file = store.workflow_file(&workspace, &workflow);
+    let before = fs::read_to_string(&file).unwrap();
+
+    let error = call(
+        &store,
+        "update_state",
+        &json!({"workspace": workspace, "workflow": workflow, "state": plan, "prompt": "Plan it.", "temperature": 0.5}),
+    )
+    .unwrap_err();
+
+    assert!(error.contains("unknown field"), "{error}");
+    assert!(error.contains("temperature"), "{error}");
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
+fn the_schema_of_update_state_has_no_temperature() {
+    let schema = schema_of("update_state");
+    assert!(schema["properties"].get("temperature").is_none());
+    assert!(!schema.to_string().contains("temperature"));
 }

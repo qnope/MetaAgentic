@@ -190,7 +190,7 @@ def counter_workflow():
     condition and the condition of the box both hold when count() > 0; Dev is a "for each" state on tasks("ready")."""
     return {
         "id": "counter", "name": "Counter", "updated": 0,
-        "settings": {"default_model": "m", "max_iterations": 10, "mode": "sequential"},
+        "settings": {"default_model": "m", "max_iterations": 10, "mode": "parallel"},
         "messages": [],
         "states": [
             state("init", "initial", [("", "work")]),
@@ -414,6 +414,140 @@ class ToolRunsTest(unittest.TestCase):
         self.assertEqual(status["branches"], {"open": [], "done": []})
         status = self.runs.event("first", "finished")
         self.assertEqual(status["current"], "done")
+
+
+
+def loop_workflow(settings):
+    """Initial -> Develop <-> Review, by the events `review` and `redo` or by `next` when count() > 0; Develop goes to
+    Dev, a "for each" state on tasks("ready"), by `develop`; Dev goes to Done by `finished`."""
+    return {
+        "id": "loop", "name": "Loop", "updated": 0, "settings": settings, "messages": [],
+        "states": [
+            state("init", "initial", [("", "develop")]),
+            state("develop", transitions=[("review", "review"), ("", "review", "count() > 0"), ("each", "dev")]),
+            state("review", transitions=[("redo", "develop"), ("", "develop", "count() > 0")]),
+            state("dev", foreach='tasks("ready")', transitions=[("finished", "done")]),
+            state("done", "final"),
+        ],
+    }
+
+
+class SettingsRunsTest(unittest.TestCase):
+    """Runs that apply `max_iterations` and `mode` of the workflow settings, and the cancel of a run."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.home = base / "home"
+        self.project_root = base / "my-project"
+        self.project_root.mkdir()
+        self.workflow_file = base / "loop.json"
+        self.tasks = [{"id": "T1"}, {"id": "T2"}, {"id": "T3"}]
+        self.run_file = self.home / "workflow-runs" / "my-project" / "loop" / "first.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def call(self, name, args):
+        if name == "count":
+            return 1
+        if name == "tasks":
+            return list(self.tasks)
+        raise AssertionError(f"unexpected tool {name}")
+
+    def runs_with(self, settings):
+        self.workflow_file.write_text(json.dumps(loop_workflow(settings)))
+        return Runs(self.workflow_file, project_root=self.project_root, home=self.home, call=self.call)
+
+    def open_ids(self, status):
+        return [branch["id"] for branch in status["branches"]["open"]]
+
+    def assert_refused_unchanged(self, request, *expected):
+        """`request()` is an error whose message holds each of `expected`; the run file is unchanged."""
+        before = self.run_file.read_text()
+        with self.assertRaises(RunError) as error:
+            request()
+        for text in expected:
+            self.assertIn(text, str(error.exception))
+        self.assertEqual(self.run_file.read_text(), before)
+
+    # B12, A1
+    def test_the_third_event_into_a_state_with_max_iterations_2_is_an_error_and_the_run_is_unchanged(self):
+        runs = self.runs_with({"default_model": "m", "max_iterations": 2, "mode": "parallel"})
+        runs.start("first")
+        runs.event("first", "review")
+        self.assertEqual(runs.event("first", "redo")["current"], "develop")
+        runs.event("first", "review")
+        before = runs.status("first")
+        self.assert_refused_unchanged(lambda: runs.event("first", "redo"), '"develop"', "2")
+        self.assertEqual(runs.status("first"), before)
+
+    def test_the_third_next_into_a_state_with_max_iterations_2_is_an_error_and_the_run_is_unchanged(self):
+        runs = self.runs_with({"default_model": "m", "max_iterations": 2, "mode": "parallel"})
+        runs.start("first")
+        runs.next("first")
+        self.assertEqual(runs.next("first")["current"], "develop")
+        runs.next("first")
+        before = runs.status("first")
+        self.assert_refused_unchanged(lambda: runs.next("first"), '"develop"', "2")
+        self.assertEqual(runs.status("first"), before)
+
+    # B13, A2
+    def test_sequential_mode_opens_one_branch_then_the_next_after_branch_done(self):
+        runs = self.runs_with({"default_model": "m", "max_iterations": 10, "mode": "sequential"})
+        runs.start("first")
+        status = runs.event("first", "each")
+        self.assertEqual(status["branches"], {"open": [{"id": "T1", "item": {"id": "T1"}}], "done": []})
+        status = runs.branch_done("first", "T1")
+        self.assertEqual(status["branches"], {
+            "open": [{"id": "T2", "item": {"id": "T2"}}], "done": [{"id": "T1", "item": {"id": "T1"}}]})
+        self.assertEqual(runs.status("first")["branches"], status["branches"])
+
+    def test_sequential_mode_after_the_last_branch_is_done_the_state_can_be_left(self):
+        runs = self.runs_with({"default_model": "m", "max_iterations": 10, "mode": "sequential"})
+        runs.start("first")
+        self.assertEqual(self.open_ids(runs.event("first", "each")), ["T1"])
+        self.assertEqual(self.open_ids(runs.branch_done("first", "T1")), ["T2"])
+        self.assertEqual(self.open_ids(runs.branch_done("first", "T2")), ["T3"])
+        status = runs.branch_done("first", "T3")
+        self.assertEqual(status["branches"]["open"], [])
+        self.assertEqual([branch["id"] for branch in status["branches"]["done"]], ["T1", "T2", "T3"])
+        self.assertEqual(runs.event("first", "finished")["current"], "done")
+
+    # B14, A2
+    def test_parallel_mode_opens_one_branch_per_item(self):
+        runs = self.runs_with({"default_model": "m", "max_iterations": 10, "mode": "parallel"})
+        runs.start("first")
+        self.assertEqual(self.open_ids(runs.event("first", "each")), ["T1", "T2", "T3"])
+
+    def test_a_workflow_with_no_settings_has_no_limit_and_opens_every_branch(self):
+        runs = self.runs_with({})
+        runs.start("first")
+        for _ in range(5):
+            runs.event("first", "review")
+            runs.event("first", "redo")
+        self.assertEqual(self.open_ids(runs.event("first", "each")), ["T1", "T2", "T3"])
+
+    # B15, A3
+    def test_cancel_finishes_the_run_as_cancelled_and_a_later_move_is_an_error(self):
+        runs = self.runs_with({"default_model": "m", "max_iterations": 10, "mode": "parallel"})
+        runs.start("first")
+        status = runs.cancel("first")
+        self.assertTrue(status["finished"])
+        self.assertTrue(status["cancelled"])
+        self.assertEqual(status["history"][-1]["event"], "cancelled")
+        self.assertEqual(runs.status("first"), status)
+        saved = json.loads(self.run_file.read_text())
+        self.assertTrue(saved["finished"])
+        self.assertTrue(saved["cancelled"])
+        self.assert_refused_unchanged(lambda: runs.event("first", "review"), "first", "finished")
+        self.assert_refused_unchanged(lambda: runs.next("first"), "first", "finished")
+
+    def test_cancel_of_an_unknown_run_is_an_error_that_names_it(self):
+        runs = self.runs_with({})
+        with self.assertRaises(RunError) as error:
+            runs.cancel("ghost")
+        self.assertIn("ghost", str(error.exception))
 
 
 

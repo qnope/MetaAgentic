@@ -56,9 +56,10 @@ fn mcp_config_of_an_unknown_workflow_is_an_error_that_names_it() {
     assert!(error.contains("missing"), "{error}");
 }
 
-/// The result of the Tauri command `mcp_config` invoked with `args`, on a store with the workflow "tdd".
-fn invoke_mcp_config(args: Value) -> Result<Value, Value> {
-    let (_root, store) = store_with_workflow();
+/// The result of the Tauri command `mcp_config` invoked with `args`, on a store with the workflow "tdd", and
+/// the folder of that store.
+fn invoke_mcp_config(args: Value) -> (TempDir, Result<Value, Value>) {
+    let (root, store) = store_with_workflow();
     let app = with_commands(mock_builder(), store)
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -80,23 +81,34 @@ fn invoke_mcp_config(args: Value) -> Result<Value, Value> {
         headers: Default::default(),
         invoke_key: INVOKE_KEY.to_string(),
     };
-    get_ipc_response(&window, request).map(|body| body.deserialize::<Value>().unwrap())
+    let response =
+        get_ipc_response(&window, request).map(|body| body.deserialize::<Value>().unwrap());
+    (root, response)
 }
 
 #[test]
-fn the_command_mcp_config_gives_the_server_of_the_repository() {
-    let config = invoke_mcp_config(json!({"workspace": "dev", "workflow": "tdd"})).unwrap();
+fn the_command_mcp_config_gives_the_server_written_in_the_store_folder() {
+    let (root, config) = invoke_mcp_config(json!({"workspace": "dev", "workflow": "tdd"}));
+    let config = config.unwrap();
 
     let args = config["mcpServers"]["tdd"]["args"].as_array().unwrap();
-    assert!(
-        absolute(&args[0]).ends_with(Path::new("mcp-servers").join("workflow").join("server.py"))
-    );
+    let server = absolute(&args[0]);
+    let store = root.path().canonicalize().unwrap();
+    assert_eq!(server, store.join(".workflow-server").join("server.py"));
+    assert!(server.is_file());
+    for name in ["runs.py", "conditions.py", "pytools.py", "guard.py"] {
+        assert!(server.with_file_name(name).is_file(), "{name}");
+    }
     assert!(absolute(&args[1]).ends_with(Path::new("dev").join("tdd.json")));
+    for arg in args {
+        assert!(!arg.as_str().unwrap().contains("src-tauri"), "{arg}");
+    }
 }
 
 #[test]
 fn the_command_mcp_config_of_an_unknown_workflow_is_an_error_that_names_it() {
-    let error = invoke_mcp_config(json!({"workspace": "dev", "workflow": "missing"})).unwrap_err();
+    let (_root, response) = invoke_mcp_config(json!({"workspace": "dev", "workflow": "missing"}));
+    let error = response.unwrap_err();
 
     assert!(error.as_str().unwrap().contains("missing"), "{error}");
 }

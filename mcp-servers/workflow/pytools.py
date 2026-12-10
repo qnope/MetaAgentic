@@ -4,6 +4,9 @@ The tools file of a workflow is `<workflow file minus .json>.py`. Each function 
 imported) whose name does not start with `_` is a tool: its name, its docstring as description, and an input
 schema with one property per parameter, the parameters without a default required.
 
+A function with a parameter `state_file` keeps one state per run: its schema has no `state_file` but a required
+`run` (the name of the run), and the server calls it with the state file of that run (see server.py).
+
 API:
 - `load_tools(path)`: the tools of the file at `path`, in file order; none when the file does not exist.
 - `call_tool(tool, arguments)`: the return value of the function as JSON text; raises `ToolCallError` with the
@@ -18,6 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+STATE_FILE = "state_file"
+RUN_PROPERTY = {"type": "string", "description": "The name of the run."}
 JSON_TYPES = {str: "string", int: "integer", float: "number", bool: "boolean", list: "array", dict: "object"}
 
 
@@ -31,6 +36,8 @@ class PyTool:
     description: str
     input_schema: dict
     fn: Callable
+    per_run: bool = False
+    """The function has a parameter `state_file`: the client passes `run` instead."""
 
 
 def load_tools(path):
@@ -42,7 +49,8 @@ def load_tools(path):
     functions = [value for name, value in vars(module).items()
                  if inspect.isfunction(value) and value.__module__ == module.__name__ and not name.startswith("_")]
     functions.sort(key=lambda fn: fn.__code__.co_firstlineno)
-    return [PyTool(fn.__name__, inspect.getdoc(fn) or "", _input_schema(fn), fn) for fn in functions]
+    return [PyTool(fn.__name__, inspect.getdoc(fn) or "", _input_schema(fn), fn,
+                   STATE_FILE in inspect.signature(fn).parameters) for fn in functions]
 
 
 def call_tool(tool, arguments):
@@ -68,6 +76,10 @@ def _input_schema(fn):
     properties, required = {}, []
     for name, parameter in inspect.signature(fn).parameters.items():
         if parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD):
+            continue
+        if name == STATE_FILE:
+            properties["run"] = RUN_PROPERTY
+            required.append("run")
             continue
         properties[name] = _property(hints.get(name))
         if parameter.default is parameter.empty:

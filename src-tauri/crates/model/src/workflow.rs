@@ -65,7 +65,6 @@ pub struct State {
     /// Relative to the box of the parent state, or to the canvas for the top level.
     pub position: Position,
     pub model: Option<String>,
-    pub temperature: Option<f64>,
     /// The reasoning effort; none uses the default effort of the workflow. Absent in older files.
     #[serde(default)]
     pub effort: Option<Effort>,

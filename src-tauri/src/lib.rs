@@ -1,9 +1,11 @@
 //! The Tauri app of MetaAgentic: the commands that the UI invokes (`src/api.ts`), over the store opened at
 //! startup in the root folder of the workflows.
 
+pub mod agent_file;
 pub mod commands;
 pub mod install;
 pub mod mcp_config;
+pub mod server_bundle;
 
 use agent::{Assistant, GenaiClient, Selection, UserMessage};
 use model::{Message, Store};
@@ -44,13 +46,21 @@ async fn send_message<R: Runtime>(
     commands::send_message(&store, &app, &assistant, &message).await
 }
 
+/// The folder of the store where the embedded workflow server is written.
+const SERVER_FOLDER: &str = ".workflow-server";
+
+/// The embedded workflow server written into the store folder; the path of its `server.py`.
+fn written_server(store: &Store) -> Result<std::path::PathBuf, String> {
+    server_bundle::write_server(&store.workspace_folder(SERVER_FOLDER))
+}
+
 #[tauri::command]
 fn mcp_config(
     store: State<'_, Store>,
     workspace: String,
     workflow: String,
 ) -> Result<Value, String> {
-    let server = mcp_config::server_path();
+    let server = written_server(&store)?;
     commands::mcp_config(&store, &server, &workspace, &workflow)
 }
 
@@ -61,11 +71,9 @@ fn install_workflow(
     workflow: String,
     target: String,
     folder: String,
-) -> Result<Vec<String>, String> {
-    let server = mcp_config::server_path();
+) -> Result<install::Installed, String> {
     commands::install_workflow(
         &store,
-        &server,
         &workspace,
         &workflow,
         &target,
