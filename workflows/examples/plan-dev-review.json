@@ -1,0 +1,132 @@
+{
+  "id": "plan-dev-review",
+  "name": "Plan, develop and review",
+  "updated": 0,
+  "settings": {
+    "default_model": "claude-sonnet-5-5",
+    "max_iterations": 50,
+    "mode": "parallel",
+    "default_effort": null
+  },
+  "states": [
+    {
+      "id": "start",
+      "name": "Start",
+      "kind": "initial",
+      "position": {
+        "x": 240,
+        "y": 40
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [],
+      "max_turns": null,
+      "prompt": "",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "",
+          "target": "plan",
+          "cond": ""
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": null,
+      "worktree": false
+    },
+    {
+      "id": "plan",
+      "name": "Planify",
+      "kind": "agent",
+      "position": {
+        "x": 240,
+        "y": 160
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [
+        "Read",
+        "Bash",
+        "tasks"
+      ],
+      "max_turns": null,
+      "prompt": "You are the planner of a feature.\n1. Read the spec of the feature that the user gives you, and the code of the project that it changes.\n2. Split the spec into small tasks, each of them one part of the code with its own tests. Give each task an id (T1, T2...), a short title, a description of what to change and the acceptance criteria that its tests must check.\n3. Record each task, a task before the tasks that depend on it: `tasks(\"create T1 --title '<title>' --description '<what to change>' --criterion '<criterion>' --criterion '<criterion>'\")`, with `--depends <id>` for each task whose code it needs. Keep the dependencies few: every ready task is developed at the same time as the others, each in its own git worktree.\n4. Check the plan with `tasks(\"list\")`.\nEnd by reporting the ids of the planned tasks, in creation order.",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "planned",
+          "target": "tasks",
+          "cond": ""
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": null,
+      "worktree": false
+    },
+    {
+      "id": "tasks",
+      "name": "Tasks",
+      "kind": "subworkflow",
+      "position": {
+        "x": 240,
+        "y": 300
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [
+        "tasks",
+        "run_status",
+        "run_next"
+      ],
+      "max_turns": null,
+      "prompt": "For each ready task (`tasks(\"ready\")`), one child run of the sub-workflow dev-review-task runs at the same time as the others, named `<run>/<task id>`, in its own git worktree on the branch `<run>/<task id>`. A child run ends by itself at its Final step, once Dev merged its branch and set the task done: the tasks that depended on it then open at once. When every child run is finished, call `run_next`: the run finishes when every task is done (`tasks(\"count --not-done\") == 0`), and finishes as well, with the tasks left undone, when no task can go on (a task blocked, or a child run cancelled).",
+      "subworkflow": {
+        "workspace": "examples",
+        "workflow": "dev-review-task"
+      },
+      "transitions": [
+        {
+          "event": "done",
+          "target": "done",
+          "cond": "tasks(\"count --not-done\") == 0"
+        },
+        {
+          "event": "stuck",
+          "target": "done",
+          "cond": "tasks(\"count --not-done\") > 0"
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": "tasks(\"ready\")",
+      "worktree": true
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "kind": "final",
+      "position": {
+        "x": 240,
+        "y": 440
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [],
+      "max_turns": null,
+      "prompt": "",
+      "subworkflow": null,
+      "transitions": [],
+      "children": [],
+      "collapsed": false,
+      "foreach": null,
+      "worktree": false
+    }
+  ],
+  "messages": []
+}

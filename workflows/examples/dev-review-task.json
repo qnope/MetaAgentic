@@ -1,0 +1,138 @@
+{
+  "id": "dev-review-task",
+  "name": "Develop and review a task",
+  "updated": 0,
+  "settings": {
+    "default_model": "claude-sonnet-5-5",
+    "max_iterations": 50,
+    "mode": "parallel",
+    "default_effort": null
+  },
+  "states": [
+    {
+      "id": "start",
+      "name": "Start",
+      "kind": "initial",
+      "position": {
+        "x": 240,
+        "y": 40
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [],
+      "max_turns": null,
+      "prompt": "",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "",
+          "target": "dev",
+          "cond": ""
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": null,
+      "worktree": false
+    },
+    {
+      "id": "dev",
+      "name": "Dev",
+      "kind": "agent",
+      "position": {
+        "x": 240,
+        "y": 160
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [
+        "Read",
+        "Write",
+        "Edit",
+        "Bash",
+        "Git",
+        "tasks"
+      ],
+      "max_turns": null,
+      "prompt": "You are the developer of exactly one task of the feature: the task whose id you are given, with the name of its child run `<run>/<task id>`. Other developers work on other tasks at the same time, each in their own folder.\nYou work in the git worktree of your task: the folder given by `worktree` in the `run_status` of the child run, which the client gives you. Its branch is named after the child run (`<run>/<task id>`). Make every change, test and commit there, never in the main checkout of the project.\nRead your task with `tasks(\"list\")`: its description, its criteria, its status and its remarks. Then do one of the two jobs below, according to its status.\nA. The task is todo (new, or rejected by the reviewer: each remark is a problem to fix):\n1. Set it in progress: `tasks(\"status <id> in_progress\")`.\n2. RED: write every test of the task in one pass, and no production code. Run the tests: each new test must fail because its behavior is missing.\n3. GREEN: write the code of the task. Run the tests: every test must pass, the old ones too. Fix the code, never the tests.\n4. REFACTOR: remove the duplication and the unclear names, then run the tests again.\n5. Commit in the worktree, in one commit whose message starts with the task id: `git commit -m \"<id>: <title>\"`.\n6. Set the task to review: `tasks(\"status <id> review\")`. If you cannot finish it, still commit what you did and set it to review, after adding a remark that says what is missing and why: `tasks(\"remark <id> 'Not finished: <why>'\")`.\nEnd by reporting the event `developed`.\nB. The task is approved: merging it is your job, never the server's.\n1. In the main checkout of the project (the parent folder of `.worktrees`), merge the branch of the task into the current branch: `git merge --no-ff <run>/<task id>`. Other tasks are merged at the same time: if the merge conflicts, resolve the conflicts keeping the changes of both sides, run the tests, then commit the merge.\n2. Set the task done: `tasks(\"status <id> done\")`. The tasks that depend on it become ready.\nEnd by reporting the event `merged`: the child run ends, and its worktree folder is removed (its branch is kept).",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "developed",
+          "target": "review",
+          "cond": ""
+        },
+        {
+          "event": "merged",
+          "target": "done",
+          "cond": ""
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": null,
+      "worktree": false
+    },
+    {
+      "id": "review",
+      "name": "Review",
+      "kind": "agent",
+      "position": {
+        "x": 440,
+        "y": 300
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [
+        "Read",
+        "Bash",
+        "Git",
+        "tasks"
+      ],
+      "max_turns": null,
+      "prompt": "You are the reviewer of exactly one task of the feature: the task whose id you are given, whose status is review.\n1. Read the task with `tasks(\"list --status review\")`: its description, its criteria and its earlier remarks. A remark that starts with `Not finished:` is the developer's: decide whether the task can be done as asked.\n2. Work in the git worktree of the task: the folder given by `worktree` in the `run_status` of its child run, which the client gives you. Read the commits of its branch (`git log`, `git show`) and run the tests there.\n3. Check that every criterion has a test that checks its result, that every test passes, and that the code is clear and changes nothing outside the task.\n4. If the task is right, approve it: `tasks(\"status <id> approved\")`, and report the event `approved`. The developer then merges it.\n5. Otherwise reject it: add one remark per problem, each naming the wrong result or the missing test, with `tasks(\"remark <id> '<problem>'\")`, then send it back: `tasks(\"status <id> todo\")`, and report the event `rejected`.\nNever merge the branch yourself. End by reporting the task id, its new status and the event.",
+      "subworkflow": null,
+      "transitions": [
+        {
+          "event": "approved",
+          "target": "dev",
+          "cond": ""
+        },
+        {
+          "event": "rejected",
+          "target": "dev",
+          "cond": ""
+        }
+      ],
+      "children": [],
+      "collapsed": false,
+      "foreach": null,
+      "worktree": false
+    },
+    {
+      "id": "done",
+      "name": "Done",
+      "kind": "final",
+      "position": {
+        "x": 240,
+        "y": 440
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [],
+      "max_turns": null,
+      "prompt": "",
+      "subworkflow": null,
+      "transitions": [],
+      "children": [],
+      "collapsed": false,
+      "foreach": null,
+      "worktree": false
+    }
+  ],
+  "messages": []
+}
