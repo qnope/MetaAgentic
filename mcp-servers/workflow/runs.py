@@ -19,11 +19,22 @@ The `settings` of the workflow file rule the runs: a move into a step that the r
 `max_iterations` times is refused, and in the `mode` "sequential" a "for each" state opens one branch at a time, the
 next one when the open one is done. A workflow file with no settings has no limit and opens every branch at once.
 
+A sub-workflow state with a `foreach` opens a child run of its sub-workflow per item instead of a branch: the child
+run `<run>/<item id>` starts at the first step of the sub-workflow and is driven like a top-level run, with the
+transitions of the sub-workflow; it is kept in `<run>/<item id>.json` next to the file of its parent. When a child
+run reaches a Final step of the sub-workflow it is finished, and the parent makes its "for each" call again to open
+one child run per new item. No event and no `next` leaves the parent while a child run is unfinished. The
+sub-workflow `{workspace, workflow}` is `<workflow>.json` next to the workflow file, else
+`<folder of the workflow file>/../<workspace>/<workflow>.json`.
+
 API:
-- `Runs(workflow_file, project_root=None, home=None, call=None, functions=None)`: `start(run)`, `event(run, event)`, `next(run)`,
+- `Runs(workflow_file, project_root=None, home=None, call=None, functions=None, on_child_open=None,
+  on_child_end=None)`: `start(run)`, `event(run, event)`, `next(run)`,
   `branch_done(run, branch)`, `cancel(run)`, `status(run)`. Each returns the status of the run (see `Runs.status`) and raises
   `RunError` on a wrong request, leaving the run file unchanged. `functions`, when given, are the names of the
   Python tools: a condition or a "for each" call of another function is an error that shows the allowed form.
+  `on_child_open(child)`, when given, is called with the data of each new child run before it is saved and returns
+  the path of its worktree or None; `on_child_end(child)` is called when a child run reaches its Final step.
 - `runs_folder(home=None)`: the folder that holds the runs of every project.
 """
 import json
@@ -52,19 +63,25 @@ def _now():
 class Runs:
     """The runs of one workflow in one project."""
 
-    def __init__(self, workflow_file, project_root=None, home=None, call=None, functions=None):
+    def __init__(self, workflow_file, project_root=None, home=None, call=None, functions=None,
+                 on_child_open=None, on_child_end=None):
         self.workflow_file = Path(workflow_file).resolve()
         self.project = Path(project_root if project_root is not None else os.getcwd()).resolve().name
         self.home = home
         self.call = call
         self.functions = functions
+        self.on_child_open = on_child_open
+        self.on_child_end = on_child_end
 
     # Requests
 
     def start(self, run):
         """Starts a new run named `run` at the first step of the top level."""
+        if "/" in run:
+            raise RunError(f'the run name "{run}" is not a file name')
         workflow = self._workflow()
-        path = self._path(workflow, run)
+        self._check_subworkflows(workflow["states"])
+        path = self._path(run)
         if path.exists():
             raise RunError(f'the run "{run}" exists already')
         data = {
@@ -76,6 +93,7 @@ class Runs:
             "finished": False,
             "cancelled": False,
             "branches": None,
+            "children": None,
             "history": [],
         }
         self._move(workflow, data, self._enter(workflow["states"]), None)
@@ -84,8 +102,7 @@ class Runs:
 
     def event(self, run, event):
         """Follows `event` from the current state of `run`: the innermost transition with this event wins."""
-        workflow = self._workflow()
-        data = self._load_leavable(workflow, run)
+        workflow, data = self._load_leavable(run)
         transition, level = self._find_transition(workflow, data["current"], event)
         if transition is None:
             possible = ", ".join(self._events(workflow, data["current"])) or "none"
@@ -103,8 +120,7 @@ class Runs:
     def next(self, run):
         """Follows the first transition, innermost first, whose condition holds; the conditions evaluated up to it
         are in the status and in the history."""
-        workflow = self._workflow()
-        data = self._load_leavable(workflow, run)
+        workflow, data = self._load_leavable(run)
         conditions = []
         for transition, level in self._outward_transitions(workflow, data["current"]):
             if not transition.get("cond"):
@@ -122,8 +138,7 @@ class Runs:
     def branch_done(self, run, branch):
         """Marks the open branch `branch` done, then makes the `foreach` call again and opens one branch per item
         whose id has no branch yet."""
-        workflow = self._workflow()
-        data = self._load(workflow, run)
+        workflow, data = self._load(run)
         branches = data.get("branches")
         if data["finished"] or branches is None:
             raise RunError(f'the state "{data["current"]}" of the run "{run}" is not a "for each" state')
@@ -134,27 +149,38 @@ class Runs:
         branches["open"].remove(done)
         branches["done"].append(done)
         self._open_new_branches(workflow, branches, _path_to(workflow["states"], data["current"])[-1])
-        self._save(self._path(workflow, run), data)
+        self._save(self._path(run), data)
         return self._status(workflow, data)
 
     def cancel(self, run):
-        """Abandons `run`: marks it finished and cancelled, with a last history entry whose event is `cancelled`."""
-        workflow = self._workflow()
-        data = self._load(workflow, run)
+        """Abandons `run`: marks it finished and cancelled, with a last history entry whose event is `cancelled`,
+        and abandons each of its unfinished child runs."""
+        workflow, data = self._load(run)
         if data["finished"]:
             raise RunError(f'the run "{run}" is finished')
+        self._mark_cancelled(data)
+        for child in data.get("children") or []:
+            _, child_data = self._load(child["run"])
+            if not child_data["finished"]:
+                self._mark_cancelled(child_data)
+        if data.get("parent"):
+            self._open_new_children_of(data["parent"])
+        return self._status(workflow, data)
+
+    def _mark_cancelled(self, data):
         data["finished"] = True
         data["cancelled"] = True
         data["history"].append({"state": data["current"], "event": "cancelled", "time": _now()})
-        self._save(self._path(workflow, run), data)
-        return self._status(workflow, data)
+        self._save(self._path(data["run"]), data)
 
     def status(self, run):
         """The current state, the boxes that hold it from the outside in, the possible events, `finished`,
         `cancelled`, the conditions evaluated by the last move, the branches (`{"open": [...], "done": [...]}`, each `{"id", "item"}`,
-        or None outside a "for each" state) and the history oldest first."""
-        workflow = self._workflow()
-        return self._status(workflow, self._load(workflow, run))
+        or None outside a "for each" state), the child runs (each `{"run", "item", "current", "finished",
+        "cancelled", "worktree"}`, the unfinished ones first, or None outside a "for each" sub-workflow state),
+        `parallel` (false in the mode "sequential"), the `parent`, `item` and `worktree` of a child run (None for a
+        top-level run) and the history oldest first."""
+        return self._status(*self._load(run))
 
     # Graph
 
@@ -170,8 +196,23 @@ class Runs:
             "cancelled": data.get("cancelled", False),
             "conditions": data["history"][-1].get("conditions", []),
             "branches": data.get("branches"),
+            "children": self._children_status(data),
+            "parallel": not _sequential(workflow),
+            "parent": data.get("parent"),
+            "item": data.get("item"),
+            "worktree": data.get("worktree"),
             "history": data["history"],
         }
+
+    def _children_status(self, data):
+        if data.get("children") is None:
+            return None
+        children = []
+        for child in data["children"]:
+            _, child_data = self._load(child["run"])
+            children.append({key: child_data.get(key) for key in
+                             ("run", "item", "current", "finished", "cancelled", "worktree")})
+        return sorted(children, key=lambda child: child["finished"])
 
     def _events(self, workflow, current):
         """The events possible from `current`: its own, then those of its boxes from the inside out."""
@@ -199,14 +240,22 @@ class Runs:
         target = self._enter_state(self._state_in(level, transition["target"]))
         self._check_iterations(workflow, data, target)
         self._move(workflow, data, target, transition["event"] or None, conditions)
-        self._save(self._path(workflow, data["run"]), data)
+        self._save(self._path(data["run"]), data)
+        if data["finished"] and data.get("parent"):
+            if self.on_child_end:
+                self.on_child_end(data)
+            self._open_new_children_of(data["parent"])
 
     def _move(self, workflow, data, current, event, conditions=()):
         """Moves `data` to the step `current`: opens its branches and adds the move to the history."""
         data["current"] = current
         data["branches"] = None
+        data["children"] = None
         state = _path_to(workflow["states"], current)[-1]
-        if state.get("foreach"):
+        if _runs_children(state):
+            data["children"] = []
+            self._open_new_children(workflow, data, state)
+        elif state.get("foreach"):
             data["branches"] = {"open": [], "done": []}
             self._open_new_branches(workflow, data["branches"], state)
         move = {"state": current, "event": event, "time": _now()}
@@ -230,7 +279,7 @@ class Runs:
     def _open_new_branches(self, workflow, branches, state):
         """Makes the `foreach` call of `state` and opens one branch per item whose id has no branch yet; in the mode
         "sequential", only while no branch is open."""
-        sequential = _settings(workflow).get("mode") == "sequential"
+        sequential = _sequential(workflow)
         known = {branch["id"] for branch in branches["open"] + branches["done"]}
         for branch in self._branches_of(state):
             if sequential and branches["open"]:
@@ -238,6 +287,59 @@ class Runs:
             if branch["id"] not in known:
                 branches["open"].append(branch)
                 known.add(branch["id"])
+
+    def _open_new_children(self, workflow, data, state):
+        """Makes the `foreach` call of the sub-workflow state `state` and opens one child run of its sub-workflow
+        per item that has none yet; in the mode "sequential", only while no child run is unfinished."""
+        file, subworkflow = self._subworkflow(state)
+        known = {child["run"] for child in data["children"]}
+        busy = any(not self._load(child["run"])[1]["finished"] for child in data["children"])
+        for branch in self._branches_of(state):
+            if busy and _sequential(workflow):
+                break
+            run = f'{data["run"]}/{branch["id"]}'
+            if run in known:
+                continue
+            self._path(run)  # Refuses an item id that is not a file name.
+            child = {
+                "run": run, "parent": data["run"], "item": branch["item"], "project": self.project,
+                "workflow": subworkflow["id"], "workflow_file": str(file), "current": None, "finished": False,
+                "cancelled": False, "branches": None, "children": None, "worktree": None, "history": [],
+            }
+            self._move(subworkflow, child, self._enter(subworkflow["states"]), None)
+            if self.on_child_open:
+                child["worktree"] = self.on_child_open(child)
+            self._save(self._path(run), child)
+            data["children"].append({"run": run, "item": branch["item"]})
+            known.add(run)
+            busy = True
+
+    def _open_new_children_of(self, run):
+        """Opens the new child runs of the parent `run`, unless it is finished or left its "for each" state."""
+        workflow, data = self._load(run)
+        if data["finished"] or data.get("children") is None:
+            return
+        self._open_new_children(workflow, data, _path_to(workflow["states"], data["current"])[-1])
+        self._save(self._path(run), data)
+
+    def _subworkflow(self, state):
+        """The file and the data of the sub-workflow of `state`: next to the workflow file, else in the folder of
+        its workspace."""
+        ref = state["subworkflow"]
+        folder = self.workflow_file.parent
+        candidates = [folder / f'{ref["workflow"]}.json', folder.parent / ref["workspace"] / f'{ref["workflow"]}.json']
+        for file in candidates:
+            if file.is_file():
+                return file, _read(file)
+        raise RunError(f'the sub-workflow "{ref["workspace"]}/{ref["workflow"]}" of the state "{state["id"]}" is '
+                       f"missing: no file {' or '.join(str(file) for file in candidates)}")
+
+    def _check_subworkflows(self, states):
+        """Refuses a workflow whose "for each" sub-workflow states, at any depth, run a missing sub-workflow."""
+        for state in states:
+            if _runs_children(state):
+                self._subworkflow(state)
+            self._check_subworkflows(state.get("children") or [])
 
     def _branches_of(self, state):
         """One branch `{"id", "item"}` per item that the `foreach` call of `state` returns."""
@@ -296,38 +398,61 @@ class Runs:
     # Files
 
     def _workflow(self):
-        try:
-            return json.loads(self.workflow_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as error:
-            raise RunError(f"cannot read the workflow {self.workflow_file}: {error}") from error
+        return _read(self.workflow_file)
 
-    def _path(self, workflow, run):
-        if not run or "/" in run or "\\" in run or run in (".", ".."):
+    def _path(self, run):
+        """The file of `run`, in the runs folder of the workflow; a child run `<run>/<item id>` in a folder `<run>`."""
+        parts = (run or "").split("/")
+        if len(parts) > 2 or any(not part or "\\" in part or part in (".", "..") for part in parts):
             raise RunError(f'the run name "{run}" is not a file name')
-        return runs_folder(self.home) / self.project / workflow["id"] / f"{run}.json"
+        return runs_folder(self.home) / self.project / self._workflow()["id"] / f"{run}.json"
 
-    def _load_leavable(self, workflow, run):
-        """The data of `run`, whose current state can be left: the run is not finished and has no open branch."""
-        data = self._load(workflow, run)
+    def _load_leavable(self, run):
+        """The workflow and the data of `run`, whose current state can be left: the run is not finished and has no
+        open branch and no unfinished child run."""
+        workflow, data = self._load(run)
         if data["finished"]:
             raise RunError(f'the run "{run}" is finished')
         branches = data.get("branches")
         if branches and branches["open"]:
             raise RunError(f'the state "{data["current"]}" of the run "{run}" has open branches: '
                            f'{_ids(branches["open"])}; call run_branch_done when each ends')
-        return data
+        unfinished = [child["run"] for child in self._children_status(data) or [] if not child["finished"]]
+        if unfinished:
+            raise RunError(f'the state "{data["current"]}" of the run "{run}" has unfinished child runs: '
+                           f'{", ".join(unfinished)}; each ends at a Final step of its sub-workflow')
+        return workflow, data
 
-    def _load(self, workflow, run):
-        path = self._path(workflow, run)
+    def _load(self, run):
+        """The workflow of `run` (the sub-workflow of a child run) and its data."""
+        path = self._path(run)
         if not path.is_file():
             raise RunError(f'no run named "{run}"')
-        return json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
+        workflow = _read(Path(data["workflow_file"])) if data.get("parent") else self._workflow()
+        return workflow, data
 
     def _save(self, path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".json.tmp")
         temporary.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         temporary.replace(path)  # Atomic: a reader never sees a half-written run.
+
+
+def _read(file):
+    try:
+        return json.loads(Path(file).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RunError(f"cannot read the workflow {file}: {error}") from error
+
+
+def _runs_children(state):
+    """Whether entering `state` opens child runs: a sub-workflow state with a `foreach`."""
+    return bool(state.get("foreach") and state.get("kind") == "subworkflow" and state.get("subworkflow"))
+
+
+def _sequential(workflow):
+    return _settings(workflow).get("mode") == "sequential"
 
 
 def _settings(workflow):
