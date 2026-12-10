@@ -27,6 +27,10 @@ one child run per new item. No event and no `next` leaves the parent while a chi
 sub-workflow `{workspace, workflow}` is `<workflow>.json` next to the workflow file, else
 `<folder of the workflow file>/../<workspace>/<workflow>.json`.
 
+A box with a `foreach` is a step of its own: entering it stays on the box and opens one child run per item, like a
+"for each" sub-workflow state, whose workflow is the level inside the box (the child data holds the `box`). A child
+run of a box follows only the transitions inside the box: the events of the box itself are not possible from it.
+
 API:
 - `Runs(workflow_file, project_root=None, home=None, call=None, functions=None, on_child_open=None,
   on_child_end=None)`: `start(run)`, `event(run, event)`, `next(run)`,
@@ -289,9 +293,10 @@ class Runs:
                 known.add(branch["id"])
 
     def _open_new_children(self, workflow, data, state):
-        """Makes the `foreach` call of the sub-workflow state `state` and opens one child run of its sub-workflow
-        per item that has none yet; in the mode "sequential", only while no child run is unfinished."""
-        file, subworkflow = self._subworkflow(state)
+        """Makes the `foreach` call of `state` (a sub-workflow state or a box) and opens one child run of its
+        sub-workflow, or of the level inside the box, per item that has none yet; in the mode "sequential", only
+        while no child run is unfinished."""
+        file, subworkflow = self._child_workflow(workflow, data, state)
         known = {child["run"] for child in data["children"]}
         busy = any(not self._load(child["run"])[1]["finished"] for child in data["children"])
         for branch in self._branches_of(state):
@@ -306,6 +311,8 @@ class Runs:
                 "workflow": subworkflow["id"], "workflow_file": str(file), "current": None, "finished": False,
                 "cancelled": False, "branches": None, "children": None, "worktree": None, "history": [],
             }
+            if state.get("children"):
+                child["box"] = state["id"]
             self._move(subworkflow, child, self._enter(subworkflow["states"]), None)
             if self.on_child_open:
                 child["worktree"] = self.on_child_open(child)
@@ -322,6 +329,13 @@ class Runs:
         self._open_new_children(workflow, data, _path_to(workflow["states"], data["current"])[-1])
         self._save(self._path(run), data)
 
+    def _child_workflow(self, workflow, data, state):
+        """The file and the workflow that the child runs of `state` follow: the sub-workflow of a sub-workflow
+        state, or the level inside a box."""
+        if state.get("children"):
+            return Path(data["workflow_file"]), _box_workflow(workflow, state)
+        return self._subworkflow(state)
+
     def _subworkflow(self, state):
         """The file and the data of the sub-workflow of `state`: next to the workflow file, else in the folder of
         its workspace."""
@@ -337,7 +351,7 @@ class Runs:
     def _check_subworkflows(self, states):
         """Refuses a workflow whose "for each" sub-workflow states, at any depth, run a missing sub-workflow."""
         for state in states:
-            if _runs_children(state):
+            if _runs_subworkflow(state):
                 self._subworkflow(state)
             self._check_subworkflows(state.get("children") or [])
 
@@ -381,7 +395,7 @@ class Runs:
         return self._enter_state(self._state_in(level, initial["transitions"][0]["target"]))
 
     def _enter_state(self, state):
-        if state.get("children"):
+        if state.get("children") and not state.get("foreach"):
             return self._enter(state["children"], state["id"])
         return state["id"]
 
@@ -429,7 +443,11 @@ class Runs:
         if not path.is_file():
             raise RunError(f'no run named "{run}"')
         data = json.loads(path.read_text(encoding="utf-8"))
-        workflow = _read(Path(data["workflow_file"])) if data.get("parent") else self._workflow()
+        if not data.get("parent"):
+            return self._workflow(), data
+        workflow = _read(Path(data["workflow_file"]))
+        if data.get("box"):
+            workflow = _box_workflow(workflow, _path_to(workflow["states"], data["box"])[-1])
         return workflow, data
 
     def _save(self, path, data):
@@ -447,8 +465,20 @@ def _read(file):
 
 
 def _runs_children(state):
-    """Whether entering `state` opens child runs: a sub-workflow state with a `foreach`."""
-    return bool(state.get("foreach") and state.get("kind") == "subworkflow" and state.get("subworkflow"))
+    """Whether entering `state` opens child runs: a sub-workflow state or a box with a `foreach`."""
+    return bool(state.get("foreach") and state.get("children")) or _runs_subworkflow(state)
+
+
+def _runs_subworkflow(state):
+    """Whether entering `state` opens child runs of a sub-workflow: a sub-workflow state with a `foreach`."""
+    return bool(state.get("foreach") and state.get("kind") == "subworkflow" and state.get("subworkflow")
+                and not state.get("children"))
+
+
+def _box_workflow(workflow, box):
+    """The workflow that the child runs of `box` follow: the level inside the box, with the settings of `workflow`;
+    the transitions of the box itself are not part of it."""
+    return {**workflow, "states": box["children"]}
 
 
 def _sequential(workflow):
