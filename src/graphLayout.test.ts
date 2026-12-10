@@ -347,3 +347,45 @@ describe('levelEdges around a sibling in the way (B31)', () => {
     expect(middle.x).toBeCloseTo((start.x + end.x) / 2, 0);
   });
 });
+
+describe('levelEdges of transitions between the same two states', () => {
+  const labelBox = (edge: Edge): Box => ({ x: edge.lx - edge.lw / 2, y: edge.ly - edge.lh / 2, width: edge.lw, height: edge.lh });
+  const overlap = (a: Box, b: Box) =>
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+  /** The distance from the label to its own curve: 0 when the curve touches it. */
+  const toCurve = (edge: Edge) => Math.min(...along(edge.d, 200).map((point) => toBorder(point, labelBox(edge))));
+
+  function expectDistinct(edges: Edge[]) {
+    for (const [i, edge] of edges.entries()) {
+      expect(toCurve(edge)).toBeLessThan(1);
+      for (const other of edges.slice(i + 1)) {
+        expect(edge.d).not.toBe(other.d);
+        expect([edge.lx, edge.ly]).not.toEqual([other.lx, other.ly]);
+        expect(overlap(labelBox(edge), labelBox(other))).toBe(false);
+      }
+    }
+  }
+
+  it('draws two transitions from Tasks to Done as two curves, each label visible on its own curve', () => {
+    // The remark: Tasks -> Done "done" and "stuck", drawn on top of each other.
+    const level = [
+      state('tasks', 'subworkflow', 240, 300, [
+        to('done', 'done', 'tasks("count --not-done") == 0'),
+        to('done', 'stuck', 'tasks("count --not-done") > 0'),
+      ]),
+      state('done', 'final', 240, 440),
+    ];
+    expectDistinct(levelEdges(level));
+  });
+
+  it('draws two transitions from Review to Dev apart from each other and from the reverse Dev -> Review', () => {
+    // The remark: Review -> Dev "approved" and "rejected", only "rejected" visible.
+    const level = [
+      state('dev', 'agent', 240, 160, [to('review', 'developed')]),
+      state('review', 'agent', 440, 300, [to('dev', 'approved'), to('dev', 'rejected')]),
+    ];
+    const edges = levelEdges(level);
+    expect(edges).toHaveLength(3);
+    expectDistinct(edges);
+  });
+});

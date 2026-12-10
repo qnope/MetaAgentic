@@ -187,6 +187,7 @@ class ExampleFilesTest(unittest.TestCase):
         plan = self.state(self.workflow, "agent")
         tasks = self.state(self.workflow, "subworkflow")
         final = self.state(self.workflow, "final")
+        self.assertEqual(plan["id"], "planify")
         self.assertEqual(self.targets(initial), {("", plan["id"])})
         self.assertEqual(set(plan["tools"]), {"Read", "Bash", "tasks"})
         self.assertEqual(self.targets(plan), {("planned", tasks["id"])})
@@ -248,6 +249,7 @@ class SimulatedRunTest(unittest.TestCase):
 
     def test_t1_merged_opens_t3_t2_rejected_goes_back_to_dev_and_the_run_reaches_final(self):
         status = self.runs.start("feat")
+        self.assertEqual(status["current"], "planify")
         self.tasks("create T1 --title Parse")
         self.tasks("create T2 --title Save")
         self.tasks("create T3 --title Report --depends T1")

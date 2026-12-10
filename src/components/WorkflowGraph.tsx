@@ -1,6 +1,6 @@
 // The SVG graph of a workflow: the top level, and the boxes of the states with children at every depth.
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { BOX_HEADER, stateRect, type Size } from '../graphLayout';
+import { BOX_HEADER, rightOf, stateRect, type Size } from '../graphLayout';
 import { parentOf } from '../tree';
 import { callTool } from '../api';
 import type { Selection, State, Workflow, WorkflowRef } from '../types';
@@ -54,11 +54,11 @@ function withToggled(states: State[], collapsed: Record<string, boolean>, expand
 /** The space left right of and under the farthest states, in px. */
 const CANVAS_MARGIN = 40;
 
-/** The size of the canvas that holds every state of the top level, with their boxes. */
+/** The size of the canvas that holds every state of the top level, with their boxes and the badges of their stacks. */
 function canvasSize(states: State[]): Size {
   const rects = states.map(stateRect);
   return {
-    width: Math.max(0, ...rects.map((rect) => rect.x + rect.width)) + CANVAS_MARGIN,
+    width: Math.max(0, ...states.map(rightOf)) + CANVAS_MARGIN,
     height: Math.max(0, ...rects.map((rect) => rect.y + rect.height)) + CANVAS_MARGIN,
   };
 }

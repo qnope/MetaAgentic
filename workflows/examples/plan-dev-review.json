@@ -27,7 +27,7 @@
       "transitions": [
         {
           "event": "",
-          "target": "plan",
+          "target": "planify",
           "cond": ""
         }
       ],
@@ -37,7 +37,7 @@
       "worktree": false
     },
     {
-      "id": "plan",
+      "id": "planify",
       "name": "Planify",
       "kind": "agent",
       "position": {

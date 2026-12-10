@@ -501,6 +501,71 @@ describe('WorkflowGraph parallel "for each" states (B20)', () => {
     expect(badge.textContent).toContain('worktree');
   });
 
+  /** The rectangle of the badge of the top-level state `id`, in the coordinates of the canvas. */
+  function badgeBox(container: HTMLElement, id: string) {
+    const drawn = element(container, id);
+    const [tx, ty] = (drawn.getAttribute('transform')!.match(/-?[\d.]+/g) ?? []).map(Number);
+    const badge = drawn.querySelector(':scope > text.foreach')!;
+    const x = tx + Number(badge.getAttribute('x'));
+    const baseline = ty + Number(badge.getAttribute('y'));
+    return { x, y: baseline - 10, width: badge.textContent!.length * CHAR_WIDTH, height: 13 };
+  }
+
+  /** The points of the quadratic path `M x0,y0 Q cx,cy x2,y2`, its end included. */
+  function pathPoints(d: string, steps = 100) {
+    const [x0, y0, cx, cy, x2, y2] = (d.match(/-?[\d.]+/g) ?? []).map(Number);
+    return Array.from({ length: steps }, (_, i) => {
+      const t = (i + 1) / steps;
+      const u = 1 - t;
+      return { x: u * u * x0 + 2 * u * t * cx + t * t * x2, y: u * u * y0 + 2 * u * t * cy + t * t * y2 };
+    });
+  }
+
+  const inBox = (p: { x: number; y: number }, r: { x: number; y: number; width: number; height: number }) =>
+    p.x >= r.x && p.x <= r.x + r.width && p.y >= r.y && p.y <= r.y + r.height;
+
+  /** Whether the arrow from `from`, its head included, stays off the badge of `id`. */
+  function arrowClearOfBadge(container: HTMLElement, from: string, id: string): boolean {
+    const d = container.querySelector(`.edge[data-from="${from}"] path.line`)!.getAttribute('d')!;
+    const badge = badgeBox(container, id);
+    return pathPoints(d).every((point) => !inBox(point, badge));
+  }
+
+  it('A1: draws the badge of a node where the incoming arrow and its head do not cross it', () => {
+    // The remark: Planify above Tasks, the "planned" arrow drawn through the badge, its head hidden under it.
+    const { container } = draw([
+      state('plan', 'agent', 240, 160, { name: 'Planify', transitions: [to('tasks', 'planned')] }),
+      tasks({ worktree: true, position: { x: 240, y: 300 } }),
+    ]);
+    expect(arrowClearOfBadge(container, 'plan', 'tasks')).toBe(true);
+  });
+
+  it('A1: draws the badge of a box where the incoming arrow and its head do not cross it', () => {
+    const box = state('tasks_box', 'agent', 240, 300, {
+      foreach: 'tasks("ready")',
+      worktree: true,
+      children: [state('in', 'initial', 20, 60, { transitions: [to('dev')] }), state('dev', 'agent', 80, 50)],
+    });
+    const { container } = draw([state('plan', 'agent', 240, 160, { transitions: [to('tasks_box', 'planned')] }), box]);
+    expect(arrowClearOfBadge(container, 'plan', 'tasks_box')).toBe(true);
+  });
+
+  it('A1: makes the canvas wide enough for the badge of the rightmost state', () => {
+    const { container } = draw([tasks({ worktree: true })]);
+    const badge = badgeBox(container, 'tasks');
+    expect(Number(container.querySelector('svg')!.getAttribute('width'))).toBeGreaterThanOrEqual(badge.x + badge.width);
+  });
+
+  it('A1: shows the whole id of the sub-workflow on the node, its full name in the tooltip', () => {
+    // The remark: the node showed "Examples / Develop …" instead of dev-review-task.
+    const { container } = draw([tasks()], () => 'Examples / Develop and review a task');
+    const node = element(container, 'tasks');
+    const sub = node.querySelector('text.sub')!;
+    expect(sub.textContent).toBe('dev-review-task');
+    expect(fitsInNode(sub)).toBe(true);
+    expect(node.querySelector(':scope > title')!.textContent).toContain('Examples / Develop and review a task');
+  });
+
   it('draws a sub-workflow state and a box with no foreach as today: no stack, no badge', () => {
     const box = state('plain_box', 'agent', 400, 100, {
       children: [state('in', 'initial', 20, 60, { transitions: [to('dev')] }), state('dev', 'agent', 80, 50)],
