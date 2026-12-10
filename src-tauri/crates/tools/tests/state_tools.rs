@@ -429,7 +429,7 @@ fn update_state_saves_the_fields_given_and_keeps_the_others() {
     let changes = StateChanges {
         prompt: Some("Plan the work.".to_string()),
         position: Some(Position { x: 12.0, y: 34.0 }),
-        tools: Some(vec!["read_file".to_string()]),
+        tools: Some(vec!["Read".to_string()]),
         max_turns: Some(8),
         model: Some("gpt-5".to_string()),
         ..StateChanges::default()
@@ -441,7 +441,7 @@ fn update_state_saves_the_fields_given_and_keeps_the_others() {
     assert_eq!(planner.kind, StateKind::Agent);
     assert_eq!(planner.prompt, "Plan the work.");
     assert_eq!(planner.position, Position { x: 12.0, y: 34.0 });
-    assert_eq!(planner.tools, vec!["read_file".to_string()]);
+    assert_eq!(planner.tools, vec!["Read".to_string()]);
     assert_eq!(planner.max_turns, Some(8));
     assert_eq!(planner.model, Some("gpt-5".to_string()));
 }
@@ -961,4 +961,109 @@ fn update_state_schema_of_the_registry_describes_foreach_and_lists_the_run_tools
     assert!(tools.contains("run_next"), "{tools}");
     assert!(tools.contains("run_branch_done"), "{tools}");
     assert!(tools.contains("run_cancel"), "{tools}");
+}
+
+// For each on a sub-workflow state or a box, and a git worktree per child run.
+
+#[test]
+fn update_state_with_foreach_on_a_subworkflow_state_keeps_the_call_in_the_workflow_file() {
+    let fixture = Fixture::new();
+    let tasks = fixture.added(StateKind::Subworkflow, "Tasks", None);
+
+    let updated = fixture
+        .update_through_registry(&tasks, serde_json::json!({"foreach": READY_TASKS}))
+        .unwrap();
+
+    assert_eq!(updated["foreach"], READY_TASKS);
+    assert_eq!(fixture.state(&tasks).foreach.as_deref(), Some(READY_TASKS));
+}
+
+#[test]
+fn update_state_with_foreach_on_a_box_of_any_kind_keeps_the_call_in_the_workflow_file() {
+    let fixture = Fixture::new();
+    for kind in [StateKind::Human, StateKind::Tool] {
+        let name = format!("Box {kind:?}");
+        let tasks_box = fixture.added(kind, &name, None);
+        fixture.added(StateKind::Agent, &format!("Dev {kind:?}"), Some(&tasks_box));
+
+        let updated = fixture
+            .update_through_registry(&tasks_box, serde_json::json!({"foreach": READY_TASKS}))
+            .unwrap();
+
+        assert_eq!(updated["foreach"], READY_TASKS);
+        assert_eq!(
+            fixture.state(&tasks_box).foreach.as_deref(),
+            Some(READY_TASKS)
+        );
+    }
+}
+
+#[test]
+fn update_state_with_worktree_on_a_state_with_foreach_saves_the_flag() {
+    let fixture = Fixture::new();
+    let tasks = fixture.added(StateKind::Subworkflow, "Tasks", None);
+
+    let updated = fixture
+        .update_through_registry(
+            &tasks,
+            serde_json::json!({"foreach": READY_TASKS, "worktree": true}),
+        )
+        .unwrap();
+
+    assert_eq!(updated["worktree"], true);
+    assert!(fixture.state(&tasks).worktree);
+    fixture
+        .update_through_registry(&tasks, serde_json::json!({"worktree": false}))
+        .unwrap();
+    assert!(!fixture.state(&tasks).worktree);
+}
+
+#[test]
+fn update_state_with_worktree_on_a_state_without_foreach_is_refused_and_nothing_saved() {
+    let fixture = Fixture::new();
+    let tasks = fixture.added(StateKind::Subworkflow, "Tasks", None);
+
+    fixture.assert_foreach_refused(&tasks, serde_json::json!({"worktree": true}), "for each");
+    fixture
+        .update_through_registry(
+            &tasks,
+            serde_json::json!({"foreach": READY_TASKS, "worktree": true}),
+        )
+        .unwrap();
+    fixture.assert_foreach_refused(
+        &tasks,
+        serde_json::json!({"foreach": null, "worktree": true}),
+        "for each",
+    );
+}
+
+#[test]
+fn update_state_removing_the_foreach_also_removes_the_worktree_flag() {
+    let fixture = Fixture::new();
+    let tasks = fixture.added(StateKind::Subworkflow, "Tasks", None);
+    fixture
+        .update_through_registry(
+            &tasks,
+            serde_json::json!({"foreach": READY_TASKS, "worktree": true}),
+        )
+        .unwrap();
+
+    fixture
+        .update_through_registry(&tasks, serde_json::json!({"foreach": null}))
+        .unwrap();
+
+    let tasks = fixture.state(&tasks);
+    assert_eq!((tasks.foreach, tasks.worktree), (None, false));
+}
+
+#[test]
+fn update_state_schema_of_the_registry_has_a_boolean_worktree() {
+    let definitions = tools::registry::definitions();
+    let update_state = definitions
+        .iter()
+        .find(|definition| definition.name == "update_state")
+        .unwrap();
+
+    let worktree = &update_state.schema["properties"]["worktree"];
+    assert_eq!(worktree["type"], "boolean");
 }

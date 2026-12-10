@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use model::Store;
 use serde_json::{Value, json};
 
+use crate::dependencies::{runners_of, workflow_ref};
 use crate::workflow_tools::load_workflow;
 use crate::workspace_tools::load_workspace;
 use crate::{ToolResult, file_error};
@@ -29,15 +30,35 @@ pub fn write_python_tools(
     Ok(json!({"file": file.display().to_string()}))
 }
 
-/// The names of the public functions defined at the top level of the tools file, in file order.
+/// The names of the Python tools of the workflow: those of its tools file, then those of every workflow that
+/// runs it as a sub-workflow, at any depth.
 pub fn list_python_tools(store: &Store, workspace_id: &str, workflow_id: &str) -> ToolResult {
     let names = python_tool_names(store, workspace_id, workflow_id)?;
     Ok(Value::Array(names.into_iter().map(Value::String).collect()))
 }
 
-/// The names of the public functions defined at the top level of the tools file, in file order; none when
-/// the file does not exist.
+/// The names of the Python tools of the workflow: the public functions of its own tools file, in file order,
+/// then those of the tools files of every workflow that runs it as a sub-workflow, nearest first, at any
+/// depth; each name once.
 pub fn python_tool_names(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+) -> Result<Vec<String>, String> {
+    let mut names = own_tool_names(store, workspace_id, workflow_id)?;
+    for runner in runners_of(store, &workflow_ref(workspace_id, workflow_id)) {
+        for name in own_tool_names(store, &runner.workspace, &runner.workflow)? {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    Ok(names)
+}
+
+/// The names of the public functions defined at the top level of the tools file of the workflow, in file
+/// order; none when the file does not exist.
+fn own_tool_names(
     store: &Store,
     workspace_id: &str,
     workflow_id: &str,

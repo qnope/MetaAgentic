@@ -82,9 +82,12 @@ pub struct State {
     /// A collapsed box is drawn as a simple node.
     pub collapsed: bool,
     /// For an agent state: the tool call, such as `tdd_progress("ready")`, whose items each open
-    /// a branch. Absent in older files.
+    /// a branch; for a sub-workflow state or a box: whose items each open a child run. Absent in older files.
     #[serde(default)]
     pub foreach: Option<String>,
+    /// For a state with a `foreach`: each child run works in its own git worktree. Absent in older files.
+    #[serde(default)]
+    pub worktree: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

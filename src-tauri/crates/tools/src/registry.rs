@@ -339,7 +339,7 @@ fn update_state_schema() -> Value {
             "tools": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "The names of the tools the agent may use: built-in tools, run_start, run_event, run_status, run_next, run_branch_done, run_cancel, and the Python tools of the workflow (list_python_tools).",
+                "description": "The names of the tools the agent may use: the built-in tools Read, Write, Edit, Bash, WebSearch, Git, the run tools run_start, run_event, run_status, run_next, run_branch_done, run_cancel, and the Python tools of the workflow (list_python_tools).",
             },
             "max_turns": {
                 "type": "integer",
@@ -349,7 +349,11 @@ fn update_state_schema() -> Value {
             "prompt": text("The system prompt of the state."),
             "foreach": {
                 "type": ["string", "null"],
-                "description": "For an agent state only: the call function(arguments) of a Python tool of the workflow, such as tdd_progress(\"ready\"), whose items each open a branch of the state; the arguments are Python literals. null removes it.",
+                "description": "For an agent state, a sub-workflow state or a box (a state with children) only: the call function(arguments) of a Python tool of the workflow, such as tasks(\"ready\"), whose items each open a branch of an agent state, or a child run of the sub-workflow or of the level inside the box; the arguments are Python literals. null removes it, with its worktree flag.",
+            },
+            "worktree": {
+                "type": "boolean",
+                "description": "For a state with a foreach only: whether each child run works in its own git worktree.",
             },
             "collapsed": {
                 "type": "boolean",
@@ -663,7 +667,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "list_python_tools",
-        description: "Returns the names of the Python tools of a workflow: the public top-level functions of its tools file, in file order.",
+        description: "Returns the names of the Python tools of a workflow: the public top-level functions of its tools file, in file order, then those of the tools files of every workflow that runs it as a sub-workflow, at any depth.",
         schema: workflow_schema,
         run: |store, args| {
             let args: WorkflowArgs = parse("list_python_tools", args)?;

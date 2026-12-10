@@ -93,6 +93,22 @@ pub(crate) fn check_unused(
     Err(format!("Used by: {}", users.join(", ")))
 }
 
+/// Every workflow that runs `workflow` as a sub-workflow, at any depth: the nearest ones first.
+pub(crate) fn runners_of(store: &Store, workflow: &WorkflowRef) -> Vec<WorkflowRef> {
+    let edges = all_edges(&store.load());
+    let mut runners: Vec<WorkflowRef> = Vec::new();
+    let mut queue = VecDeque::from([workflow.clone()]);
+    while let Some(run) = queue.pop_front() {
+        for edge in edges.iter().filter(|edge| edge.to == run) {
+            if &edge.from != workflow && !runners.contains(&edge.from) {
+                runners.push(edge.from.clone());
+                queue.push_back(edge.from.clone());
+            }
+        }
+    }
+    runners
+}
+
 pub(crate) fn workflow_ref(workspace_id: &str, workflow_id: &str) -> WorkflowRef {
     WorkflowRef {
         workspace: workspace_id.to_string(),

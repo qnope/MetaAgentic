@@ -45,13 +45,30 @@ pub struct StateChanges {
     pub collapsed: Option<bool>,
     /// The workflow that a sub-workflow state runs, by ids.
     pub subworkflow: Option<WorkflowRef>,
-    /// The call `function(arguments)` whose items each open a branch of an agent state; `Some(None)` for
-    /// an explicit null, which removes it.
+    /// The call `function(arguments)` whose items each open a branch of an agent state, or a child run of a
+    /// sub-workflow state or a box; `Some(None)` for an explicit null, which removes it with the worktree flag.
     #[serde(deserialize_with = "change_to_null")]
     pub foreach: Option<Option<String>>,
+    /// Whether each child run of the for each works in its own git worktree; for a state with a for each only.
+    pub worktree: Option<bool>,
 }
 
-const FOREACH_ON_AGENT: &str = "Only an agent state has a for each call.";
+const FOREACH_PLACES: &str = "Only an agent state, a sub-workflow state or a box (a state with children) has a for each call.";
+const WORKTREE_WITHOUT_FOREACH: &str =
+    "Only a state with a for each call has a git worktree per run.";
+
+/// The tools of the client that a state may declare, besides the run tools and the Python tools.
+const BUILT_IN_TOOLS: [&str; 6] = ["Read", "Write", "Edit", "Bash", "WebSearch", "Git"];
+
+/// The tools of the workflow server that follow a run.
+const RUN_TOOLS: [&str; 6] = [
+    "run_start",
+    "run_event",
+    "run_status",
+    "run_next",
+    "run_branch_done",
+    "run_cancel",
+];
 
 /// A new state in the level under its parent, with the workflow default model for an agent or a tool; returns
 /// it as saved, at the place it got.
@@ -117,8 +134,17 @@ pub fn update_state(
         Some(change) => checked_foreach(store, workspace_id, workflow_id, change.as_deref())?,
         None => current.foreach.clone(),
     };
-    if foreach.is_some() && kind != StateKind::Agent {
-        return Err(FOREACH_ON_AGENT.to_string());
+    let may_have_foreach =
+        kind == StateKind::Agent || kind == StateKind::Subworkflow || !current.children.is_empty();
+    if foreach.is_some() && !may_have_foreach {
+        return Err(FOREACH_PLACES.to_string());
+    }
+    let worktree = foreach.is_some() && changes.worktree.unwrap_or(current.worktree);
+    if changes.worktree == Some(true) && foreach.is_none() {
+        return Err(WORKTREE_WITHOUT_FOREACH.to_string());
+    }
+    if let Some(tools) = &changes.tools {
+        check_tools(store, workspace_id, workflow_id, tools)?;
     }
 
     // A box that is collapsed or expanded changes size like one whose content changes.
@@ -137,6 +163,7 @@ pub fn update_state(
         state.transitions.clear();
     }
     state.foreach = foreach;
+    state.worktree = worktree;
     apply_settings(state, changes);
     if let Some(boxes) = &boxes {
         make_room(&mut workflow, boxes);
@@ -200,8 +227,8 @@ fn free_state_name<'name>(
     Ok(name)
 }
 
-/// The call of a for each, trimmed, when it is of the form `function(arguments)` with a function of the tools
-/// file of the workflow.
+/// The call of a for each, trimmed, when it is of the form `function(arguments)` with a Python tool of the
+/// workflow.
 fn checked_foreach(
     store: &Store,
     workspace_id: &str,
@@ -215,6 +242,34 @@ fn checked_foreach(
     let functions = python_tool_names(store, workspace_id, workflow_id)?;
     parse_call(call, Some(&functions))?;
     Ok(Some(call.to_string()))
+}
+
+/// An error that names each tool that is neither built in, a run tool, nor a Python tool of the workflow.
+fn check_tools(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+    tools: &[String],
+) -> Result<(), String> {
+    let python_tools = python_tool_names(store, workspace_id, workflow_id)?;
+    let unknown: Vec<&str> = tools
+        .iter()
+        .map(String::as_str)
+        .filter(|tool| {
+            !BUILT_IN_TOOLS.contains(tool)
+                && !RUN_TOOLS.contains(tool)
+                && !python_tools.iter().any(|python_tool| python_tool == tool)
+        })
+        .collect();
+    if unknown.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Unknown tools: {}. A state may declare {}, {} and the Python tools of the workflow (list_python_tools).",
+        unknown.join(", "),
+        BUILT_IN_TOOLS.join(", "),
+        RUN_TOOLS.join(", "),
+    ))
 }
 
 fn check_kind_change(

@@ -220,7 +220,7 @@ fn each_tool_runs_with_the_arguments_named_as_the_ui_sends_them() {
     let updated = call(
         &store,
         "update_state",
-        &with(json!({"state": plan, "prompt": "Plan it.", "max_turns": 3, "tools": ["read"]})),
+        &with(json!({"state": plan, "prompt": "Plan it.", "max_turns": 3, "tools": ["Read"]})),
     )
     .unwrap();
     assert_eq!(updated["prompt"], "Plan it.");
