@@ -46,6 +46,8 @@ export interface Edge {
   /** Empty for the arrow of an Initial step. */
   label: string;
   initial: boolean;
+  /** The rectangle holding the arrow and its label (not the empty label of the arrow of an Initial step). */
+  bounds: Rect;
 }
 
 /** A state drawn as a box holding its child graph: it has children and is not collapsed. */
@@ -54,14 +56,45 @@ export function isBox(state: State): boolean {
 }
 
 /**
- * The size of the element of a state: a circle, a node, or a box that fits its children, and the badges of their
- * stacks, with a margin.
+ * The sizes of the states already computed during the current outermost call of `stateSize` or `levelEdges`: the
+ * size of a box depends on the arrows of its children, which depend on the sizes of the children. Dropped at the
+ * end of the call, as the states may change between two calls.
+ */
+let sizes: Map<State, Size> | null = null;
+
+function withSizes<T>(compute: () => T): T {
+  if (sizes) return compute();
+  sizes = new Map();
+  try {
+    return compute();
+  } finally {
+    sizes = null;
+  }
+}
+
+/**
+ * The size of the element of a state: a circle, a node, or a box that fits its children, the badges of their
+ * stacks, and the arrows between them with their labels, with a margin.
  */
 export function stateSize(state: State): Size {
+  return withSizes(() => {
+    const known = sizes!.get(state);
+    if (known) return known;
+    const size = computeSize(state);
+    sizes!.set(state, size);
+    return size;
+  });
+}
+
+function computeSize(state: State): Size {
   if (state.kind === 'initial') return { width: INITIAL_SIZE, height: INITIAL_SIZE };
   if (!isBox(state)) return { width: NW, height: NH };
-  const right = Math.max(...state.children.map((child) => rightOf(child)));
-  const bottom = Math.max(...state.children.map((child) => child.position.y + stateSize(child).height));
+  const arrows = levelEdges(state.children).map((edge) => edge.bounds);
+  const right = Math.max(...state.children.map((child) => rightOf(child)), ...arrows.map((r) => r.x + r.width));
+  const bottom = Math.max(
+    ...state.children.map((child) => child.position.y + stateSize(child).height),
+    ...arrows.map((r) => r.y + r.height),
+  );
   return {
     width: Math.max(NW, right + BOX_MARGIN),
     height: Math.max(BOX_HEADER + NH, bottom + BOX_MARGIN),
@@ -321,17 +354,48 @@ export function edgeGeom(
   label: Size = { width: 0, height: 0 },
   obstacles: Rect[] = [],
   placed: Rect[] = [],
-): { d: string; lx: number; ly: number } {
+): { d: string; lx: number; ly: number; curveBounds: Rect } {
   let c = curve(a, b, bend, label);
   if (crosses(c, obstacles)) c = detour(a, b, bend, label, obstacles) ?? c;
   const { p0, control, p2 } = c;
   const center = placeLabel(c, label, placed, [...obstacles, a, b]);
-  return { d: `M${p0.x},${p0.y} Q${control.x},${control.y} ${p2.x},${p2.y}`, lx: center.x, ly: center.y };
+  return {
+    d: `M${p0.x},${p0.y} Q${control.x},${control.y} ${p2.x},${p2.y}`,
+    lx: center.x,
+    ly: center.y,
+    curveBounds: curveBounds(c),
+  };
+}
+
+/** The smallest rectangle holding the quadratic curve: its ends and the point where it turns, on each axis. */
+function curveBounds({ p0, control, p2 }: Curve): Rect {
+  const extent = (a: number, c: number, b: number) => {
+    const denominator = a - 2 * c + b;
+    const t = denominator ? (a - c) / denominator : -1;
+    const values = [a, b];
+    if (t > 0 && t < 1) values.push((1 - t) * (1 - t) * a + 2 * (1 - t) * t * c + t * t * b);
+    return [Math.min(...values), Math.max(...values)];
+  };
+  const [x0, x1] = extent(p0.x, control.x, p2.x);
+  const [y0, y1] = extent(p0.y, control.y, p2.y);
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+/** The smallest rectangle holding all the rectangles. */
+function union(rects: Rect[]): Rect {
+  const x = Math.min(...rects.map((r) => r.x));
+  const y = Math.min(...rects.map((r) => r.y));
+  return {
+    x,
+    y,
+    width: Math.max(...rects.map((r) => r.x + r.width)) - x,
+    height: Math.max(...rects.map((r) => r.y + r.height)) - y,
+  };
 }
 
 /** The shape of the element of a state: the circle of an Initial step, else its rectangle. */
-function stateShape(state: State): Shape {
-  return { ...stateRect(state), round: state.kind === 'initial' };
+function stateShape(state: State, rects: Map<string, Rect>): Shape {
+  return { ...rects.get(state.id)!, round: state.kind === 'initial' };
 }
 
 /**
@@ -346,31 +410,50 @@ function bendOf(rank: number, count: number, reverse: boolean): number {
 /** The key of the pair of states of a transition, the same in both directions. */
 const pairKey = (a: string, b: string) => (a < b ? `${a}\n${b}` : `${b}\n${a}`);
 
+/** The step by which the bend of an arrow grows until its label clears the labels of the other arrows. */
+const SPREAD_STEP = 8;
+
 /**
  * One arrow per transition of a level whose target is in the level, curved when the reverse transition exists, when
  * other transitions join the same source and target, or when another state of the level, or the badge of a stack, is
- * in its way. The labels of the arrows between the same two states are kept off each other.
+ * in its way. The labels of the arrows between the same two states are kept off each other: moved along their curve
+ * when there is room, else on a curve bent farther, however close the two states are.
  */
 export function levelEdges(level: State[]): Edge[] {
-  const byId = new Map(level.map((state) => [state.id, state]));
-  const badges = level.flatMap((state) => badgeRect(state) ?? []);
-  const placed = new Map<string, Rect[]>();
-  return level.flatMap((source) =>
-    source.transitions.flatMap((transition, idx) => {
-      const target = byId.get(transition.target);
-      if (!target) return [];
-      const reverse = target.transitions.some((back) => back.target === source.id);
-      const parallel = source.transitions.filter((other) => other.target === target.id);
-      const bend = bendOf(parallel.indexOf(transition), parallel.length, reverse);
-      const initial = source.kind === 'initial';
-      const label = initial ? '' : transitionLabel(transition);
-      const size = labelSize(label);
-      const obstacles = [...level.filter((other) => other !== source && other !== target).map(stateRect), ...badges];
-      const pair = pairKey(source.id, target.id);
-      const labels = placed.get(pair) ?? [];
-      const geom = edgeGeom(stateShape(source), stateShape(target), bend, size, obstacles, labels);
-      placed.set(pair, [...labels, labelBox({ x: geom.lx, y: geom.ly }, size)]);
-      return [{ from: source.id, idx, ...geom, lw: size.width, lh: size.height, label, initial }];
-    }),
-  );
+  return withSizes(() => {
+    const byId = new Map(level.map((state) => [state.id, state]));
+    const rects = new Map(level.map((state) => [state.id, stateRect(state)]));
+    const badges = level.flatMap((state) => badgeRect(state) ?? []);
+    const placed = new Map<string, Rect[]>();
+    return level.flatMap((source) =>
+      source.transitions.flatMap((transition, idx) => {
+        const target = byId.get(transition.target);
+        if (!target) return [];
+        const reverse = target.transitions.some((back) => back.target === source.id);
+        const parallel = source.transitions.filter((other) => other.target === target.id);
+        const bend = bendOf(parallel.indexOf(transition), parallel.length, reverse);
+        const initial = source.kind === 'initial';
+        const label = initial ? '' : transitionLabel(transition);
+        const size = labelSize(label);
+        const obstacles = [
+          ...level.filter((other) => other !== source && other !== target).map((other) => rects.get(other.id)!),
+          ...badges,
+        ];
+        const pair = pairKey(source.id, target.id);
+        const labels = placed.get(pair) ?? [];
+        const shapes = [stateShape(source, rects), stateShape(target, rects)] as const;
+        const geomAt = (extra: number) =>
+          edgeGeom(...shapes, bend + (Math.sign(bend) || 1) * extra, size, obstacles, labels);
+        const boxOf = (geom: { lx: number; ly: number }) => labelBox({ x: geom.lx, y: geom.ly }, size);
+        const covers = (geom: { lx: number; ly: number }) => labels.some((other) => overlap(boxOf(geom), other));
+        let geom = geomAt(0);
+        for (let extra = SPREAD_STEP; covers(geom) && extra <= DETOUR_LIMIT; extra += SPREAD_STEP) geom = geomAt(extra);
+        const { curveBounds, ...drawn } = geom;
+        const box = boxOf(geom);
+        placed.set(pair, [...labels, box]);
+        const bounds = initial ? curveBounds : union([curveBounds, box]);
+        return [{ from: source.id, idx, ...drawn, lw: size.width, lh: size.height, label, initial, bounds }];
+      }),
+    );
+  });
 }

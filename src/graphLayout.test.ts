@@ -388,4 +388,49 @@ describe('levelEdges of transitions between the same two states', () => {
     expect(edges).toHaveLength(3);
     expectDistinct(edges);
   });
+
+  it('keeps the labels of Review -> Dev approved, rejected and Dev -> Review apart, whatever the distance between the states', () => {
+    // The remark: in a tight box after "Arrange", "rejected" covers "approved".
+    for (const gap of [0, 10, 30, 50, 80, 150, 300]) {
+      const below = [
+        state('dev', 'agent', 32, 104, [to('review', 'developed')]),
+        state('review', 'agent', 24, 104 + NH + gap, [to('dev', 'approved'), to('dev', 'rejected')]),
+      ];
+      const beside = [
+        state('dev', 'agent', 32, 104, [to('review', 'developed')]),
+        state('review', 'agent', 32 + NW + gap, 110, [to('dev', 'approved'), to('dev', 'rejected')]),
+      ];
+      expectDistinct(levelEdges(below));
+      expectDistinct(levelEdges(beside));
+    }
+  });
+
+  it('keeps apart the labels of three transitions between two close states', () => {
+    const level = [
+      state('a', 'agent', 0, 0, [to('b', 'first'), to('b', 'second'), to('b', 'third')]),
+      state('b', 'agent', 0, NH + 20),
+    ];
+    expectDistinct(levelEdges(level));
+  });
+});
+
+describe('stateSize of a box with the arrows of its children', () => {
+  // The remark: the box "Tasks box" after "Arrange", the label "merged" of Dev -> End on its border.
+  const box = state('tasks-box', 'agent', 20, 194, [], [
+    state('initial-2', 'initial', 97, 34, [to('dev')]),
+    state('dev', 'agent', 32, 104, [to('review', 'developed'), to('end-2', 'merged')]),
+    state('end-2', 'final', 49, 312),
+    state('review', 'agent', 24, 208, [to('dev', 'approved'), to('dev', 'rejected')]),
+  ]);
+
+  it('holds every label and every arrow of its children inside its frame, under its header', () => {
+    const size = stateSize(box);
+    const frame = { x: 0, y: BOX_HEADER, width: size.width, height: size.height - BOX_HEADER };
+    const within = (r: Box) => r.x >= frame.x && r.y >= frame.y && r.x + r.width <= frame.width && r.y + r.height <= size.height;
+    const edges = levelEdges(box.children);
+    for (const edge of edges.filter((e) => e.label)) {
+      expect(within({ x: edge.lx - edge.lw / 2, y: edge.ly - edge.lh / 2, width: edge.lw, height: edge.lh })).toBe(true);
+    }
+    for (const edge of edges) for (const p of along(edge.d)) expect(within({ ...p, width: 0, height: 0 })).toBe(true);
+  });
 });

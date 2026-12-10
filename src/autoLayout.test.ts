@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { autoLayout, statePositions } from './autoLayout';
-import { BOX_HEADER, stateRect, stateSize, type Rect } from './graphLayout';
+import { BOX_HEADER, levelEdges, stateRect, stateSize, type Rect } from './graphLayout';
 import type { State, StateKind } from './types';
 
 /** A state at (0, 0) with a transition to each target, named by its event. */
@@ -152,6 +152,59 @@ describe('autoLayout', () => {
     const laidOut = await autoLayout(level);
 
     expect(overlaps(laidOut)).toEqual([]);
+  });
+
+  it('keeps the labels of the arrows of a box apart and inside its frame (the box of the remark, arranged)', async () => {
+    const box = {
+      ...state('tasks-box', 'agent', [['finished', 'end']], [
+        state('initial-2', 'initial', [['', 'dev']]),
+        state('dev', 'agent', [['developed', 'review'], ['merged', 'end-2']]),
+        state('end-2', 'final'),
+        state('review', 'agent', [['approved', 'dev'], ['rejected', 'dev']]),
+      ]),
+      foreach: 'tasks("ready")',
+      worktree: true,
+    };
+    const level = [
+      state('initial', 'initial', [['', 'plan']]),
+      state('plan', 'agent', [['planned', 'tasks-box']]),
+      box,
+      state('end', 'final'),
+    ];
+
+    const laidOut = (await autoLayout(level)).find((s) => s.id === 'tasks-box')!;
+    const size = stateSize(laidOut);
+    const labels = levelEdges(laidOut.children)
+      .filter((edge) => edge.label)
+      .map((edge) => ({ label: edge.label, x: edge.lx - edge.lw / 2, y: edge.ly - edge.lh / 2, width: edge.lw, height: edge.lh }));
+
+    expect(labels.map((l) => l.label).sort()).toEqual(['approved', 'developed', 'merged', 'rejected']);
+    labels.forEach((a, i) => labels.slice(i + 1).forEach((b) => expect(overlap(a, b), `${a.label}/${b.label}`).toBe(false)));
+    for (const l of labels) {
+      expect(l.x, l.label).toBeGreaterThanOrEqual(0);
+      expect(l.y, l.label).toBeGreaterThanOrEqual(BOX_HEADER);
+      expect(l.x + l.width, l.label).toBeLessThanOrEqual(size.width);
+      expect(bottom(l), l.label).toBeLessThanOrEqual(size.height);
+    }
+  });
+
+  it('keeps inside the frame of a box the labels of arrows bent to the left of its children', async () => {
+    const box = state('box', 'agent', [], [
+      state('in-initial', 'initial', [['', 'a']]),
+      state('a', 'agent', [['first long label', 'b'], ['second long label', 'b'], ['third long label', 'b']]),
+      state('b', 'agent', [['back again', 'a'], ['end', 'in-final']]),
+      state('in-final', 'final'),
+    ]);
+
+    const [laidOut] = await autoLayout([box]);
+    const size = stateSize(laidOut);
+
+    for (const { label, bounds } of levelEdges(laidOut.children)) {
+      expect(bounds.x, label).toBeGreaterThanOrEqual(0);
+      expect(bounds.y, label).toBeGreaterThanOrEqual(BOX_HEADER);
+      expect(bounds.x + bounds.width, label).toBeLessThanOrEqual(size.width);
+      expect(bottom(bounds), label).toBeLessThanOrEqual(size.height);
+    }
   });
 
   it('gives a position to every state of every depth', async () => {

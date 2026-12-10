@@ -2,7 +2,7 @@
 // first layer and the Final steps on the last one, the children of each box laid out first so that the box
 // knows its size. Positions are relative to the box of the parent, as in the model.
 import ELK, { type ElkExtendedEdge, type ElkNode } from 'elkjs/lib/elk.bundled.js';
-import { BOX_HEADER, BOX_MARGIN, stateSize } from './graphLayout';
+import { BOX_HEADER, BOX_MARGIN, levelEdges, stateSize } from './graphLayout';
 import type { State } from './types';
 
 const elk = new ELK();
@@ -109,10 +109,23 @@ async function layoutLevel(level: State[], padding: { top: number; left: number 
   };
   const laidOut = await elk.layout(graph);
   const nodes = new Map((laidOut.children ?? []).map((node) => [node.id, node]));
-  return states.map((state) => {
+  const placed = states.map((state) => {
     const node = nodes.get(state.id)!;
     return { ...state, position: { x: Math.round(node.x ?? 0), y: Math.round(node.y ?? 0) } };
   });
+  return clearArrows(placed, padding);
+}
+
+/**
+ * The states of a level moved right and down so that the arrows and labels between them, which may bend past the
+ * states, stay inside the padding: inside the frame of their box, under its header.
+ */
+function clearArrows(level: State[], padding: { top: number; left: number }): State[] {
+  const arrows = levelEdges(level).map((edge) => edge.bounds);
+  const dx = Math.ceil(Math.max(0, padding.left - Math.min(...arrows.map((r) => r.x))));
+  const dy = Math.ceil(Math.max(0, padding.top - Math.min(...arrows.map((r) => r.y))));
+  if (!dx && !dy) return level;
+  return level.map((state) => ({ ...state, position: { x: state.position.x + dx, y: state.position.y + dy } }));
 }
 
 /** The states of the top level, and every state they hold, at the positions of a new layout. */
