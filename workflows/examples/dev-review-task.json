@@ -72,7 +72,7 @@
         {
           "event": "merged",
           "target": "done",
-          "cond": "output(\"review.verdict\") == \"approved\""
+          "cond": ""
         }
       ],
       "children": [],

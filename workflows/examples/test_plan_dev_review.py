@@ -159,6 +159,31 @@ class SimulatedRunTest(unittest.TestCase):
         self.assertTrue(status["finished"])
         return status
 
+    def leave_as_installed(self, run, event):
+        """Leaves the current state of `run` the way the installed SKILL.md says: `run_next` when one of the
+        transitions of the state has a condition, `run_event` otherwise."""
+        state = state_of(read(SUBWORKFLOW_FILE), self.runs.status(run)["current"])
+        if any(transition["cond"] for transition in state["transitions"]):
+            return self.runs.next(run)
+        return self.runs.event(run, event)
+
+    def test_following_the_installed_skill_dev_goes_to_review_then_back_after_a_rejection_then_merges(self):
+        self.runs.start("feat")
+        self.runs.run_output("feat", "tasks", [task("T1")])
+        self.runs.event("feat", "planned")
+        run = "feat/T1"
+        self.runs.run_output(run, "report", "T1 developed")
+        self.assertEqual(self.leave_as_installed(run, "developed")["current"], "review")
+        self.runs.run_output(run, "verdict", "rejected")
+        self.runs.run_output(run, "remarks", ["Test the empty file"])
+        self.assertEqual(self.leave_as_installed(run, "rejected")["current"], "dev")
+        self.assertEqual(self.leave_as_installed(run, "developed")["current"], "review")
+        self.runs.run_output(run, "verdict", "approved")
+        self.runs.run_output(run, "remarks", [])
+        self.assertEqual(self.leave_as_installed(run, "approved")["current"], "dev")
+        self.runs.run_output(run, "report", "T1 merged")
+        self.assertTrue(self.leave_as_installed(run, "merged")["finished"])
+
     def test_four_open_first_then_t6_and_t3_open_t2_goes_back_to_dev_and_the_run_ends_with_six_reports(self):
         self.assertEqual(self.runs.start("feat")["current"], "planify")
         plan = [task("T1"), task("T2"), task("T3", ["T1"]), task("T4"), task("T5"), task("T6")]
@@ -174,9 +199,6 @@ class SimulatedRunTest(unittest.TestCase):
         self.assertEqual({field: self.runs.run_input("feat/T1", "item")[field] for field in TASK_FIELDS}, plan[0])
         self.assertIsNone(self.runs.run_input("feat/T1", "verdict"))
         self.assertIsNone(self.runs.run_input("feat/T1", "remarks"))
-        self.runs.run_output("feat/T1", "report", "T1 not reviewed")
-        with self.assertRaises(server.RunError):
-            self.runs.event("feat/T1", "merged")
 
         self.finish("T4")
         self.assertEqual(self.running(), ["T1", "T2", "T5", "T6"])
