@@ -15,9 +15,12 @@ interface IoSettingsProps {
 
 type OutputKind = Output['kind'];
 
+/** The path of a new file output, `<name>.md`, or of a files output, `<name>_{N}.md`. */
+const defaultPath = (name: string, kind: OutputKind) => (kind === 'files' ? `${name}_{N}.md` : `${name}.md`);
+
 /** The output as `update_state` takes it: a type for a value output, a path for a file output. */
 function outputOf(name: string, kind: OutputKind, type: OutputType | undefined, path: string | undefined): Output {
-  return kind === 'value' ? { name, kind, type: type ?? 'text' } : { name, kind, path: path ?? `${name}.md` };
+  return kind === 'value' ? { name, kind, type: type ?? 'text' } : { name, kind, path: path || defaultPath(name, kind) };
 }
 
 const clean = (output: Output) => outputOf(output.name, output.kind, output.type, output.path);
@@ -50,6 +53,7 @@ export function IoSettings({ workflow, state, tools }: IoSettingsProps) {
           <OutputRow
             key={index}
             output={output}
+            invalid={tools.invalid('outputs')}
             onChange={(next) => void saveOutputs(replace(outputs, index, next))}
             onRemove={() => void saveOutputs(without(outputs, index))}
           />
@@ -97,6 +101,7 @@ function KindSelect({
     <select aria-label={label} value={value} onChange={(event) => onChange(event.target.value as OutputKind)}>
       <option value="value">value</option>
       <option value="file">file</option>
+      <option value="files">files</option>
     </select>
   );
 }
@@ -131,20 +136,26 @@ function RemoveButton({ label, onClick }: { label: string; onClick: () => void }
 
 interface OutputRowProps {
   output: Output;
+  invalid: boolean;
   onChange: (output: Output) => void;
   onRemove: () => void;
 }
 
 /** An output of the state: each committed change saves it. */
-function OutputRow({ output, onChange, onRemove }: OutputRowProps) {
+function OutputRow({ output, invalid, onChange, onRemove }: OutputRowProps) {
   const of = `of the output ${output.name}`;
+  /** Changes with each kind change, so that the path field drops a refused draft and shows the saved path. */
+  const [kindChanges, setKindChanges] = useState(0);
   return (
     <div className="tr io-row">
       <SavedInput aria-label={`Name ${of}`} value={output.name} onSave={(name) => onChange({ ...output, name })} />
       <KindSelect
         label={`Kind ${of}`}
         value={output.kind}
-        onChange={(kind) => onChange(outputOf(output.name, kind, undefined, undefined))}
+        onChange={(kind) => {
+          setKindChanges((count) => count + 1);
+          onChange(outputOf(output.name, kind, undefined, undefined));
+        }}
       />
       {output.kind === 'value' ? (
         <TypeSelect
@@ -154,8 +165,10 @@ function OutputRow({ output, onChange, onRemove }: OutputRowProps) {
         />
       ) : (
         <SavedInput
+          key={kindChanges}
           aria-label={`Path ${of}`}
           value={output.path ?? ''}
+          invalid={invalid}
           onSave={(path) => onChange({ ...output, path })}
         />
       )}
@@ -169,12 +182,12 @@ function NewOutput({ onAdd }: { onAdd: (output: Output) => Promise<boolean> }) {
   const [name, setName] = useState('');
   const [kind, setKind] = useState<OutputKind>('value');
   const [type, setType] = useState<OutputType>('text');
-  const [path, setPath] = useState('');
+  const [path, setPath] = useState<string | null>(null);
 
   async function add() {
-    if (await onAdd(outputOf(name.trim(), kind, type, path.trim()))) {
+    if (await onAdd(outputOf(name.trim(), kind, type, path?.trim()))) {
       setName('');
-      setPath('');
+      setPath(null);
     }
   }
 
@@ -195,7 +208,7 @@ function NewOutput({ onAdd }: { onAdd: (output: Output) => Promise<boolean> }) {
           type="text"
           aria-label="Path of the new output"
           placeholder="~/work/{run}/name.md"
-          value={path}
+          value={path ?? (kind === 'files' ? defaultPath(name.trim(), kind) : '')}
           onChange={(event) => setPath(event.target.value)}
         />
       )}

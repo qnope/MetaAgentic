@@ -12,6 +12,7 @@ SUMMARY = {"name": "summary", "kind": "value", "type": "text"}
 DATA = {"name": "data", "kind": "value", "type": "json"}
 TASKS = {"name": "tasks", "kind": "value", "type": "list"}
 SPEC = {"name": "spec", "kind": "file", "path": "spec.md"}
+SERIES = {"name": "tasks_files", "kind": "files", "path": "tasks_{N}.md"}
 DECLARED = [SUMMARY, DATA, TASKS, SPEC]
 
 
@@ -140,6 +141,23 @@ class ExpandPathTest(unittest.TestCase):
 
     def test_an_absolute_path_is_kept(self):
         self.assertEqual(expand_path("/tmp/{run}.md", "feat", "/project"), str(Path("/tmp/feat.md")))
+
+
+class MissingSeriesTest(unittest.TestCase):
+    # B11
+    def test_a_files_output_is_missing_until_one_file_matches(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(missing([SERIES], {}, "feat", folder), ["tasks_files"])
+            (Path(folder) / "tasks_a.md").write_text("x")
+            self.assertEqual(missing([SERIES], {}, "feat", folder), ["tasks_files"])
+            (Path(folder) / "tasks_4.md").write_text("x")
+            self.assertEqual(missing([SERIES], {}, "feat", folder), [])
+
+    def test_file_and_value_outputs_are_unchanged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(missing([SPEC, SUMMARY, SERIES], {}, "feat", folder), ["spec", "summary", "tasks_files"])
+            (Path(folder) / "spec.md").write_text("x")
+            self.assertEqual(missing([SPEC, SUMMARY], {"summary": "s"}, "feat", folder), [])
 
 
 if __name__ == "__main__":

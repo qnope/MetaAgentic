@@ -46,21 +46,22 @@ const INPUTS = [
 const developer = (extra: Partial<State> = {}) => state('dev', 'agent', { inputs: INPUTS, ...extra });
 
 const run = vi.fn<PanelTools['run']>();
+const errors: Record<string, string> = {};
 const tools: PanelTools = {
   run,
-  error: () => '',
+  error: (key) => errors[key] ?? '',
   invalid: () => false,
   setError: () => {},
   clearError: () => {},
 };
 
-function show(selected: State) {
+function show(selected: State, others: State[] = []) {
   const workflow: Workflow = {
     id: 'tdd',
     name: 'TDD',
     updated: 0,
     settings: { default_model: 'gpt-5', max_iterations: 10, mode: 'sequential', default_effort: null },
-    states: [state('start', 'initial'), planner, selected, state('end', 'final')],
+    states: [state('start', 'initial'), planner, ...others, selected, state('end', 'final')],
     messages: [],
   };
   return render(<ForEachSettings workspace="dev" workflow={workflow} state={selected} tools={tools} />);
@@ -214,5 +215,104 @@ describe('ForEachSettings max in parallel (B29)', () => {
     await userEvent.tab();
 
     expect(run).toHaveBeenLastCalledWith('max_parallel', 'update_state', { state: 'dev', max_parallel: null });
+  });
+});
+
+describe('ForEachSettings sources of other states (B19, B20, B21)', () => {
+  const planifier = state('planifier', 'agent', {
+    outputs: [
+      { name: 'tasks', kind: 'files', path: 'out/{N}.md' },
+      { name: 'items', kind: 'value', type: 'list' },
+      { name: 'notes', kind: 'value', type: 'text' },
+      { name: 'report', kind: 'file', path: 'r.md' },
+    ],
+  });
+
+  it('B19: lists the files and list outputs of other states, not the text and file outputs', async () => {
+    show(state('dev', 'agent'), [planifier]);
+
+    await userEvent.click(forEach());
+
+    await waitFor(() =>
+      expect(optionTexts(source())).toEqual([
+        '— Choose a source —',
+        'planner.tasks',
+        'planifier.tasks',
+        'planifier.items',
+        'tdd_progress',
+        'lint_code',
+      ]),
+    );
+  });
+
+  it('B19: offers neither the state itself nor its children', async () => {
+    const child = state('kid', 'agent', { outputs: [{ name: 'kids', kind: 'files', path: 'k{N}' }] });
+    const box = state('group', 'box', {
+      children: [state('in', 'initial'), child],
+      outputs: [{ name: 'mine', kind: 'files', path: 'm{N}' }],
+    });
+    show(box);
+
+    await userEvent.click(forEach());
+
+    await screen.findByRole('option', { name: 'lint_code' });
+    const texts = optionTexts(source());
+    expect(texts).not.toContain('group.mine');
+    expect(texts).not.toContain('kid.kids');
+  });
+
+  it('B20: picking planifier.tasks saves the input and the foreach in one update_state', async () => {
+    show(developer(), [planifier]);
+
+    await userEvent.click(forEach());
+    await userEvent.selectOptions(source(), 'planifier.tasks');
+
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenLastCalledWith('foreach', 'update_state', {
+      state: 'dev',
+      inputs: [...INPUTS, { name: 'tasks2', from: 'planifier.tasks', cond: '' }],
+      foreach: 'input("tasks2")',
+    });
+  });
+
+  it('B20: names the input after the output when the name is free', async () => {
+    show(state('dev', 'agent'), [planifier]);
+
+    await userEvent.click(forEach());
+    await userEvent.selectOptions(source(), 'planifier.tasks');
+
+    expect(run).toHaveBeenLastCalledWith('foreach', 'update_state', {
+      state: 'dev',
+      inputs: [{ name: 'tasks', from: 'planifier.tasks', cond: '' }],
+      foreach: 'input("tasks")',
+    });
+  });
+
+  it('B21: an output that has an input is listed once as input("<name>") and picking it saves the foreach only', async () => {
+    const dev = state('dev', 'agent', { inputs: [{ name: 'tasks', from: 'planifier.tasks', cond: '' }] });
+    show(dev, [planifier]);
+
+    await userEvent.click(forEach());
+    await waitFor(() => expect(optionTexts(source())).toContain('input("tasks")'));
+    const texts = optionTexts(source());
+    expect(texts.filter((text) => text === 'input("tasks")')).toHaveLength(1);
+    expect(texts).not.toContain('planifier.tasks');
+    await userEvent.selectOptions(source(), 'input("tasks")');
+
+    expect(run).toHaveBeenLastCalledWith('foreach', 'update_state', { state: 'dev', foreach: 'input("tasks")' });
+  });
+
+  it('shows the error of the tool under the Source and no input that was not saved', async () => {
+    run.mockResolvedValue(false);
+    errors.foreach = 'Unknown source planifier.tasks';
+    show(state('dev', 'agent'), [planifier]);
+
+    await userEvent.click(forEach());
+    await userEvent.selectOptions(source(), 'planifier.tasks');
+
+    expect(screen.getByText('Unknown source planifier.tasks')).toBeInTheDocument();
+    expect(optionTexts(source())).not.toContain('input("tasks")');
+    expect(optionTexts(source())).toContain('planifier.tasks');
+    delete errors.foreach;
   });
 });

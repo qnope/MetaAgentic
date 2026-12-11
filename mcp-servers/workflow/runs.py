@@ -69,6 +69,7 @@ from pathlib import Path
 
 import schedule
 from conditions import ConditionError, RunData, evaluate, parse_call
+from file_series import read_series
 from outputs import OutputError, expand_path, missing, record
 
 RUNS_FOLDER = "workflow-runs"
@@ -339,10 +340,11 @@ class Runs:
             data["children"] = []
             source = self._foreach_source(state)
             if source is not None:
-                items = data["outputs"][source]
+                items = self._source_items(workflow, data, source)
                 limit = schedule.limit(_settings(workflow).get("mode"), state.get("max_parallel"))
                 data["schedule"], _ = schedule.open_ready(schedule.new_schedule(items, limit))
-                data["schedule"]["values"] = items
+                data["schedule"]["values"] = [item["value"] for item in items] if self._is_series(workflow, source) \
+                    else items
             self._open_new_children(workflow, data, state)
         elif state.get("foreach"):
             data["branches"] = {"open": [], "done": []}
@@ -426,11 +428,25 @@ class Runs:
             statuses[_foreach_input(state)] = {item["id"]: item["status"] for item in data["schedule"]["items"]}
         return RunData(outputs=data.get("outputs", {}), statuses=statuses, item=data.get("item"))
 
+    def _is_series(self, workflow, source):
+        output = self._output_declaration(workflow, source)
+        return bool(output and output.get("kind") == "files")
+
+    def _source_items(self, workflow, data, source):
+        """The items of the output `source` that a "for each" loops on: its list, or the files of its series
+        (`{id: N, value: path}`)."""
+        output = self._output_declaration(workflow, source)
+        if output and output.get("kind") == "files":
+            return read_series(output["path"], data["run"], self._folder(data), self.home)
+        return data["outputs"][source]
+
     def _produced(self, workflow, data, source):
         """Whether the output `source` (`<state>.<name>`) is produced: written, or for a file output existing."""
         output = self._output_declaration(workflow, source)
         if output and output.get("kind") == "file":
             return Path(self._file_path(data, output)).exists()
+        if output and output.get("kind") == "files":
+            return bool(read_series(output["path"], data["run"], self._folder(data), self.home))
         return source in data.get("outputs", {})
 
     def _output_declaration(self, workflow, source):
@@ -486,14 +502,23 @@ class Runs:
                 value = child.get("outputs", {}).get(output["from"])
                 key = f'{state["id"]}.{output["name"]}'
                 if state.get("foreach"):
-                    data["outputs"].setdefault(key, {})[str(_item_id(child["item"], state))] = value
+                    data["outputs"].setdefault(key, {})[str(self._child_item_id(data, child, state))] = value
                 else:
                     data["outputs"][key] = value
         if data.get("schedule"):
-            data["schedule"], _ = schedule.end_item(data["schedule"], _item_id(child["item"], state), result)
+            data["schedule"], _ = schedule.end_item(data["schedule"], self._child_item_id(data, child, state), result)
         if state.get("foreach"):
             self._open_new_children(workflow, data, state)
         self._save(self._path(data["run"]), data)
+
+    def _child_item_id(self, data, child, state):
+        """The id of the item of the child run `child`: the id of its scheduled item (the name of the run ends
+        with it), else the id of its item."""
+        suffix = child["run"].rsplit("/", 1)[-1]
+        for item in (data.get("schedule") or {}).get("items", []):
+            if str(item["id"]) == suffix:
+                return item["id"]
+        return _item_id(child["item"], state)
 
     def _check_iterations(self, workflow, data, target):
         """Refuses a move into `target` when the run has already entered it `max_iterations` times."""

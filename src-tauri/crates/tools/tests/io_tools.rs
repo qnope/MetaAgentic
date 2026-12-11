@@ -475,6 +475,102 @@ fn update_workflow_with_an_output_from_an_unknown_output_is_refused() {
     assert_eq!(fixture.file_text(&fixture.dev_review), before);
 }
 
+// Series of files.
+
+const SERIES: fn() -> Value =
+    || json!([{"name": "tasks", "kind": "files", "path": "~/work/{run}/tasks_{N}.md"}]);
+
+#[test]
+fn update_state_with_a_files_output_saves_its_kind_and_path_and_no_type() {
+    let fixture = Fixture::new();
+
+    let updated = fixture
+        .update("planify", json!({"outputs": SERIES()}))
+        .unwrap();
+
+    assert_eq!(updated["outputs"], SERIES());
+    assert_eq!(fixture.state_on_disk("planify")["outputs"], SERIES());
+    assert!(fixture.state_on_disk("planify")["outputs"][0]["type"].is_null());
+}
+
+#[test]
+fn update_state_with_a_files_output_whose_path_has_no_n_is_refused() {
+    let fixture = Fixture::new();
+
+    fixture.assert_refused(
+        "planify",
+        json!({"outputs": [{"name": "tasks", "kind": "files", "path": "~/work/tasks.md"}]}),
+        &["{N}"],
+    );
+}
+
+#[test]
+fn update_state_with_a_files_output_with_an_empty_path_is_refused() {
+    let fixture = Fixture::new();
+
+    fixture.assert_refused(
+        "planify",
+        json!({"outputs": [{"name": "tasks", "kind": "files", "path": ""}]}),
+        &["{N}"],
+    );
+    fixture.assert_refused(
+        "planify",
+        json!({"outputs": [{"name": "tasks", "kind": "files"}]}),
+        &["{N}"],
+    );
+}
+
+#[test]
+fn update_state_with_foreach_over_an_input_from_a_files_output_saves_it() {
+    let fixture = Fixture::new();
+    fixture
+        .update("planify", json!({"outputs": SERIES()}))
+        .unwrap();
+
+    let updated = fixture
+        .update(
+            "tasks",
+            json!({
+                "inputs": [{"name": "tasks", "from": "planify.tasks"}],
+                "foreach": "input(\"tasks\")",
+            }),
+        )
+        .unwrap();
+
+    assert_eq!(updated["foreach"], "input(\"tasks\")");
+    assert_eq!(
+        fixture.state_on_disk("tasks")["foreach"],
+        "input(\"tasks\")"
+    );
+}
+
+#[test]
+fn update_state_with_foreach_over_an_input_from_a_file_text_or_json_output_is_refused() {
+    let outputs = [
+        json!({"name": "tasks", "kind": "file", "path": "tasks.md"}),
+        json!({"name": "tasks", "kind": "value", "type": "text"}),
+        json!({"name": "tasks", "kind": "value", "type": "json"}),
+    ];
+    for output in outputs {
+        let fixture = Fixture::new();
+        fixture
+            .update("planify", json!({"outputs": [output]}))
+            .unwrap();
+        fixture
+            .update(
+                "tasks",
+                json!({"inputs": [{"name": "tasks", "from": "planify.tasks"}]}),
+            )
+            .unwrap();
+
+        fixture.assert_refused(
+            "tasks",
+            json!({"foreach": "input(\"tasks\")"}),
+            &["foreach", "\"tasks\"", "list or a series of files"],
+        );
+    }
+}
+
 // The schemas of the registry.
 
 fn schema_of(name: &str) -> Value {
@@ -497,6 +593,11 @@ fn the_registry_describes_the_new_fields_of_update_state_and_update_workflow() {
     assert_eq!(
         update_state["properties"]["outputs"]["items"]["properties"]["type"]["enum"],
         json!(["text", "json", "list"])
+    );
+    let kinds = &update_state["properties"]["outputs"]["items"]["properties"]["kind"]["enum"];
+    assert!(
+        kinds.as_array().unwrap().contains(&json!("files")),
+        "{kinds}"
     );
     assert_eq!(
         update_state["properties"]["result"]["enum"],

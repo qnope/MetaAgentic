@@ -275,3 +275,104 @@ describe('IoSettings shows the errors of update_state', () => {
     expect(within(section).getByText('"nobody.tasks" names no output')).toBeInTheDocument();
   });
 });
+
+describe('IoSettings outputs of kind files (B16, B17)', () => {
+  const optionsOf = (select: HTMLElement) =>
+    [...select.querySelectorAll('option')].map((option) => option.getAttribute('value'));
+
+  it('B16: offers value, file and files for an existing output and for the new one', () => {
+    show(withOutputs());
+
+    expect(optionsOf(screen.getByLabelText('Kind of the output tasks'))).toEqual(['value', 'file', 'files']);
+    expect(optionsOf(screen.getByLabelText('Kind of the new output'))).toEqual(['value', 'file', 'files']);
+  });
+
+  it('B16: adds the new output tasks of kind files with the default path', async () => {
+    show(planify());
+
+    await userEvent.type(screen.getByLabelText('Name of the new output'), 'tasks');
+    await userEvent.selectOptions(screen.getByLabelText('Kind of the new output'), 'files');
+    expect(screen.queryByLabelText('Type of the new output')).toBeNull();
+    expect(screen.getByLabelText('Path of the new output')).toHaveValue('tasks_{N}.md');
+    await userEvent.click(screen.getByRole('button', { name: 'Add an output' }));
+
+    expect(run).toHaveBeenCalledWith('outputs', 'update_state', {
+      state: 'planify',
+      outputs: [{ name: 'tasks', kind: 'files', path: 'tasks_{N}.md' }],
+    });
+  });
+
+  it('A1: saves a typed path of a new files output', async () => {
+    show(planify());
+
+    await userEvent.type(screen.getByLabelText('Name of the new output'), 'tasks');
+    await userEvent.selectOptions(screen.getByLabelText('Kind of the new output'), 'files');
+    const path = screen.getByLabelText('Path of the new output');
+    await userEvent.clear(path);
+    await userEvent.type(path, '~/work/{{run}/tasks_{{N}.md');
+    await userEvent.click(screen.getByRole('button', { name: 'Add an output' }));
+
+    expect(run).toHaveBeenCalledWith('outputs', 'update_state', {
+      state: 'planify',
+      outputs: [{ name: 'tasks', kind: 'files', path: '~/work/{run}/tasks_{N}.md' }],
+    });
+  });
+
+  it('B16: changing an existing output to files gives the path named after it', async () => {
+    show(withOutputs());
+
+    await userEvent.selectOptions(screen.getByLabelText('Kind of the output tasks'), 'files');
+
+    expect(run).toHaveBeenLastCalledWith('outputs', 'update_state', {
+      state: 'planify',
+      outputs: [
+        { name: 'tasks', kind: 'files', path: 'tasks_{N}.md' },
+        { name: 'spec', kind: 'file', path: '~/work/{run}/spec.md' },
+      ],
+    });
+  });
+
+  it('shows the path of a files output in a text field, not the type select', () => {
+    show(planify({ outputs: [{ name: 'tasks', kind: 'files', path: '~/work/{run}/tasks_{N}.md' }] }));
+
+    expect(screen.getByLabelText('Kind of the output tasks')).toHaveValue('files');
+    expect(screen.getByLabelText('Path of the output tasks')).toHaveValue('~/work/{run}/tasks_{N}.md');
+    expect(screen.queryByLabelText('Type of the output tasks')).toBeNull();
+  });
+
+  it('B17: shows the error of update_state under the field and marks it invalid', () => {
+    errors = { outputs: 'the path of a files output must contain {N}' };
+    const section = show(planify({ outputs: [{ name: 'tasks', kind: 'files', path: '~/work/tasks.md' }] }));
+
+    expect(within(section).getByText('the path of a files output must contain {N}')).toBeInTheDocument();
+    expect(screen.getByLabelText('Path of the output tasks')).toHaveClass('bad');
+  });
+
+  it('B16: shows the saved default path in the field after a kind change that follows a refused path', async () => {
+    errors = { outputs: 'the path of a files output must contain {N}' };
+    const files = planify({ outputs: [{ name: 'tasks', kind: 'files', path: 'tasks_{N}.md' }] });
+    const workflow: Workflow = {
+      id: 'w',
+      name: 'W',
+      updated: 0,
+      settings: { default_model: 'gpt-5', max_iterations: 10, mode: 'parallel', default_effort: null },
+      states: [state('start', 'initial'), files, state('end', 'final')],
+      messages: [],
+    };
+    const view = (selected: State) => <IoSettings workflow={workflow} state={selected} tools={tools} />;
+    const { rerender } = render(view(files));
+
+    const path = screen.getByLabelText('Path of the output tasks');
+    await userEvent.clear(path);
+    await userEvent.type(path, '~/bad.md');
+    await userEvent.tab();
+    expect(screen.getByLabelText('Path of the output tasks')).toHaveValue('~/bad.md');
+
+    await userEvent.selectOptions(screen.getByLabelText('Kind of the output tasks'), 'file');
+    rerender(view(planify({ outputs: [{ name: 'tasks', kind: 'file', path: 'tasks.md' }] })));
+    await userEvent.selectOptions(screen.getByLabelText('Kind of the output tasks'), 'files');
+    rerender(view(planify({ outputs: [{ name: 'tasks', kind: 'files', path: 'tasks_{N}.md' }] })));
+
+    expect(screen.getByLabelText('Path of the output tasks')).toHaveValue('tasks_{N}.md');
+  });
+});

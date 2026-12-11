@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What a step produces: a value written with `run_output`, or a file at a path chosen by the user.
+/// What a step produces: a value written with `run_output`, or a file or a series of files at a path chosen by the user.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Output {
     /// Unique among the outputs of its state.
@@ -21,6 +21,8 @@ pub struct Output {
 pub enum OutputKind {
     Value,
     File,
+    /// A series of numbered files: the path contains `{N}`.
+    Files,
 }
 
 /// The type of a value output.

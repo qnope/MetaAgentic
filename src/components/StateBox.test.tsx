@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { State } from '../types';
+import type { Output, State } from '../types';
 import { StateBox, type GraphContext } from './StateBox';
 
 function state(fields: Partial<State> = {}): State {
@@ -141,5 +141,25 @@ describe('StateBox badge of a collapsed box', () => {
   it('says "2 states" for two inner states', () => {
     const { container } = draw(box(['Lint', 'Test']));
     expect(container.querySelector('.node text.badge')!.textContent).toBe('▣ 2 states');
+  });
+});
+
+describe('StateBox chip of a files output (B18)', () => {
+  const titleOf = (output: Output) => {
+    const { container } = draw(state({ outputs: [output] }));
+    const chip = container.querySelector('g.chip.output')!;
+    return chip.querySelector('title')!.textContent;
+  };
+
+  it('B18: the chip of a files output has the tooltip files <path>', () => {
+    expect(titleOf({ name: 'tasks', kind: 'files', path: '~/work/{run}/tasks_{N}.md' })).toContain(
+      'files ~/work/{run}/tasks_{N}.md',
+    );
+  });
+
+  it('keeps file <path> for a file output', () => {
+    const title = titleOf({ name: 'spec', kind: 'file', path: 'spec.md' });
+    expect(title).toContain('file spec.md');
+    expect(title).not.toContain('files');
   });
 });

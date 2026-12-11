@@ -123,3 +123,15 @@ fn inputs_outputs_max_parallel_result_and_workflow_outputs_are_written_and_read_
         json!([{"name": "report", "from": "dev.report"}])
     );
 }
+
+#[test]
+fn an_output_of_kind_files_loads_and_serializes_back_to_the_same_json_without_a_type() {
+    let value = json!({"name": "tasks", "kind": "files", "path": "tasks_{N}.md"});
+
+    let output: Output = serde_json::from_value(value.clone()).unwrap();
+
+    assert_eq!(output.kind, OutputKind::Files);
+    assert_eq!(output.path.as_deref(), Some("tasks_{N}.md"));
+    assert_eq!(output.value_type, None);
+    assert_eq!(serde_json::to_value(&output).unwrap(), value);
+}

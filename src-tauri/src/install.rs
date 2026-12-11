@@ -544,6 +544,12 @@ fn input_output_lines(state: &State) -> Vec<String> {
             output.name,
             output.path.as_deref().unwrap_or_default()
         ),
+        OutputKind::Files => format!(
+            "Output `{}` (a series of files): write one file per item at `{}`, with `{{N}}` replaced by 0, 1, 2, ... \
+             (`{{N}}` is the number of the item, from 0, with no padding).",
+            output.name,
+            output.path.as_deref().unwrap_or_default()
+        ),
     });
     inputs.chain(outputs).collect()
 }

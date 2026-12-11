@@ -335,3 +335,87 @@ fn a_workflow_with_no_inputs_and_no_outputs_installs_the_same_text_as_before() {
         agent_file(&workflow, plan, Client::Claude).text
     );
 }
+
+/// "series": `planifier` reads the list `ideas` of `prep` and writes the series of files `tasks`.
+fn series_store() -> (TempDir, Store) {
+    let workflow = states(json!([
+        state(
+            "initial",
+            "initial",
+            json!({"transitions": [transition("", "prep")]})
+        ),
+        state(
+            "prep",
+            "agent",
+            json!({
+                "prompt": "Collect ideas.",
+                "outputs": [{"name": "ideas", "kind": "value", "type": "list"}],
+                "transitions": [transition("done", "planifier")],
+            })
+        ),
+        state(
+            "planifier",
+            "agent",
+            json!({
+                "prompt": "Plan the tasks.",
+                "tools": ["Read"],
+                "inputs": [{"name": "ideas", "from": "prep.ideas", "cond": ""}],
+                "outputs": [{"name": "tasks", "kind": "files", "path": "~/work/{run}/tasks_{N}.md"}],
+                "transitions": [transition("planned", "end")],
+            })
+        ),
+        state("end", "final", json!({})),
+    ]));
+    store_with(vec![("Series", "series", workflow, vec![])])
+}
+
+#[test]
+fn the_agent_file_of_a_state_with_a_files_output_says_to_write_one_file_per_item() {
+    let (_root, store) = series_store();
+    let (folder, _skill) = install_claude(&store, "series");
+
+    let planifier = agent_text(&folder, "series-planifier");
+    let line = planifier
+        .lines()
+        .find(|line| line.contains("Output `tasks` (a series of files)"))
+        .unwrap_or_else(|| panic!("{planifier}"));
+    assert!(line.contains("one file per item"), "{line}");
+    assert!(line.contains("`~/work/{run}/tasks_{N}.md`"), "{line}");
+    assert!(line.contains("0, 1, 2"), "{line}");
+}
+
+#[test]
+fn a_files_output_with_a_list_input_still_allows_the_run_tools_it_needs() {
+    let (_root, store) = series_store();
+    let (folder, _skill) = install_claude(&store, "series");
+
+    let planifier = agent_text(&folder, "series-planifier");
+    let tools_line = planifier
+        .lines()
+        .find(|line| line.starts_with("tools: "))
+        .unwrap();
+    assert!(
+        tools_line.contains("mcp__series__run_input"),
+        "{tools_line}"
+    );
+}
+
+#[test]
+fn a_file_output_and_a_value_output_keep_their_lines() {
+    let (_root, store) = io_store(json!(4));
+    let (_folder, skill) = install_claude(&store, "plan-dev-review");
+
+    let planify = state_block(&skill, "planify");
+    assert!(
+        planify.contains(
+            "Output `spec` (a file): write the file `~/work/{run}/spec.md`."
+        ),
+        "{planify}"
+    );
+    assert!(
+        planify.contains(
+            "Output `tasks` (a list value, each item with a unique `id` and maybe `depends`, the ids of the items it depends on): write it with `run_output(run, \"tasks\", value)`."
+        ),
+        "{planify}"
+    );
+}
