@@ -30,6 +30,10 @@ const context: GraphContext = {
   onOpen: vi.fn(),
   onDragStart: vi.fn(),
   offset: null,
+  hovered: null,
+  onHover: vi.fn(),
+  onGripStart: vi.fn(),
+  grip: null,
 };
 
 function draw(drawn: State) {

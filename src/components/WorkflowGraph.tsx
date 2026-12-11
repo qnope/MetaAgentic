@@ -1,10 +1,12 @@
 // The SVG graph of a workflow: the top level, and the boxes of the states with children at every depth.
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { BOX_HEADER, rightOf, stateRect, type Size } from '../graphLayout';
-import { parentOf } from '../tree';
+import { findState, parentOf } from '../tree';
 import { callTool } from '../api';
 import type { Selection, State, Workflow, WorkflowRef } from '../types';
 import { Level, type GraphContext } from './StateBox';
+import { LiveArrowLine } from './ArrowHandle';
+import { freeEvent, useArrowDrag, type ArrowDrop } from './useArrowDrag';
 import { useGraphDrag, type DragOffset, type Drop } from './useGraphDrag';
 import { useWorkflowError } from './useWorkflowError';
 
@@ -145,9 +147,35 @@ export function WorkflowGraph({
     });
   };
 
+  /** Saves a released head (a new target) or handle (a new transition), then selects the transition. */
+  const onArrowDrop = ({ grip, target }: ArrowDrop) => {
+    const source = findState(states, grip.from);
+    if (!source) return;
+    if (grip.idx !== undefined && source.transitions[grip.idx]?.target === target.id) return;
+    const where = { workspace, workflow: workflow.id, state: source.id };
+    const idx = grip.idx ?? source.transitions.length;
+    const saved =
+      grip.idx === undefined
+        ? callTool('add_transition', { ...where, event: freeEvent(source), target: target.id })
+        : callTool('update_transition', { ...where, index: grip.idx, target: target.id });
+    setBanner('');
+    saved.then(
+      () => onSelect({ type: 'transition', from: source.id, idx }),
+      (error: unknown) => setBanner(errorText(error)),
+    );
+  };
+
   const drag = useGraphDrag(states, svgRef, onDrop);
+  const arrow = useArrowDrag(states, svgRef, onArrowDrop);
+  const [hovered, setHovered] = useState<string | null>(null);
   const select = (selected: Selection) => {
-    if (!drag.wasDragged()) onSelect(selected);
+    // Both are read, so that each forgets its drag.
+    const dragged = [drag.wasDragged(), arrow.wasDragged()];
+    if (!dragged.includes(true)) onSelect(selected);
+  };
+  const press = () => {
+    drag.press();
+    arrow.press();
   };
 
   const setCollapsed = (id: string, value: boolean | undefined) =>
@@ -170,8 +198,18 @@ export function WorkflowGraph({
     selection,
     onSelect: select,
     onOpen,
-    onDragStart: drag.start,
+    onDragStart: (state, event) => {
+      arrow.press();
+      drag.start(state, event);
+    },
     offset: drag.offset ?? (placed?.workflow === workflow ? placed.offset : null),
+    hovered,
+    onHover: setHovered,
+    onGripStart: (grip, event) => {
+      drag.press();
+      arrow.start(grip, event);
+    },
+    grip: arrow.live?.grip ?? null,
   };
 
   return (
@@ -187,8 +225,10 @@ export function WorkflowGraph({
           ref={svgRef}
           width={canvas.width}
           height={canvas.height}
-          onMouseDown={drag.press}
+          onMouseDown={press}
           onClick={() => select(null)}
+          onMouseOver={() => setHovered(null)}
+          onMouseLeave={() => setHovered(null)}
         >
           <defs>
             {MARKERS.map(([id, color]) => (
@@ -198,6 +238,7 @@ export function WorkflowGraph({
             ))}
           </defs>
           <Level states={states} context={context} />
+          {arrow.live && <LiveArrowLine arrow={arrow.live} />}
         </svg>
       </div>
     </>

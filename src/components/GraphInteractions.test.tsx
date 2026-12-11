@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { callTool } from '../api';
-import type { State, StateKind, Transition, Workflow } from '../types';
+import type { Selection, State, StateKind, Transition, Workflow } from '../types';
 import { WorkflowGraph } from './WorkflowGraph';
 
 vi.mock('../api', () => ({ callTool: vi.fn() }));
@@ -38,10 +38,12 @@ function workflow(states: State[]): Workflow {
   };
 }
 
-function draw(states: State[]) {
+function draw(states: State[], selection: Selection = null) {
   const onSelect = vi.fn();
   const onOpen = vi.fn();
-  const view = render(<WorkflowGraph workspace="dev" workflow={workflow(states)} onSelect={onSelect} onOpen={onOpen} />);
+  const view = render(
+    <WorkflowGraph workspace="dev" workflow={workflow(states)} selection={selection} onSelect={onSelect} onOpen={onOpen} />,
+  );
   return { ...view, onSelect, onOpen };
 }
 
@@ -278,5 +280,174 @@ describe('WorkflowGraph short drags', () => {
     drag(element(container, 'a'), [120, 120], [-200, 20]);
 
     expect(callTool).toHaveBeenCalledWith('update_state', { workspace: 'dev', workflow: 'tdd', state: 'a', position: { x: 0, y: 0 } });
+  });
+});
+
+// A1 and A2 of workflow-editor-fixes: init -> plan -> dev -> review, three 150×54 agents on one row.
+function planDevReview(devTransitions: Transition[] = [to('review', 'dev.done')]): State[] {
+  return [
+    state('init', 'initial', 20, 300, { transitions: [to('plan')] }),
+    state('plan', 'agent', 100, 100, { name: 'Plan', transitions: [{ event: 'plan.done', target: 'dev', cond: 'ready() == True' }] }),
+    state('dev', 'agent', 400, 100, { name: 'Dev', transitions: devTransitions }),
+    state('review', 'agent', 700, 100, { name: 'Review', transitions: [to('end', 'ok')] }),
+    state('end', 'final', 1000, 100, { name: 'End' }),
+  ];
+}
+
+/** The head of the arrow of the transition `idx` of `from`, and its place on the canvas (its level is the top one). */
+function head(container: HTMLElement, from: string, idx = 0): { grip: Element; at: [number, number] } {
+  const grip = container.querySelector(`.arrow-head[data-from="${from}"][data-idx="${idx}"]`);
+  if (!grip) throw new Error(`no head of ${from}#${idx}`);
+  return { grip, at: [Number(grip.getAttribute('cx')), Number(grip.getAttribute('cy'))] };
+}
+
+/** The canvas place of the head of an arrow drawn in a box: its level origin plus its place in the level. */
+function headIn(container: HTMLElement, from: string, origin: [number, number]) {
+  const { grip, at } = head(container, from);
+  return { grip, at: [origin[0] + at[0], origin[1] + at[1]] as [number, number] };
+}
+
+const handle = (container: HTMLElement, id: string) => element(container, id).querySelector(':scope > .arrow-handle');
+
+describe('WorkflowGraph moving the head of an arrow (B6, B7)', () => {
+  it('B6: sets the target of the transition to the sibling under the drop, and selects the transition (A1)', async () => {
+    const { container, onSelect } = draw(planDevReview());
+    const { grip, at } = head(container, 'plan');
+    drag(grip, at, [775, 127]);
+    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(callTool).toHaveBeenCalledWith('update_transition', {
+      workspace: 'dev',
+      workflow: 'tdd',
+      state: 'plan',
+      index: 0,
+      target: 'review',
+    });
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith({ type: 'transition', from: 'plan', idx: 0 }));
+    fireEvent.click(container.querySelector('svg.workflow-graph')!);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('B6: does not move the source nor the target state during the drag of the head', () => {
+    const { container } = draw(planDevReview());
+    const { grip, at } = head(container, 'plan');
+    drag(grip, at, [775, 127], false);
+    expect(element(container, 'dev').getAttribute('transform')).toBe('translate(400,100)');
+    expect(element(container, 'plan').getAttribute('transform')).toBe('translate(100,100)');
+    fireEvent.mouseUp(window, { clientX: 775, clientY: 127 });
+    expect(callTool).not.toHaveBeenCalledWith('update_state', expect.anything());
+  });
+
+  it.each([
+    ['the empty canvas', [300, 500]],
+    ['its own source', [175, 127]],
+    ['an Initial step', [30, 310]],
+  ] as [string, [number, number]][])('B7: calls no tool and selects nothing when the head is dropped on %s', (_, point) => {
+    const { container, onSelect } = draw(planDevReview());
+    const { grip, at } = head(container, 'plan');
+    drag(grip, at, point);
+    fireEvent.click(container.querySelector('svg.workflow-graph')!);
+    expect(callTool).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('B7: calls no tool when the head is dropped on a state of another level', () => {
+    const { container } = draw(developerWorkflow());
+    // write-test -> write-code is drawn in the box developer at (200,40); end is a top-level state at (1200,100).
+    const { grip, at } = headIn(container, 'write-test', [200, 40]);
+    drag(grip, at, [1275, 127]);
+    expect(callTool).not.toHaveBeenCalled();
+  });
+
+  it('B7: calls no tool when the head is dropped on a state inside a sibling box', () => {
+    const { container } = draw(developerWorkflow());
+    const { grip, at } = head(container, 'init');
+    // lint is inside write-code, inside developer: at (580,250) on the canvas.
+    drag(grip, at, [650, 270]);
+    expect(callTool).not.toHaveBeenCalled();
+  });
+});
+
+describe('WorkflowGraph handle of a state (B8)', () => {
+  it('draws a handle on the right border of a selected agent', () => {
+    const { container } = draw(planDevReview(), { type: 'state', id: 'dev' });
+    const circle = handle(container, 'dev');
+    expect(circle).not.toBeNull();
+    expect(circle!.getAttribute('cx')).toBe('150');
+    expect(handle(container, 'plan')).toBeNull();
+  });
+
+  it('draws a handle on a selected box', () => {
+    const { container } = draw(developerWorkflow(), { type: 'state', id: 'developer' });
+    expect(handle(container, 'developer')).not.toBeNull();
+  });
+
+  it.each(['init', 'end'])('draws no handle on the selected %s step', (id) => {
+    const { container } = draw(planDevReview(), { type: 'state', id });
+    expect(container.querySelector('.arrow-handle')).toBeNull();
+  });
+
+  it('draws a handle on a hovered state, and none once the mouse leaves it', () => {
+    const { container } = draw(planDevReview());
+    fireEvent.mouseOver(element(container, 'plan'));
+    expect(handle(container, 'plan')).not.toBeNull();
+    fireEvent.mouseOver(container.querySelector('svg.workflow-graph')!);
+    expect(handle(container, 'plan')).toBeNull();
+  });
+
+  it('draws no handle on a hovered Final step', () => {
+    const { container } = draw(planDevReview());
+    fireEvent.mouseOver(element(container, 'end'));
+    expect(container.querySelector('.arrow-handle')).toBeNull();
+  });
+});
+
+describe('WorkflowGraph drawing a transition with the handle (B9, B10)', () => {
+  it('B9: adds a transition new.event to the sibling under the drop, and selects it (A2)', async () => {
+    const { container, onSelect } = draw(planDevReview(), { type: 'state', id: 'dev' });
+    drag(handle(container, 'dev')!, [550, 127], [175, 127]);
+    expect(callTool).toHaveBeenCalledTimes(1);
+    expect(callTool).toHaveBeenCalledWith('add_transition', {
+      workspace: 'dev',
+      workflow: 'tdd',
+      state: 'dev',
+      event: 'new.event',
+      target: 'plan',
+    });
+    await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith({ type: 'transition', from: 'dev', idx: 1 }));
+    fireEvent.click(container.querySelector('svg.workflow-graph')!);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('B9: takes the first free event new.event2 when new.event is used', () => {
+    const { container } = draw(planDevReview([to('review', 'new.event')]), { type: 'state', id: 'dev' });
+    drag(handle(container, 'dev')!, [550, 127], [175, 127]);
+    expect(callTool).toHaveBeenCalledWith('add_transition', expect.objectContaining({ event: 'new.event2', target: 'plan' }));
+  });
+
+  it('B9: does not move the state during the drag of its handle', () => {
+    const { container } = draw(planDevReview(), { type: 'state', id: 'dev' });
+    drag(handle(container, 'dev')!, [550, 127], [175, 127], false);
+    expect(element(container, 'dev').getAttribute('transform')).toBe('translate(400,100)');
+    fireEvent.mouseUp(window, { clientX: 175, clientY: 127 });
+    expect(callTool).not.toHaveBeenCalledWith('update_state', expect.anything());
+  });
+
+  it.each([
+    ['the empty canvas', [300, 500]],
+    ['the state itself', [475, 127]],
+    ['an Initial step', [30, 310]],
+  ] as [string, [number, number]][])('B10: adds no transition when the handle is dropped on %s (A2)', (_, point) => {
+    const { container, onSelect } = draw(planDevReview(), { type: 'state', id: 'dev' });
+    drag(handle(container, 'dev')!, [550, 127], point);
+    fireEvent.click(container.querySelector('svg.workflow-graph')!);
+    expect(callTool).not.toHaveBeenCalled();
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it('B10: adds no transition when the handle is dropped on a state of another level', () => {
+    const { container } = draw(developerWorkflow(), { type: 'state', id: 'write-test' });
+    // write-test is at (260,90) on the canvas: its handle at (410,117); end is a top-level state at (1200,100).
+    drag(handle(container, 'write-test')!, [410, 117], [1275, 127]);
+    expect(callTool).not.toHaveBeenCalled();
   });
 });

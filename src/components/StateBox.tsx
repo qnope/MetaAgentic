@@ -19,6 +19,8 @@ import {
 } from '../graphLayout';
 import { KINDS } from '../kinds';
 import type { Input, Output, Selection, State, WorkflowRef } from '../types';
+import { ArrowHandle, ArrowHead } from './ArrowHandle';
+import type { ArrowGrip } from './useArrowDrag';
 import type { DragOffset } from './useGraphDrag';
 
 /** What every level of the graph needs, passed down to the boxes at every depth. */
@@ -37,6 +39,14 @@ export interface GraphContext {
   onDragStart: (state: State, event: MouseEvent) => void;
   /** The live move of the dragged state, if any. */
   offset: DragOffset | null;
+  /** The id of the state under the mouse, if any. */
+  hovered: string | null;
+  /** Called with the state the mouse enters, the innermost one. */
+  onHover: (id: string) => void;
+  /** Called by a mouse down on the head of an arrow or on the handle of a state. */
+  onGripStart: (grip: ArrowGrip, event: MouseEvent) => void;
+  /** The head or the handle being dragged, if any. */
+  grip: ArrowGrip | null;
 }
 
 const FINAL_BORDER = '#6cc28b';
@@ -186,9 +196,28 @@ function stateClass(base: string, state: State, context: GraphContext): string {
   return isSelected(state, context) ? `${base} sel` : base;
 }
 
-/** The mouse handlers that select and drag a state. */
+/** Whether the state shows the handle that draws a new transition: hovered or selected, not an Initial nor a Final step. */
+function hasHandle(state: State, context: GraphContext): boolean {
+  if (state.kind === 'initial' || state.kind === 'final') return false;
+  return context.hovered === state.id || isSelected(state, context);
+}
+
+function Handle({ state, context }: { state: State; context: GraphContext }) {
+  return hasHandle(state, context) ? <ArrowHandle state={state} onStart={context.onGripStart} /> : null;
+}
+
+/** The handler that makes the state the hovered one: the innermost state under the mouse. */
+function hoverHandler(state: State, context: GraphContext) {
+  return (event: MouseEvent) => {
+    event.stopPropagation();
+    context.onHover(state.id);
+  };
+}
+
+/** The mouse handlers that hover, select and drag a state. */
 function stateHandlers(state: State, context: GraphContext) {
   return {
+    onMouseOver: hoverHandler(state, context),
     onClick: (event: MouseEvent) => {
       event.stopPropagation();
       context.onSelect({ type: 'state', id: state.id });
@@ -220,8 +249,14 @@ function edgeProps(base: string, edge: Edge, context: GraphContext) {
   };
 }
 
+/** Whether the head of the arrow is being dragged: the arrow is drawn by the live arrow instead. */
+function isDraggedEdge(edge: Edge, { grip }: GraphContext): boolean {
+  return grip?.from === edge.from && grip.idx === edge.idx;
+}
+
 /** The line of an arrow, drawn under the states of its level. */
 function Arrow({ edge, context }: { edge: Edge; context: GraphContext }) {
+  if (isDraggedEdge(edge, context)) return null;
   return (
     <g {...edgeProps('edge', edge, context)}>
       <path
@@ -326,6 +361,7 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
       )}
       {chips.length > 0 && <Chips chips={chips} x={chipLeft} y={CHIP_TOP} width={NW - chipLeft - TEXT_RIGHT} />}
       {badge && <ForEachBadge badge={badge} color={kind.color} maxParallel={state.max_parallel} />}
+      <Handle state={state} context={context} />
     </g>
   );
 }
@@ -354,7 +390,12 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
   const sub = subtitle(state, context);
   const chipLeft = headerChipLeft(shortName(state.name), sub);
   return (
-    <g className={stateClass(badge ? 'box stacked' : 'box', state, context)} data-id={state.id} transform={translate(state)}>
+    <g
+      className={stateClass(badge ? 'box stacked' : 'box', state, context)}
+      data-id={state.id}
+      transform={translate(state)}
+      onMouseOver={hoverHandler(state, context)}
+    >
       {badge && (
         <>
           <StackBehind className="frame-back" width={width} height={height} rx={12} stroke={kind.color} />
@@ -379,6 +420,7 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
       </g>
       {badge && <ForEachBadge badge={badge} color={kind.color} maxParallel={state.max_parallel} />}
       <Level states={state.children} context={context} />
+      <Handle state={state} context={context} />
     </g>
   );
 }
@@ -417,6 +459,9 @@ export function Level({ states, context }: { states: State[]; context: GraphCont
         .map((edge) => (
           <Label key={`${edge.from}#${edge.idx}`} edge={edge} context={context} />
         ))}
+      {edges.map((edge) => (
+        <ArrowHead key={`${edge.from}#${edge.idx}`} edge={edge} onStart={context.onGripStart} />
+      ))}
     </>
   );
 }

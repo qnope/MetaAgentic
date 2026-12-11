@@ -21,7 +21,7 @@ export interface Drop {
 }
 
 /** A move under this distance, in px, is a click and not a drag. */
-const DRAG_THRESHOLD = 3;
+export const DRAG_THRESHOLD = 3;
 
 const ORIGIN: Point = { x: 0, y: 0 };
 
@@ -47,7 +47,7 @@ export function stateAt(states: State[], point: Point, excluded: string, origin:
 }
 
 /** The canvas place of the top-left corner of the level that holds the state `id`. */
-function levelOrigin(states: State[], id: string): Point {
+export function levelOrigin(states: State[], id: string): Point {
   const parent = parentOf(states, id);
   if (!parent) return ORIGIN;
   const origin = levelOrigin(states, parent.id);
