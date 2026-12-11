@@ -1,15 +1,17 @@
 // The settings of a selected state other than an Initial step: name, kind, parent, the model fields of
-// agent and tool states (with their effort and allowed tools), the "For each" call of an agent state, a sub-workflow state
-// or a box, with "One git worktree per run" for the last two, the workflow of a sub-workflow state, the outgoing
-// transitions and "Delete state". Also its inputs and outputs, the "Max in parallel" of a "for each" and the "Result" of a
-// Final step.
+// an agent state (with its effort and allowed tools), the "For each" of an agent state, a sub-workflow state or a box
+// with children, the workflow of a sub-workflow state, the outgoing transitions and "Delete state". Also its inputs and
+// outputs and the "Result" of a Final step.
 import { useState } from 'react';
 import { KINDS } from '../../kinds';
 import { parentOf, siblingsOf } from '../../tree';
 import type { FinalResult, Selection, State, StateKind, Workflow } from '../../types';
+import { modelSuggestions } from '../../types';
 import { EffortSelect } from '../EffortSelect';
 import { ButtonError, Field, ModelInput, SavedInput } from '../ModelInput';
 import { RichText } from '../RichText';
+import { freeEvent } from '../useArrowDrag';
+import { ForEachSettings } from './ForEachSettings';
 import { IoSettings } from './IoSettings';
 import type { PanelTools, WorkspaceChoice } from './SettingsTab';
 import { ToolChecklist } from './ToolChecklist';
@@ -26,15 +28,13 @@ interface StateSettingsProps {
 }
 
 /** The kinds a state can be given: a level has exactly one Initial step, so not `initial`. */
-const KIND_CHOICES: StateKind[] = ['agent', 'tool', 'human', 'subworkflow', 'final'];
+const KIND_CHOICES: StateKind[] = ['agent', 'box', 'human', 'subworkflow', 'final'];
 
 /** The results a Final step can give its run. */
 const RESULTS: FinalResult[] = ['done', 'failed'];
 
 /** The kinds of state that can contain states. */
-const CONTAINER_KINDS: StateKind[] = ['agent', 'tool', 'human'];
-
-const NEW_EVENT = 'new.event';
+const CONTAINER_KINDS: StateKind[] = ['agent', 'box', 'human'];
 
 /** The states that can become the parent of `state`, with their depth: never itself nor a descendant. */
 function parentChoices(states: State[], state: State, depth = 0): { state: State; depth: number }[] {
@@ -45,14 +45,6 @@ function parentChoices(states: State[], state: State, depth = 0): { state: State
   );
 }
 
-/** The first event "new.event", "new.event2", ... not used by the transitions of `state`. */
-function freeEvent(state: State): string {
-  const used = new Set(state.transitions.map((transition) => transition.event));
-  let event = NEW_EVENT;
-  for (let n = 2; used.has(event); n++) event = `${NEW_EVENT}${n}`;
-  return event;
-}
-
 const refKey = (workspace: string, workflow: string) => `${workspace}/${workflow}`;
 
 export function StateSettings({ workspace, workflow, state, onSelect, workspaces, models, tools }: StateSettingsProps) {
@@ -60,9 +52,7 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
     void tools.run(field, 'update_state', { state: state.id, [field]: value });
   const { invalid } = tools;
   const badClass = (field: string) => (invalid(field) ? 'bad' : undefined);
-  const hasModel = state.kind === 'agent' || state.kind === 'tool';
-  // A sub-workflow state or a box opens one child run per item of its "for each" call, each maybe in a worktree.
-  const runsChildren = state.kind === 'subworkflow' || state.children.length > 0;
+  const hasModel = state.kind === 'agent';
 
   function saveNumber(field: string, text: string, isValid: (value: number) => boolean) {
     const value = Number(text);
@@ -129,7 +119,7 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
             <ModelInput
               id="f-model"
               value={state.model ?? ''}
-              suggestions={models}
+              suggestions={modelSuggestions(models)}
               onSave={(model) => update('model', model)}
               invalid={invalid('model')}
               onRestore={() => tools.clearError('model')}
@@ -171,61 +161,7 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
         </>
       )}
 
-      {(state.kind === 'agent' || runsChildren) && (
-        <>
-          <label htmlFor="f-foreach">For each</label>
-          <Field error={tools.error('foreach')}>
-            <SavedInput
-              id="f-foreach"
-              value={state.foreach ?? ''}
-              placeholder='e.g. tdd_progress("ready")'
-              onSave={(call) => update('foreach', call.trim() || null)}
-              invalid={invalid('foreach')}
-              onRestore={() => tools.clearError('foreach')}
-            />
-          </Field>
-        </>
-      )}
-
-      {(state.kind === 'agent' || runsChildren) && (
-        <>
-          <label htmlFor="f-max-parallel">Max in parallel</label>
-          <Field error={tools.error('max_parallel')}>
-            <SavedInput
-              id="f-max-parallel"
-              type="number"
-              min={1}
-              placeholder="no limit"
-              value={state.max_parallel == null ? '' : String(state.max_parallel)}
-              disabled={!state.foreach}
-              onSave={(text) =>
-                // update_state checks the limit: a limit under 1 gets its error on the field.
-                text === ''
-                  ? update('max_parallel', null)
-                  : saveNumber('max_parallel', text, Number.isInteger)
-              }
-              invalid={invalid('max_parallel')}
-              onRestore={() => tools.clearError('max_parallel')}
-            />
-          </Field>
-        </>
-      )}
-
-      {runsChildren && (
-        <>
-          <label htmlFor="f-worktree">One git worktree per run</label>
-          <Field error={tools.error('worktree')}>
-            <input
-              id="f-worktree"
-              type="checkbox"
-              className={badClass('worktree')}
-              checked={state.worktree ?? false}
-              disabled={!state.foreach}
-              onChange={(event) => update('worktree', event.target.checked)}
-            />
-          </Field>
-        </>
-      )}
+      <ForEachSettings workspace={workspace} workflow={workflow} state={state} tools={tools} />
 
       {state.kind === 'subworkflow' && (
         <>

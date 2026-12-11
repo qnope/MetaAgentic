@@ -71,7 +71,7 @@ function developerWorkflow(collapsed = false): State[] {
     transitions: [to('end-2', 'code.written')],
     children: [
       state('init-3', 'initial', 20, 60, { transitions: [to('lint')] }),
-      state('lint', 'tool', 80, 50, { name: 'Lint', model: 'gpt-5-mini', transitions: [to('end-3', 'lint.ok')] }),
+      state('lint', 'box', 80, 50, { name: 'Lint', model: 'gpt-5-mini', transitions: [to('end-3', 'lint.ok')] }),
       state('end-3', 'final', 300, 50, { name: 'End' }),
     ],
   });
@@ -312,7 +312,7 @@ describe('WorkflowGraph arrows', () => {
   const level = [
     state('init', 'initial', 20, 100, { transitions: [to('a')] }),
     state('a', 'agent', 100, 100, { transitions: [to('b', 'go')] }),
-    state('b', 'tool', 400, 100, { transitions: [to('a', 'back', 'exit_code != 0'), to('end', 'ok')] }),
+    state('b', 'box', 400, 100, { transitions: [to('a', 'back', 'exit_code != 0'), to('end', 'ok')] }),
     state('end', 'final', 400, 300, { name: 'End' }),
   ];
 

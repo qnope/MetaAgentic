@@ -58,7 +58,7 @@ describe('stateSize', () => {
   it('sizes a box to fit its children with a margin, at every depth', () => {
     const inner = state('inner', 'agent', 100, 300, [], [
       state('i3', 'initial', 20, 60, [to('deep')]),
-      state('deep', 'tool', 300, 60),
+      state('deep', 'box', 300, 60),
       state('e3', 'final', 300, 160),
     ]);
     const box = state('box', 'agent', 10, 10, [], [state('i2', 'initial', 20, 60, [to('inner')]), inner, state('e2', 'final', 500, 60)]);
@@ -75,7 +75,7 @@ describe('stateSize', () => {
   });
 
   it('gives a collapsed box the size of a node', () => {
-    const box = { ...state('box', 'agent', 0, 0, [], [state('i', 'initial', 0, 0, [to('x')]), state('x', 'tool', 400, 400)]), collapsed: true };
+    const box = { ...state('box', 'agent', 0, 0, [], [state('i', 'initial', 0, 0, [to('x')]), state('x', 'box', 400, 400)]), collapsed: true };
     expect(stateSize(box)).toEqual({ width: NW, height: NH });
   });
 });
@@ -91,7 +91,7 @@ describe('innerCount', () => {
   it('counts the direct children except the Initial and Final steps', () => {
     const box = state('box', 'agent', 0, 0, [], [
       state('i', 'initial', 0, 0, [to('a')]),
-      state('a', 'agent', 0, 0, [], [state('i2', 'initial', 0, 0, [to('b')]), state('b', 'tool', 0, 0), state('e2', 'final', 0, 0)]),
+      state('a', 'agent', 0, 0, [], [state('i2', 'initial', 0, 0, [to('b')]), state('b', 'box', 0, 0), state('e2', 'final', 0, 0)]),
       state('h', 'human', 0, 0),
       state('e', 'final', 0, 0),
     ]);
@@ -103,7 +103,7 @@ describe('levelEdges', () => {
   const level = [
     state('init', 'initial', 0, 100, [to('a')]),
     state('a', 'agent', 100, 100, [to('b', 'go')]),
-    state('b', 'tool', 400, 100, [to('a', 'back', 'exit_code != 0'), to('end', 'ok')]),
+    state('b', 'box', 400, 100, [to('a', 'back', 'exit_code != 0'), to('end', 'ok')]),
     state('end', 'final', 400, 300),
   ];
 

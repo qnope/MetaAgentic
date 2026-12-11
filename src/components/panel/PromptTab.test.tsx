@@ -14,7 +14,7 @@ function state(id: string, name: string, kind: StateKind, extra: Partial<State> 
     name,
     kind,
     position: { x: 0, y: 0 },
-    model: kind === 'agent' || kind === 'tool' ? 'claude-sonnet-5-5' : null,
+    model: kind === 'agent' ? 'claude-sonnet-5-5' : null,
     tools: [],
     max_turns: null,
     effort: null,

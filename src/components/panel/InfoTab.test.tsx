@@ -47,7 +47,7 @@ const triage = workflow('triage', 'Triage', [
     transitions: [to('fix', 'bug', 'severity > 2'), to('end', 'done'), to('abandoned', 'wontfix')],
     children: [
       state('c-start', 'Begin', 'initial', { transitions: [to('read')] }),
-      state('read', 'Read ticket', 'tool', { transitions: [to('c-end', 'ok')] }),
+      state('read', 'Read ticket', 'box', { transitions: [to('c-end', 'ok')] }),
       state('orphan', 'Orphan', 'human'),
       state('c-end', 'Classified', 'final'),
     ],
@@ -116,7 +116,7 @@ describe('InfoTab with no selection', () => {
     renderTab(null);
 
     expect(field('States')).toHaveTextContent(
-      '9 (2 initial, 1 agent, 1 tool, 1 human validation, 1 sub-workflow, 3 final)',
+      '9 (2 initial, 1 agent, 1 box, 1 human validation, 1 sub-workflow, 3 final)',
     );
     expect(field('Transitions')).toHaveTextContent('7');
     expect(chips(field('First step'))).toEqual(['classify']);

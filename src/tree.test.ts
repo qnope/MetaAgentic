@@ -26,8 +26,8 @@ const to = (target: string, event = ''): Transition => ({ event, target, cond: '
 // write holds init-3 -> lint -> test -> end-3.
 const level3 = [
   state('init-3', 'initial', [to('lint')]),
-  state('lint', 'tool', [to('test', 'lint.ok')]),
-  state('test', 'tool', [to('end-3', 'tests.ok')]),
+  state('lint', 'box', [to('test', 'lint.ok')]),
+  state('test', 'box', [to('end-3', 'tests.ok')]),
   state('end-3', 'final'),
 ];
 const write = state('write', 'agent', [to('end-2', 'done')], level3);

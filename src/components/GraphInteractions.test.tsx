@@ -71,7 +71,7 @@ function developerWorkflow(): State[] {
     transitions: [to('end-2', 'code.written')],
     children: [
       state('init-3', 'initial', 20, 60, { transitions: [to('lint')] }),
-      state('lint', 'tool', 80, 50, { name: 'Lint', transitions: [to('end-3', 'lint.ok')] }),
+      state('lint', 'box', 80, 50, { name: 'Lint', transitions: [to('end-3', 'lint.ok')] }),
       state('end-3', 'final', 300, 50, { name: 'End' }),
     ],
   });

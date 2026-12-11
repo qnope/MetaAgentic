@@ -5,7 +5,7 @@ import type { Selection, State, StateKind, Workflow } from '../../types';
 
 const { callTool } = vi.hoisted(() => ({ callTool: vi.fn() }));
 // The Python tools of the workflow come from their own call, out of the calls checked by the tests.
-const PYTHON_TOOLS = ['lint_code'];
+const PYTHON_TOOLS = ['lint_code', 'tdd_progress'];
 vi.mock('../../api', () => ({
   callTool: (tool: string, args: Record<string, unknown>) =>
     tool === 'list_python_tools' ? Promise.resolve(PYTHON_TOOLS) : callTool(tool, args),
@@ -19,9 +19,9 @@ function state(id: string, name: string, kind: StateKind, extra: Partial<State> 
     name,
     kind,
     position: { x: 0, y: 0 },
-    model: kind === 'agent' || kind === 'tool' ? 'claude-sonnet-5-5' : null,
-    tools: kind === 'agent' || kind === 'tool' ? ['Read'] : [],
-    max_turns: kind === 'agent' || kind === 'tool' ? 8 : null,
+    model: kind === 'agent' ? 'claude-sonnet-5-5' : null,
+    tools: kind === 'agent' ? ['Read'] : [],
+    max_turns: kind === 'agent' ? 8 : null,
     effort: null,
     prompt: '',
     subworkflow: null,
@@ -40,6 +40,7 @@ const workflow: Workflow = {
   states: [
     state('start', 'Start', 'initial', { transitions: [{ event: '', target: 'dev', cond: '' }] }),
     state('dev', 'Developer', 'agent', {
+      effort: 'max',
       transitions: [{ event: 'done', target: 'end', cond: '' }],
       children: [
         state('inner-start', 'Start', 'initial', { transitions: [{ event: '', target: 'reviewer', cond: '' }] }),
@@ -52,7 +53,7 @@ const workflow: Workflow = {
         state('inner-end', 'Done', 'final'),
       ],
     }),
-    state('lint', 'Lint', 'tool', { effort: 'max' }),
+    state('lint', 'Lint', 'box'),
     state('sub', 'Review step', 'subworkflow', { subworkflow: { workspace: 'lib', workflow: 'review' } }),
     state('end', 'End', 'final'),
   ],
@@ -88,10 +89,14 @@ function renderTab(selection: Selection) {
 
 const ids = { workspace: 'dev', workflow: 'tdd' };
 const optionTexts = (select: HTMLElement) => within(select).getAllByRole('option').map((option) => option.textContent);
-const boxNames = () => screen.getAllByRole('checkbox').map((box) => box.parentElement!.textContent);
-const ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git', 'run_start', 'run_event', 'run_status', 'run_next', 'run_branch_done', 'run_cancel', 'run_input', 'run_output', 'lint_code'];
+const ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git', 'run_start', 'run_event', 'run_status', 'run_next', 'run_branch_done', 'run_cancel', 'run_input', 'run_output', 'lint_code', 'tdd_progress'];
 const EFFORT_CHOICES = ['Default', 'minimal', 'low', 'medium', 'high', 'max'];
 const indent = (depth: number) => '  '.repeat(depth);
+
+const suggestions = (input: HTMLElement) =>
+  Array.from(document.getElementById(input.getAttribute('list')!)!.querySelectorAll('option')).map(
+    (option) => option.value,
+  );
 
 beforeEach(() => {
   callTool.mockReset();
@@ -150,6 +155,17 @@ describe('SettingsTab with no selection', () => {
     await userEvent.selectOptions(screen.getByLabelText('Mode'), 'Parallel');
     expect(callTool).toHaveBeenLastCalledWith('update_workflow_settings', { ...ids, mode: 'parallel' });
   });
+
+  it('B21: offers inherit as the first default model and saves it with update_workflow_settings', async () => {
+    renderTab(null);
+    const model = screen.getByLabelText('Default model');
+    expect(suggestions(model)).toEqual(['inherit', 'claude-sonnet-5-5', 'gpt-5']);
+
+    await userEvent.clear(model);
+    await userEvent.type(model, 'inherit{Enter}');
+
+    expect(callTool).toHaveBeenLastCalledWith('update_workflow_settings', { ...ids, default_model: 'inherit' });
+  });
 });
 
 describe('SettingsTab with a selected agent', () => {
@@ -159,12 +175,13 @@ describe('SettingsTab with a selected agent', () => {
     expect(screen.getByLabelText('Name')).toHaveValue('Reviewer');
     const kind = screen.getByLabelText('Kind');
     expect(kind).toHaveValue('agent');
-    expect(optionTexts(kind)).toEqual(['◆ Agent', '⚙ Tool', '☺ Human validation', '↪ Sub-workflow', '■ Final']);
+    expect(optionTexts(kind)).toEqual(['◆ Agent', '▢ Box', '☺ Human validation', '↪ Sub-workflow', '■ Final']);
     expect(screen.getByLabelText('Parent')).toHaveValue('dev');
     expect(screen.getByLabelText('Model')).toHaveValue('claude-sonnet-5-5');
     await screen.findByRole('checkbox', { name: 'lint_code' });
-    expect(boxNames()).toEqual(ALLOWED_TOOLS);
-    for (const box of screen.getAllByRole('checkbox')) {
+    const allowedTools = within(screen.getByText('Allowed tools').nextElementSibling as HTMLElement).getAllByRole('checkbox');
+    expect(allowedTools.map((box) => box.parentElement!.textContent)).toEqual(ALLOWED_TOOLS);
+    for (const box of allowedTools) {
       expect((box as HTMLInputElement).checked).toBe(box.parentElement!.textContent === 'Read');
     }
     expect(screen.getByLabelText('Max turns')).toHaveValue(8);
@@ -179,8 +196,8 @@ describe('SettingsTab with a selected agent', () => {
     await userEvent.type(name, 'Critic{Enter}');
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, name: 'Critic' });
 
-    await userEvent.selectOptions(screen.getByLabelText('Kind'), '⚙ Tool');
-    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, kind: 'tool' });
+    await userEvent.selectOptions(screen.getByLabelText('Kind'), '▢ Box');
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...reviewer, kind: 'box' });
 
     const model = screen.getByLabelText('Model');
     await userEvent.clear(model);
@@ -205,12 +222,26 @@ describe('SettingsTab with a selected agent', () => {
     expect(screen.queryByLabelText(/temperature/i)).toBeNull();
   });
 
-  it('B3: shows no temperature field for a tool state', async () => {
+  it('B19: shows no model, effort, allowed tools, max turns nor temperature for a box', () => {
     renderTab({ type: 'state', id: 'lint' });
-    await screen.findByRole('checkbox', { name: 'lint_code' });
 
-    expect(screen.getByLabelText('Model')).toHaveValue('claude-sonnet-5-5');
+    expect(screen.getByLabelText('Kind')).toHaveValue('box');
+    expect(screen.queryByLabelText('Model')).toBeNull();
+    expect(screen.queryByLabelText('Effort')).toBeNull();
+    expect(screen.queryByText('Allowed tools')).toBeNull();
+    expect(screen.queryByLabelText('Max turns')).toBeNull();
     expect(screen.queryByLabelText(/temperature/i)).toBeNull();
+  });
+
+  it('B20: offers inherit as the first model suggestion and saves it with update_state', async () => {
+    renderTab({ type: 'state', id: 'reviewer' });
+    const model = screen.getByLabelText('Model');
+    expect(suggestions(model)).toEqual(['inherit', 'claude-sonnet-5-5', 'gpt-5']);
+
+    await userEvent.clear(model);
+    await userEvent.type(model, 'inherit{Enter}');
+
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'reviewer', model: 'inherit' });
   });
 
   it('shows no model, tools nor max turns for a human state', () => {
@@ -224,7 +255,7 @@ describe('SettingsTab with a selected agent', () => {
 });
 
 describe('SettingsTab parent select', () => {
-  it('lists the top level, then every agent, tool or human state except the state, indented by depth', () => {
+  it('lists the top level, then every agent, box or human state except the state, indented by depth', () => {
     renderTab({ type: 'state', id: 'reviewer' });
 
     expect(optionTexts(screen.getByLabelText('Parent'))).toEqual([
@@ -232,7 +263,7 @@ describe('SettingsTab parent select', () => {
       '◆ Developer',
       `${indent(1)}◆ Planner`,
       `${indent(1)}☺ Check`,
-      '⚙ Lint',
+      '▢ Lint',
     ]);
   });
 
@@ -241,7 +272,7 @@ describe('SettingsTab parent select', () => {
 
     const parent = screen.getByLabelText('Parent');
     expect(parent).toHaveValue('');
-    expect(optionTexts(parent)).toEqual(['Top level', '⚙ Lint']);
+    expect(optionTexts(parent)).toEqual(['Top level', '▢ Lint']);
   });
 
   it('moves the state with move_state', async () => {
@@ -250,7 +281,7 @@ describe('SettingsTab parent select', () => {
     await userEvent.selectOptions(screen.getByLabelText('Parent'), 'Top level');
     expect(callTool).toHaveBeenLastCalledWith('move_state', { ...ids, state: 'reviewer', parent: null });
 
-    await userEvent.selectOptions(screen.getByLabelText('Parent'), '⚙ Lint');
+    await userEvent.selectOptions(screen.getByLabelText('Parent'), '▢ Lint');
     expect(callTool).toHaveBeenLastCalledWith('move_state', { ...ids, state: 'reviewer', parent: 'lint' });
   });
 });
@@ -404,7 +435,7 @@ describe('SettingsTab errors', () => {
     await userEvent.type(name, 'Planner{Enter}');
     expect(await screen.findByText('A state named "Planner" already exists.')).toBeInTheDocument();
 
-    await userEvent.selectOptions(screen.getByLabelText('Kind'), '⚙ Tool');
+    await userEvent.selectOptions(screen.getByLabelText('Kind'), '▢ Box');
 
     await waitFor(() => expect(screen.queryByText('A state named "Planner" already exists.')).toBeNull());
     expect(name).not.toHaveClass('bad');
@@ -415,7 +446,7 @@ describe('SettingsTab errors', () => {
     callTool.mockImplementation(async (_tool: string, args: { name?: string }) => {
       if (args.name === 'Planner') throw new Error('A state named "Planner" already exists.');
     });
-    renderTab({ type: 'state', id: 'lint' });
+    renderTab({ type: 'state', id: 'reviewer' });
 
     const name = screen.getByLabelText('Name');
     await userEvent.clear(name);
@@ -423,13 +454,13 @@ describe('SettingsTab errors', () => {
     expect(await screen.findByText('A state named "Planner" already exists.')).toBeInTheDocument();
     expect(name).toHaveClass('bad');
 
-    await userEvent.selectOptions(screen.getByLabelText('Parent'), '◆ Developer');
-    expect(callTool).toHaveBeenLastCalledWith('move_state', { ...ids, state: 'lint', parent: 'dev' });
+    await userEvent.selectOptions(screen.getByLabelText('Parent'), '▢ Lint');
+    expect(callTool).toHaveBeenLastCalledWith('move_state', { ...ids, state: 'reviewer', parent: 'lint' });
 
     const model = screen.getByLabelText('Model');
     await userEvent.clear(model);
     await userEvent.type(model, 'llama3{Enter}');
-    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'lint', model: 'llama3' });
+    expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'reviewer', model: 'llama3' });
   });
 });
 
@@ -488,14 +519,14 @@ describe('SettingsTab fields back to their saved value (B61)', () => {
 });
 
 describe('SettingsTab effort', () => {
-  it('B9: shows an "Effort" select with Default and the 5 efforts, showing the effort of an agent or tool state', () => {
+  it('B9: shows an "Effort" select with Default and the 5 efforts, showing the effort of an agent state', () => {
     const { unmount } = renderTab({ type: 'state', id: 'reviewer' });
     const agentEffort = screen.getByLabelText('Effort');
     expect(optionTexts(agentEffort)).toEqual(EFFORT_CHOICES);
     expect(agentEffort).toHaveValue('low');
     unmount();
 
-    renderTab({ type: 'state', id: 'lint' });
+    renderTab({ type: 'state', id: 'dev' });
     expect(screen.getByLabelText('Effort')).toHaveValue('max');
   });
 
@@ -506,7 +537,7 @@ describe('SettingsTab effort', () => {
     expect(effort.selectedOptions[0].textContent).toBe('Default');
   });
 
-  it.each(['check', 'sub', 'inner-end'])('B10: shows no "Effort" select for the state %s', (id) => {
+  it.each(['check', 'sub', 'inner-end', 'lint'])('B10: shows no "Effort" select for the state %s', (id) => {
     renderTab({ type: 'state', id });
 
     expect(screen.getByLabelText('Name')).toBeInTheDocument();
@@ -549,62 +580,68 @@ describe('SettingsTab allowed tools (B37)', () => {
   });
 });
 
-describe('SettingsTab for each (B27)', () => {
-  it('shows the "For each" field of an agent state with its saved call', () => {
+describe('SettingsTab for each (B25, B26, B27, B28)', () => {
+  const forEach = () => screen.getByRole('checkbox', { name: 'For each' });
+
+  it('B27: checks "For each" of an agent state with a call, selects its tool and fills its arguments', async () => {
     renderTab({ type: 'state', id: 'planner' });
 
-    expect(screen.getByLabelText('For each')).toHaveValue('tdd_progress("tasks")');
+    expect(forEach()).toBeChecked();
+    await screen.findAllByRole('option', { name: 'lint_code' });
+    expect(screen.getByLabelText('Source')).toHaveValue('tdd_progress');
+    expect(screen.getByLabelText('Arguments')).toHaveValue('"tasks"');
   });
 
-  it('shows an empty "For each" field for an agent state with no call', () => {
+  it('B25: leaves "For each" unchecked for an agent state with no call, with no source', () => {
     renderTab({ type: 'state', id: 'reviewer' });
 
-    expect(screen.getByLabelText('For each')).toHaveValue('');
+    expect(forEach()).not.toBeChecked();
+    expect(screen.queryByLabelText('Source')).toBeNull();
   });
 
-  it('A1: saves a typed call when leaving the field, with update_state', async () => {
+  it('A1: checking, picking tdd_progress and typing "ready" saves the call with update_state', async () => {
     renderTab({ type: 'state', id: 'reviewer' });
-    const forEach = screen.getByLabelText('For each');
 
-    await userEvent.click(forEach);
-    await userEvent.paste('tdd_progress("ready")');
-    await userEvent.tab();
+    await userEvent.click(forEach());
+    await screen.findAllByRole('option', { name: 'tdd_progress' });
+    await userEvent.selectOptions(screen.getByLabelText('Source'), 'tdd_progress');
+    await userEvent.type(screen.getByLabelText('Arguments'), '"ready"{Enter}');
 
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'reviewer', foreach: 'tdd_progress("ready")' });
   });
 
-  it('A1: saves null when the field is cleared, with update_state', async () => {
+  it('B28: unchecking saves foreach null with update_state', async () => {
     renderTab({ type: 'state', id: 'planner' });
-    const forEach = screen.getByLabelText('For each');
 
-    await userEvent.clear(forEach);
-    await userEvent.tab();
+    await userEvent.click(forEach());
 
     expect(callTool).toHaveBeenLastCalledWith('update_state', { ...ids, state: 'planner', foreach: null });
+    expect(screen.queryByLabelText('Max in parallel')).toBeNull();
   });
 
   it.each([
-    ['tool', 'lint'],
+    ['box with no children', 'lint'],
     ['human', 'check'],
     ['Final', 'inner-end'],
-  ])('shows no "For each" field for a %s state', (_kind, id) => {
+  ])('shows no "For each" for a %s state', (_kind, id) => {
     renderTab({ type: 'state', id });
 
     expect(screen.getByLabelText('Name')).toBeInTheDocument();
-    expect(screen.queryByLabelText('For each')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'For each' })).toBeNull();
   });
 
-  it('shows an error of update_state on foreach under the field, which is marked bad', async () => {
+  it('shows an error of update_state on foreach under the source, the arguments marked bad', async () => {
+    const message = 'The arguments of tdd_progress are not valid.';
     callTool.mockImplementation(async (_tool: string, args: { foreach?: string }) => {
-      if (args.foreach === 'nope') throw new Error('"nope" is not a call function(arguments).');
+      if (args.foreach === 'tdd_progress(nope)') throw new Error(message);
     });
-    renderTab({ type: 'state', id: 'reviewer' });
-    const forEach = screen.getByLabelText('For each');
+    renderTab({ type: 'state', id: 'planner' });
+    const argumentsField = screen.getByLabelText('Arguments');
 
-    await userEvent.type(forEach, 'nope{Enter}');
+    await userEvent.clear(argumentsField);
+    await userEvent.type(argumentsField, 'nope{Enter}');
 
-    const field = forEach.closest('.field') as HTMLElement;
-    expect(await within(field).findByText('"nope" is not a call function(arguments).')).toBeInTheDocument();
-    expect(forEach).toHaveClass('bad');
+    expect(await screen.findByText(message)).toHaveClass('err');
+    expect(argumentsField).toHaveClass('bad');
   });
 });

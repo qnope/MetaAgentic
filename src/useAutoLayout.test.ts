@@ -59,7 +59,7 @@ describe('useAutoLayout', () => {
   it('lays out and saves every state once when a reload of workflow-changed brings a new state (B16)', async () => {
     const { rerender } = render(base());
 
-    rerender({ ref, workflow: workflow([...base(), state('b', 'tool')]) });
+    rerender({ ref, workflow: workflow([...base(), state('b', 'box')]) });
 
     await waitFor(() => expect(setPositionsCalls()).toHaveLength(1));
     const [, args] = setPositionsCalls()[0];
@@ -93,7 +93,7 @@ describe('useAutoLayout', () => {
 
     rerender({ ref, workflow: workflow(moved) });
     // A later structural change shows that the move itself saved nothing.
-    rerender({ ref, workflow: workflow([...moved, state('b', 'tool')]) });
+    rerender({ ref, workflow: workflow([...moved, state('b', 'box')]) });
 
     await waitFor(() => expect(setPositionsCalls()).toHaveLength(1));
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -105,7 +105,7 @@ describe('useAutoLayout', () => {
     const other = { workspace: 'dev', workflow: 'other' };
 
     rerender({ ref: other, workflow: { ...workflow([state('initial', 'initial')]), id: 'other' } });
-    rerender({ ref: other, workflow: { ...workflow([state('initial', 'initial'), state('b', 'tool')]), id: 'other' } });
+    rerender({ ref: other, workflow: { ...workflow([state('initial', 'initial'), state('b', 'box')]), id: 'other' } });
 
     await waitFor(() => expect(setPositionsCalls()).toHaveLength(1));
     expect(setPositionsCalls()[0][1].workflow).toBe('other');

@@ -61,7 +61,7 @@ describe('autoLayout', () => {
       state('initial', 'initial', [['', 'a']]),
       state('a', 'agent', [['ko', 'end-early'], ['ok', 'b']]),
       state('b', 'agent', [['next', 'c']]),
-      state('c', 'tool', [['done', 'end']]),
+      state('c', 'box', [['done', 'end']]),
       state('end-early', 'final'),
       state('end', 'final'),
     ];
@@ -107,7 +107,7 @@ describe('autoLayout', () => {
     const box = state('box', 'agent', [['done', 'final']], [
       state('in-initial', 'initial', [['', 'x']]),
       state('x', 'agent', [['next', 'y']]),
-      state('y', 'tool', [['done', 'in-final']]),
+      state('y', 'box', [['done', 'in-final']]),
       state('in-final', 'final'),
     ]);
     const level = [state('initial', 'initial', [['', 'box']]), box, state('final', 'final')];
@@ -144,7 +144,7 @@ describe('autoLayout', () => {
       state('plan', 'agent', [['ok', 'outer'], ['ok2', 'human']]),
       outer,
       state('human', 'human', [['yes', 'tool'], ['no', 'plan']]),
-      state('tool', 'tool', [['done', 'end']]),
+      state('tool', 'box', [['done', 'end']]),
       state('end', 'final'),
       state('end-fail', 'final'),
     ];

@@ -8,21 +8,27 @@ export interface Workspace {
 
 export type Mode = 'sequential' | 'parallel';
 
-/** The reasoning efforts an agent or tool state, or the workflow, can be given. */
+/** The reasoning efforts an agent state, or the workflow, can be given. */
 export const EFFORTS = ['minimal', 'low', 'medium', 'high', 'max'] as const;
 
 export type Effort = (typeof EFFORTS)[number];
 
 export interface WorkflowSettings {
-  /** The model given to each new agent or tool state. */
+  /** The model given to each new agent state; `inherit` for the model of the session that runs it. */
   default_model: string;
   max_iterations: number;
   mode: Mode;
-  /** The effort of the agent and tool states that have none of their own; null for the effort of the LLM. */
+  /** The effort of the agent states that have none of their own; null for the effort of the LLM. */
   default_effort: Effort | null;
 }
 
-export type StateKind = 'initial' | 'agent' | 'tool' | 'human' | 'subworkflow' | 'final';
+/** The model that takes the model of the nearest ancestor state with another model, else the default model. */
+export const INHERIT = 'inherit';
+
+/** The model suggestions of a model field: `inherit` first, then the other models. */
+export const modelSuggestions = (models: string[]): string[] => [INHERIT, ...models.filter((model) => model !== INHERIT)];
+
+export type StateKind = 'initial' | 'agent' | 'box' | 'human' | 'subworkflow' | 'final';
 
 export interface Position {
   x: number;
@@ -88,7 +94,7 @@ export interface State {
   model: string | null;
   tools: string[];
   max_turns: number | null;
-  /** The reasoning effort of an agent or tool state; null for the default effort of the workflow. */
+  /** The reasoning effort of an agent state; null for the default effort of the workflow. */
   effort: Effort | null;
   /** The system prompt. */
   prompt: string;

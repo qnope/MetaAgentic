@@ -34,7 +34,7 @@ beforeEach(() => {
 describe('Toolbar', () => {
   it.each([
     ['+ Agent', 'agent', 'New agent'],
-    ['+ Tool', 'tool', 'New tool'],
+    ['+ Box', 'box', 'New box'],
     ['+ Human', 'human', 'Validation'],
     ['+ Sub-workflow', 'subworkflow', 'Sub-workflow'],
     ['+ Final', 'final', 'End'],
@@ -57,6 +57,13 @@ describe('Toolbar', () => {
     expect(screen.getAllByRole('button')).toHaveLength(6);
     expect(screen.queryByRole('button', { name: /initial/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /run/i })).toBeNull();
+  });
+
+  it('B18: has a "+ Box" button and no "+ Tool" button', () => {
+    render(<Toolbar workspace="dev" workflow="tdd" states={[]} onAdded={vi.fn()} />);
+
+    expect(screen.getByRole('button', { name: '+ Box' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+ Tool' })).toBeNull();
   });
 
   it('reports the error of add_state and selects nothing', async () => {
@@ -106,14 +113,14 @@ describe('Toolbar "Arrange" (B18)', () => {
 });
 
 describe('Toolbar names (B52)', () => {
-  /** Top level: Initial, "End", "New agent", and a box "Developer" that holds "New tool 2", "Validation" and its own "End 2". */
+  /** Top level: Initial, "End", "New agent", and a box "Developer" that holds "New box 2", "Validation" and its own "End 2". */
   const states = [
     state('initial', 'Initial', 'initial'),
     state('end', 'End', 'final'),
     state('new-agent', 'New agent', 'agent'),
     state('developer', 'Developer', 'agent', [
       state('dev-initial', 'Initial', 'initial'),
-      state('new-tool-2', 'new TOOL 2', 'tool'),
+      state('new-box-2', 'new BOX 2', 'box'),
       state('validation', 'Validation', 'human'),
       state('dev-end', 'End 2', 'final'),
     ]),
@@ -121,7 +128,7 @@ describe('Toolbar names (B52)', () => {
 
   it.each([
     ['+ Agent', 'agent', 'New agent 2'],
-    ['+ Tool', 'tool', 'New tool'],
+    ['+ Box', 'box', 'New box'],
     ['+ Human', 'human', 'Validation 2'],
     ['+ Sub-workflow', 'subworkflow', 'Sub-workflow'],
     ['+ Final', 'final', 'End 2'],

@@ -48,7 +48,7 @@ describe('StatusBar', () => {
       state('initial', 'initial', [link('plan', '')]),
       state('plan', 'agent', [link('box')]),
       box,
-      state('run', 'tool'),
+      state('run', 'box'),
       state('end', 'final'),
     ];
 

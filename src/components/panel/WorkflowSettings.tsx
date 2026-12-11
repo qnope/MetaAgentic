@@ -1,6 +1,7 @@
 // The settings of the open workflow, shown when nothing is selected: name, default model, max iterations, mode,
 // default effort.
 import type { Mode, Workflow } from '../../types';
+import { modelSuggestions } from '../../types';
 import { EffortSelect } from '../EffortSelect';
 import { Field, ModelInput, SavedInput } from '../ModelInput';
 import type { PanelTools } from './SettingsTab';
@@ -49,7 +50,7 @@ export function WorkflowSettings({ workflow, models, tools }: WorkflowSettingsPr
         <ModelInput
           id="w-model"
           value={settings.default_model}
-          suggestions={models}
+          suggestions={modelSuggestions(models)}
           onSave={(model) => save('default_model', model)}
           invalid={tools.invalid('default_model')}
           onRestore={() => tools.clearError('default_model')}
