@@ -14,6 +14,7 @@ use crate::dependencies::{check_unused, workflow_ref};
 use crate::io_tools::checked_workflow_outputs;
 use crate::layout::place_initial;
 use crate::levels::{UNPLACED, step};
+use crate::state_ids::follow_names;
 use crate::state_tools::change_to_null;
 use crate::workspace_tools::load_workspace;
 use crate::{ToolResult, file_error, now, required_name, same_name, to_json, unique_slug};
@@ -42,8 +43,13 @@ pub struct WorkflowChanges {
     pub outputs: Option<Vec<WorkflowOutput>>,
 }
 
+/// The workflow; one whose state ids do not follow the names of the states gets new ids and is saved.
 pub fn get_workflow(store: &Store, workspace_id: &str, workflow_id: &str) -> ToolResult {
-    to_json(&load_workflow(store, workspace_id, workflow_id)?)
+    let mut workflow = load_workflow(store, workspace_id, workflow_id)?;
+    if follow_names(&mut workflow) {
+        return save(store, workspace_id, workflow);
+    }
+    to_json(&workflow)
 }
 
 /// A new workflow whose top level holds an Initial step linked to a Final step "End".
@@ -141,8 +147,9 @@ pub(crate) fn load_workflow(
         .map_err(|error| error.to_string())
 }
 
-/// Writes the workflow with its time of change, and returns it.
+/// Writes the workflow with its time of change and the state ids that follow the names, and returns it.
 pub(crate) fn save(store: &Store, workspace_id: &str, mut workflow: Workflow) -> ToolResult {
+    follow_names(&mut workflow);
     workflow.updated = now();
     store
         .save_workflow(workspace_id, &workflow)
