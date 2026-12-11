@@ -312,3 +312,137 @@ fn expanding_a_box_that_covers_a_state_keeps_the_initial_step_whose_first_step_s
     assert_eq!((initial.position.x, initial.position.y), (201.0, 20.0));
     assert_eq!(common::overlapping(&states), Vec::<(String, String)>::new());
 }
+
+/// The workflow "Layout" of the real test, at the positions that "Arrange" gave it: Initial → Plan → Group (a box
+/// holding Inner → Inner two) → Review → End, with Review → Plan; Plan 50 px above Group.
+struct Layout {
+    _root: TempDir,
+    store: Store,
+}
+
+impl Layout {
+    fn arranged() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let layout = Self { _root: root, store };
+        layout.call("create_workspace", json!({"name": "RT"}));
+        layout.call(
+            "create_workflow",
+            json!({"workspace": "rt", "name": "Layout"}),
+        );
+        layout.call("add_state", json!({"kind": "agent", "name": "Plan"}));
+        layout.call("add_state", json!({"kind": "box", "name": "Group"}));
+        layout.call("add_state", json!({"kind": "agent", "name": "Review"}));
+        for name in ["Inner", "Inner two"] {
+            layout.call(
+                "add_state",
+                json!({"kind": "agent", "name": name, "parent": "group"}),
+            );
+        }
+        layout.call(
+            "update_transition",
+            json!({"state": "initial", "index": 0, "target": "plan"}),
+        );
+        for (state, event, target) in [
+            ("plan", "planned", "group"),
+            ("group", "done", "review"),
+            ("review", "ok", "end"),
+            ("review", "redo", "plan"),
+            ("inner", "next", "inner-two"),
+        ] {
+            layout.call(
+                "add_transition",
+                json!({"state": state, "event": event, "target": target, "cond": ""}),
+            );
+        }
+        let mut positions = vec![
+            json!({"state": "initial", "x": 173, "y": 20}),
+            json!({"state": "end", "x": 108, "y": 738}),
+            json!({"state": "plan", "x": 108, "y": 90}),
+            json!({"state": "group", "x": 128, "y": 194}),
+            json!({"state": "review", "x": 108, "y": 634}),
+            json!({"state": "inner", "x": 24, "y": 104}),
+            json!({"state": "inner-two", "x": 24, "y": 208}),
+        ];
+        for child in &find(&layout.on_disk().states, "group").unwrap().children {
+            let (x, y) = match child.kind {
+                StateKind::Initial => (110, 34),
+                StateKind::Final => (67, 312),
+                _ => continue,
+            };
+            positions.push(json!({"state": child.id, "x": x, "y": y}));
+        }
+        layout.call("set_positions", json!({"positions": positions}));
+        layout
+    }
+
+    fn call(&self, name: &str, mut args: Value) -> Value {
+        let object = args.as_object_mut().unwrap();
+        object.entry("workspace").or_insert(json!("rt"));
+        if name != "create_workspace" && name != "create_workflow" {
+            object.entry("workflow").or_insert(json!("layout"));
+        }
+        call(&self.store, name, &args).unwrap_or_else(|error| panic!("{name} {args}: {error}"))
+    }
+
+    fn on_disk(&self) -> Workflow {
+        self.store.load_workflow("rt", "layout").unwrap()
+    }
+}
+
+/// The position of every state at every depth, by id.
+fn positions(states: &[State]) -> Vec<(String, f64, f64)> {
+    states
+        .iter()
+        .flat_map(|state| {
+            std::iter::once((state.id.clone(), state.position.x, state.position.y))
+                .chain(positions(&state.children))
+        })
+        .collect()
+}
+
+#[test]
+fn collapsing_group_of_layout_after_arrange_moves_no_state() {
+    let layout = Layout::arranged();
+    let before = positions(&layout.on_disk().states);
+
+    layout.call("update_state", json!({"state": "group", "collapsed": true}));
+
+    assert_eq!(positions(&layout.on_disk().states), before);
+}
+
+#[test]
+fn collapsing_then_expanding_group_of_layout_after_arrange_moves_no_state() {
+    let layout = Layout::arranged();
+    let before = positions(&layout.on_disk().states);
+
+    layout.call("update_state", json!({"state": "group", "collapsed": true}));
+    layout.call(
+        "update_state",
+        json!({"state": "group", "collapsed": false}),
+    );
+
+    assert_eq!(positions(&layout.on_disk().states), before);
+    assert!(!find(&layout.on_disk().states, "group").unwrap().collapsed);
+}
+
+#[test]
+fn collapsing_group_of_arrows_arranged_with_plan_above_it_moves_no_state() {
+    let arrows = Arrows::arranged();
+    arrows.call(
+        "set_positions",
+        json!({"positions": [
+            {"state": "initial", "x": 432, "y": 20},
+            {"state": "end", "x": 333, "y": 634},
+            {"state": "plan", "x": 109, "y": 194},
+            {"state": "dev", "x": 119, "y": 90},
+            {"state": "review", "x": 301, "y": 414},
+            {"state": "group", "x": 20, "y": 298},
+        ]}),
+    );
+    let before = positions(&arrows.on_disk().states);
+
+    arrows.call("update_state", json!({"state": "group", "collapsed": true}));
+
+    assert_eq!(positions(&arrows.on_disk().states), before);
+}

@@ -103,6 +103,17 @@ impl Rect {
             && other.x - SPACING_X < self.right()
     }
 
+    /// Whether this rectangle, once `old`, grew towards `other`: it is nearer to it, or it grew while it already
+    /// overlapped it. A rectangle that only shrank comes closer to nothing.
+    fn came_closer(&self, old: &Rect, other: &Rect) -> bool {
+        let within_old = old.x <= self.x
+            && old.y <= self.y
+            && self.right() <= old.right()
+            && self.bottom() <= old.bottom();
+        let before = old.distance_to(other);
+        !within_old && (before == 0.0 || self.distance_to(other) < before)
+    }
+
     /// The length of the shortest line between the two rectangles; 0 when they overlap.
     fn distance_to(&self, other: &Rect) -> f64 {
         let dx = (other.x - self.right())
@@ -213,7 +224,7 @@ pub(crate) fn boxes_around(workflow: &Workflow, id: &str) -> Boxes {
     }
 }
 
-/// After a change of the content of the boxes `before`, from the inside out: pushes aside the siblings that a
+/// After a change of the content of the boxes `before`, from the inside out: pushes aside the siblings that a growing
 /// box now crowds (or covers, for a box that opens), and pulls back next to a box that shrank the siblings it
 /// had pushed aside; then puts the Initial step of the level back left of its first step if the box covers it,
 /// or if its first step moved, or if a moved state lies on it or on its arrow.
@@ -232,7 +243,7 @@ pub(crate) fn make_room(workflow: &mut Workflow, before: &Boxes) {
         let Some(level) = level_mut(workflow, parent.as_deref()) else {
             return;
         };
-        let mut moved = push_aside(level, box_id, new, (gap_x, gap_y), top_level);
+        let mut moved = push_aside(level, box_id, (*old, new), (gap_x, gap_y), top_level);
         moved.extend(pull_back(level, box_id, *old, new));
         let initial_covered = level.iter().any(|state| {
             state.kind == StateKind::Initial && new.overlaps(&Rect::of(state), 0.0, 0.0)
@@ -283,22 +294,26 @@ fn distance(a: Position, b: Position) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
-/// Moves every state of `level` closer than `gap_x` and `gap_y` to the rectangle `rect` of `box_id` just next
-/// to it, right of it or under it, whichever free spot is nearer, else to a free spot of the level. Returns the
-/// ids of the states moved.
+/// Moves every state of `level` closer than `gap_x` and `gap_y` to the rectangle `rect` of `box_id`, that the
+/// box came closer to since `old`, just next to `rect`, right of it or under it, whichever free spot is nearer,
+/// else to a free spot of the level. A state the box did not come closer to stays where it is, such as the
+/// neighbors that "Arrange" put nearer than the spacing to a box that collapses. Returns the ids of the states
+/// moved.
 fn push_aside(
     level: &mut [State],
     box_id: &str,
-    rect: Rect,
+    (old, rect): (Rect, Rect),
     (gap_x, gap_y): (f64, f64),
     top_level: bool,
 ) -> Vec<String> {
     let mut moved = Vec::new();
     for index in 0..level.len() {
         let state = &level[index];
+        let place = Rect::of(state);
         if state.id == box_id
             || state.kind == StateKind::Initial
-            || !rect.overlaps(&Rect::of(state), gap_x, gap_y)
+            || !rect.overlaps(&place, gap_x, gap_y)
+            || !rect.came_closer(&old, &place)
         {
             continue;
         }
