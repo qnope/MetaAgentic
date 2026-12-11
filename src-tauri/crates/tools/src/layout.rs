@@ -29,6 +29,8 @@ const COLUMNS: u32 = 3;
 const NEXT_TO: f64 = 0.5;
 /// The length of the arrow from an Initial step to its first step.
 const INITIAL_ARROW: f64 = 30.0;
+/// How close to a box that opens a state can be and stay where it is: closer, the box covers it.
+const IN_THE_WAY: f64 = 20.0;
 /// The space kept between an Initial step, or its arrow, and the other states.
 const INITIAL_CLEARANCE: f64 = 10.0;
 
@@ -99,6 +101,17 @@ impl Rect {
         (self.y - (other.bottom() + SPACING_Y)).abs() < NEXT_TO
             && self.x < other.right() + SPACING_X
             && other.x - SPACING_X < self.right()
+    }
+
+    /// Whether this rectangle, once `old`, grew towards `other`: it is nearer to it, or it grew while it already
+    /// overlapped it. A rectangle that only shrank comes closer to nothing.
+    fn came_closer(&self, old: &Rect, other: &Rect) -> bool {
+        let within_old = old.x <= self.x
+            && old.y <= self.y
+            && self.right() <= old.right()
+            && self.bottom() <= old.bottom();
+        let before = old.distance_to(other);
+        !within_old && (before == 0.0 || self.distance_to(other) < before)
     }
 
     /// The length of the shortest line between the two rectangles; 0 when they overlap.
@@ -177,27 +190,51 @@ pub(crate) fn free_spot<'a>(
 
 /// The rectangles of a box and of every box that holds it, from the inside out, taken before a change of its
 /// content, so that the change makes room around the boxes that grow and gives it back around those that shrink.
-pub(crate) struct Boxes(Vec<(String, Rect)>);
+pub(crate) struct Boxes {
+    rects: Vec<(String, Rect)>,
+    /// Whether the change expands a collapsed box: it then opens in place and pushes aside only the states it
+    /// covers, not those already near it, such as the neighbors that "Arrange" put at its spacing.
+    opening: bool,
+}
+
+impl Boxes {
+    /// The same boxes, for the expansion of the innermost one.
+    pub(crate) fn opening(self) -> Self {
+        Self {
+            opening: true,
+            ..self
+        }
+    }
+}
 
 /// The rectangles of the box `id` and of every box that holds it, as they are now.
 pub(crate) fn boxes_around(workflow: &Workflow, id: &str) -> Boxes {
-    let mut boxes = Vec::new();
+    let mut rects = Vec::new();
     let mut current = Some(id.to_string());
     while let Some(box_id) = current {
         let Some(state) = find(&workflow.states, &box_id) else {
             break;
         };
-        boxes.push((box_id.clone(), Rect::of(state)));
+        rects.push((box_id.clone(), Rect::of(state)));
         current = parent_of(&workflow.states, &box_id).flatten();
     }
-    Boxes(boxes)
+    Boxes {
+        rects,
+        opening: false,
+    }
 }
 
-/// After a change of the content of the boxes `before`, from the inside out: pushes aside the siblings that a
-/// box now crowds, and pulls back next to a box that shrank the siblings it had pushed aside; then puts the
-/// Initial step of the level back left of its first step if a state moved or the box covers it.
+/// After a change of the content of the boxes `before`, from the inside out: pushes aside the siblings that a growing
+/// box now crowds (or covers, for a box that opens), and pulls back next to a box that shrank the siblings it
+/// had pushed aside; then puts the Initial step of the level back left of its first step if the box covers it,
+/// or if its first step moved, or if a moved state lies on it or on its arrow.
 pub(crate) fn make_room(workflow: &mut Workflow, before: &Boxes) {
-    for (box_id, old) in &before.0 {
+    let (gap_x, gap_y) = if before.opening {
+        (IN_THE_WAY, IN_THE_WAY)
+    } else {
+        (SPACING_X, SPACING_Y)
+    };
+    for (box_id, old) in &before.rects {
         let parent = parent_of(&workflow.states, box_id).flatten();
         let Some(new) = find(&workflow.states, box_id).map(Rect::of) else {
             return;
@@ -206,15 +243,41 @@ pub(crate) fn make_room(workflow: &mut Workflow, before: &Boxes) {
         let Some(level) = level_mut(workflow, parent.as_deref()) else {
             return;
         };
-        let pushed = push_aside(level, box_id, new, top_level);
-        let pulled = pull_back(level, box_id, *old, new);
+        let mut moved = push_aside(level, box_id, (*old, new), (gap_x, gap_y), top_level);
+        moved.extend(pull_back(level, box_id, *old, new));
         let initial_covered = level.iter().any(|state| {
             state.kind == StateKind::Initial && new.overlaps(&Rect::of(state), 0.0, 0.0)
         });
-        if pushed || pulled || initial_covered {
+        if initial_covered || initial_disturbed(level, &moved) {
             place_initial(level, top_level);
         }
     }
+}
+
+/// Whether the states `moved` of `level` took the first step of its Initial step away, or now lie on the
+/// Initial step or on the way of its arrow. An Initial step left alone stays where it is.
+fn initial_disturbed(level: &[State], moved: &[String]) -> bool {
+    let Some(initial) = level.iter().find(|state| state.kind == StateKind::Initial) else {
+        return false;
+    };
+    let Some(target) = initial
+        .transitions
+        .first()
+        .map(|transition| &transition.target)
+    else {
+        return false;
+    };
+    if moved.contains(target) {
+        return true;
+    }
+    let Some(first) = level.iter().find(|state| &state.id == target).map(Rect::of) else {
+        return false;
+    };
+    let way = initial_way(initial.position, &first);
+    level
+        .iter()
+        .filter(|state| moved.contains(&state.id))
+        .any(|state| way.overlaps(&Rect::of(state), INITIAL_CLEARANCE, INITIAL_CLEARANCE))
 }
 
 /// The rectangles of the states of `level` that the state at `index` must not crowd: every other one but the
@@ -231,13 +294,26 @@ fn distance(a: Position, b: Position) -> f64 {
     (a.x - b.x).hypot(a.y - b.y)
 }
 
-/// Moves every state of `level` too close to the rectangle `rect` of `box_id` just next to it, right of it or
-/// under it, whichever free spot is nearer, else to a free spot of the level. Returns whether a state moved.
-fn push_aside(level: &mut [State], box_id: &str, rect: Rect, top_level: bool) -> bool {
-    let mut moved = false;
+/// Moves every state of `level` closer than `gap_x` and `gap_y` to the rectangle `rect` of `box_id`, that the
+/// box came closer to since `old`, just next to `rect`, right of it or under it, whichever free spot is nearer,
+/// else to a free spot of the level. A state the box did not come closer to stays where it is, such as the
+/// neighbors that "Arrange" put nearer than the spacing to a box that collapses. Returns the ids of the states
+/// moved.
+fn push_aside(
+    level: &mut [State],
+    box_id: &str,
+    (old, rect): (Rect, Rect),
+    (gap_x, gap_y): (f64, f64),
+    top_level: bool,
+) -> Vec<String> {
+    let mut moved = Vec::new();
     for index in 0..level.len() {
         let state = &level[index];
-        if state.id == box_id || state.kind == StateKind::Initial || !rect.crowds(&Rect::of(state))
+        let place = Rect::of(state);
+        if state.id == box_id
+            || state.kind == StateKind::Initial
+            || !rect.overlaps(&place, gap_x, gap_y)
+            || !rect.came_closer(&old, &place)
         {
             continue;
         }
@@ -266,20 +342,21 @@ fn push_aside(level: &mut [State], box_id: &str, rect: Rect, top_level: bool) ->
                     top_level,
                 )
             });
+        moved.push(level[index].id.clone());
         level[index].position = spot;
-        moved = true;
     }
     moved
 }
 
 /// Pulls back the states of `level` that the box `box_id`, which shrank from `old` to `new`, had pushed aside,
 /// the nearest to the box first: each one right next to `old` slides left, and each one under it slides up,
-/// until it comes next to another state or to `new` (up to the top of `new`). Returns whether a state moved.
-fn pull_back(level: &mut [State], box_id: &str, old: Rect, new: Rect) -> bool {
+/// until it comes next to another state or to `new` (up to the top of `new`). Returns the ids of the states
+/// moved.
+fn pull_back(level: &mut [State], box_id: &str, old: Rect, new: Rect) -> Vec<String> {
     let shrank_x = new.right() < old.right();
     let shrank_y = new.bottom() < old.bottom();
     if !shrank_x && !shrank_y {
-        return false;
+        return Vec::new();
     }
     let mut order: Vec<usize> = (0..level.len())
         .filter(|&index| level[index].id != box_id && level[index].kind != StateKind::Initial)
@@ -288,7 +365,7 @@ fn pull_back(level: &mut [State], box_id: &str, old: Rect, new: Rect) -> bool {
         new.distance_to(&Rect::of(&level[a]))
             .total_cmp(&new.distance_to(&Rect::of(&level[b])))
     });
-    let mut moved = false;
+    let mut moved = Vec::new();
     for index in order {
         let rect = Rect::of(&level[index]);
         let spot = if shrank_x && rect.is_right_next_to(&old) {
@@ -329,7 +406,7 @@ fn pull_back(level: &mut [State], box_id: &str, old: Rect, new: Rect) -> bool {
         };
         if spot.x < rect.x || spot.y < rect.y {
             level[index].position = spot;
-            moved = true;
+            moved.push(level[index].id.clone());
         }
     }
     moved

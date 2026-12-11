@@ -1,6 +1,7 @@
 //! The tools on the states of a workflow, at any depth: `add_state`, `update_state`, `delete_state`.
 
 use model::{Effort, Input, Position, State, StateKind, StepResult, Store, Workflow, WorkflowRef};
+use serde::de::{Error, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
@@ -22,6 +23,7 @@ use crate::{ToolResult, required_name, same_name, to_json};
 /// The state that `add_state` creates.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct NewState {
+    #[serde(deserialize_with = "kind_of_a_tool")]
     pub kind: StateKind,
     pub name: String,
     /// The id of the state that holds the new one; the top level when missing.
@@ -36,6 +38,7 @@ pub struct NewState {
 #[serde(default)]
 pub struct StateChanges {
     pub name: Option<String>,
+    #[serde(deserialize_with = "changed_kind")]
     pub kind: Option<StateKind>,
     pub position: Option<Position>,
     pub model: Option<String>,
@@ -85,7 +88,11 @@ const RUN_TOOLS: [&str; 8] = [
     "run_output",
 ];
 
-/// A new state in the level under its parent, with the workflow default model for an agent or a tool; returns
+/// The kinds of state that the tools accept, by name; the kind `tool` of older files is read as `box` by the
+/// store only.
+pub const KIND_NAMES: [&str; 6] = ["initial", "agent", "box", "human", "subworkflow", "final"];
+
+/// A new state in the level under its parent, with the workflow default model for an agent; returns
 /// it as saved, at the place it got.
 pub fn add_state(
     store: &Store,
@@ -105,8 +112,8 @@ pub fn add_state(
         }
     }
     let name = free_state_name(&workflow, &new_state.name, new_state.kind, parent, None)?;
-    let model = matches!(new_state.kind, StateKind::Agent | StateKind::Tool)
-        .then(|| workflow.settings.default_model.clone());
+    let model =
+        (new_state.kind == StateKind::Agent).then(|| workflow.settings.default_model.clone());
     let state = State {
         model,
         ..levels::step(
@@ -177,8 +184,9 @@ pub fn update_state(
         .transpose()?;
 
     // A box that is collapsed or expanded changes size like one whose content changes.
-    let boxes = if changes.collapsed.is_some() {
-        Some(boxes_around(&workflow, state_id))
+    let boxes = if let Some(collapsed) = changes.collapsed {
+        let boxes = boxes_around(&workflow, state_id);
+        Some(if collapsed { boxes } else { boxes.opening() })
     } else {
         parent
             .as_deref()
@@ -201,6 +209,9 @@ pub fn update_state(
         state.outputs = outputs;
     }
     apply_settings(state, changes);
+    if kind == StateKind::Box {
+        state.model = None;
+    }
     check_inputs_and_foreach(store, &mut workflow, state_id, changes)?;
     if let Some(boxes) = &boxes {
         make_room(&mut workflow, boxes);
@@ -392,4 +403,17 @@ where
     T: Deserialize<'de>,
 {
     Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// A kind named in the arguments of a tool: one of `KIND_NAMES`, so that the old kind `tool` is refused.
+fn kind_of_a_tool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<StateKind, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    if !KIND_NAMES.contains(&name.as_str()) {
+        return Err(D::Error::unknown_variant(&name, &KIND_NAMES));
+    }
+    StateKind::deserialize(name.into_deserializer())
+}
+
+fn changed_kind<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<StateKind>, D::Error> {
+    kind_of_a_tool(deserializer).map(Some)
 }

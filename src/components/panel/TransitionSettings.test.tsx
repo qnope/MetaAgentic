@@ -40,7 +40,7 @@ const workflow: Workflow = {
         state('dev-start', 'Start', 'initial', { transitions: [{ event: '', target: 'plan', cond: '' }] }),
         state('plan', 'Plan', 'agent', { transitions: [{ event: 'plan.ready', target: 'code', cond: '' }] }),
         state('code', 'Write code', 'agent', { transitions: [{ event: 'code.written', target: 'test', cond: '' }] }),
-        state('test', 'Run tests', 'tool', {
+        state('test', 'Run tests', 'box', {
           transitions: [
             { event: 'tests.failed', target: 'code', cond: 'exit_code != 0' },
             { event: 'tests.ok', target: 'dev-end', cond: 'exit_code == 0' },

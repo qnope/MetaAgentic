@@ -148,7 +148,13 @@ fn update_state_with_no_effort_keeps_it() {
 
     fixture.update_agent(json!({"name": "Coder"})).unwrap();
 
-    assert_eq!(fixture.agent_effort(), Some(Effort::High));
+    let coder = fixture
+        .on_disk()
+        .states
+        .into_iter()
+        .find(|state| state.id == "coder")
+        .unwrap();
+    assert_eq!(coder.effort, Some(Effort::High));
 }
 
 #[test]

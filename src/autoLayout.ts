@@ -18,7 +18,16 @@ const LEVEL_OPTIONS = {
   // One graph for the whole level, so that the layer constraints of the Initial and Final steps reach the states
   // that no transition links to the others.
   'elk.separateConnectedComponents': 'false',
+  // The two alignments of the nodes balanced, so that a transition that spans several layers, such as Initial →
+  // End over states that no transition links, keeps a straight lane of its own beside them.
+  'elk.layered.nodePlacement.bk.fixedAlignment': 'BALANCED',
 };
+
+/**
+ * The options of the edge of a transition: kept straight before the layout-only edges, so that its arrow, drawn
+ * from state to state, does not cross the states of the layers between.
+ */
+const TRANSITION_OPTIONS = { 'elk.layered.priority.straightness': '20' };
 
 /** The layer constraint of a state: the Initial step first, the Final steps last. */
 function layerConstraint(state: State): string {
@@ -48,6 +57,7 @@ function forwardEdges(level: State[]): ElkExtendedEdge[] {
         id: `${state.id}#${idx}`,
         sources: [back ? target.id : state.id],
         targets: [back ? state.id : target.id],
+        layoutOptions: TRANSITION_OPTIONS,
       });
       if (!back && !done.has(target.id)) walk(target);
     });

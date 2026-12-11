@@ -3,6 +3,7 @@
 
 pub mod agent_file;
 pub mod commands;
+pub mod inherited_model;
 pub mod install;
 pub mod mcp_config;
 pub mod server_bundle;

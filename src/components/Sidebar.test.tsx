@@ -46,7 +46,7 @@ const tddDevelopment = workflow('tdd-development', 'TDD-development', [
   state('init', 'initial'),
   state('planner', 'agent'),
   state('developer', 'agent'),
-  state('review', 'human', [state('review-init', 'initial'), state('checker', 'tool'), state('review-end', 'final')]),
+  state('review', 'human', [state('review-init', 'initial'), state('checker', 'box'), state('review-end', 'final')]),
   state('end', 'final'),
 ]);
 

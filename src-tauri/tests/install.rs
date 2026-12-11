@@ -1297,3 +1297,91 @@ fn a_sub_workflow_state_with_no_for_each_is_installed_as_before() {
     assert!(!lower.contains("<run>/<item>"), "{skill}");
     assert!(!skill.contains("dev-review-task"), "{skill}");
 }
+
+#[test]
+fn a_box_gets_no_agent_file_and_holds_its_agent_in_the_skill_and_the_workflow_copy() {
+    let (_root, store) = store_with_plan_dev_review(state(
+        "work",
+        "box",
+        json!({
+            "foreach": TASKS_READY,
+            "max_parallel": 2,
+            "transitions": [transition("finished", "end", "")],
+            "children": [
+                state("work-initial", "initial", json!({"transitions": [transition("", "build", "")]})),
+                state("build", "agent", json!({
+                    "prompt": "Build the task.",
+                    "tools": ["tasks"],
+                    "transitions": [transition("built", "work-end", "")],
+                })),
+                state("work-end", "final", json!({})),
+            ],
+        }),
+    ));
+    let folder = tempfile::tempdir().unwrap();
+
+    let installed = install_plan_dev_review(&store, "claude", folder.path());
+
+    let agents = folder
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join(".claude")
+        .join("agents");
+    let files = as_paths(installed.files);
+    assert!(
+        files.contains(&agents.join("plan-dev-review-build.md")),
+        "{files:?}"
+    );
+    assert!(
+        !files.contains(&agents.join("plan-dev-review-work.md")),
+        "{files:?}"
+    );
+    assert!(!agents.join("plan-dev-review-work.md").exists());
+    let skill = read(
+        &folder
+            .path()
+            .join(".claude")
+            .join("skills")
+            .join("plan-dev-review")
+            .join("SKILL.md"),
+    );
+    let work_line = skill
+        .lines()
+        .find(|line| line.contains("`work` ("))
+        .unwrap_or_else(|| panic!("{skill}"));
+    assert!(work_line.ends_with(": box"), "{work_line}");
+    let build_line = skill
+        .lines()
+        .find(|line| line.contains("`build` ("))
+        .unwrap_or_else(|| panic!("{skill}"));
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    assert!(indent(build_line) > indent(work_line), "{skill}");
+    assert!(!skill.contains("tool state"), "{skill}");
+    assert!(
+        skill.contains("For a box, run the states it holds, from its Initial step to its Final step"),
+        "{skill}"
+    );
+    let copy = read_json(
+        &folder
+            .path()
+            .join(".metaagentic")
+            .join("plan-dev-review")
+            .join("plan-dev-review.json"),
+    );
+    let work = copy["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|state| state["id"] == "work")
+        .unwrap();
+    assert_eq!(work["kind"], "box");
+    assert!(
+        work["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|child| child["id"] == "build" && child["kind"] == "agent"),
+        "{work}"
+    );
+}

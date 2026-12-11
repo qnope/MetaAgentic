@@ -19,6 +19,8 @@ import {
 } from '../graphLayout';
 import { KINDS } from '../kinds';
 import type { Input, Output, Selection, State, WorkflowRef } from '../types';
+import { ArrowHandle, ArrowHead } from './ArrowHandle';
+import type { ArrowGrip } from './useArrowDrag';
 import type { DragOffset } from './useGraphDrag';
 
 /** What every level of the graph needs, passed down to the boxes at every depth. */
@@ -37,15 +39,23 @@ export interface GraphContext {
   onDragStart: (state: State, event: MouseEvent) => void;
   /** The live move of the dragged state, if any. */
   offset: DragOffset | null;
+  /** The id of the state under the mouse, if any. */
+  hovered: string | null;
+  /** Called with the state the mouse enters, the innermost one. */
+  onHover: (id: string) => void;
+  /** Called by a mouse down on the head of an arrow or on the handle of a state. */
+  onGripStart: (grip: ArrowGrip, event: MouseEvent) => void;
+  /** The head or the handle being dragged, if any. */
+  grip: ArrowGrip | null;
 }
 
 const FINAL_BORDER = '#6cc28b';
 const INITIAL_FILL = '#d7dbe4';
 
-/** The text under the name: the model of an agent or tool, the reference of a sub-workflow, else the kind label. */
+/** The text under the name: the model of an agent, the reference of a sub-workflow, else the kind label ("Box"...). */
 function subtitle(state: State, context: GraphContext): string {
   const label = KINDS[state.kind].label;
-  if (state.kind === 'agent' || state.kind === 'tool') return state.model ?? label;
+  if (state.kind === 'agent') return state.model ?? label;
   if (state.kind === 'subworkflow') return state.subworkflow ? context.workflowLabel(state.subworkflow) : label;
   return label;
 }
@@ -186,9 +196,54 @@ function stateClass(base: string, state: State, context: GraphContext): string {
   return isSelected(state, context) ? `${base} sel` : base;
 }
 
-/** The mouse handlers that select and drag a state. */
+/** Whether the state shows the handle that draws a new transition: hovered or selected, not an Initial nor a Final step. */
+function hasHandle(state: State, context: GraphContext): boolean {
+  if (state.kind === 'initial' || state.kind === 'final') return false;
+  return context.hovered === state.id || isSelected(state, context);
+}
+
+function Handle({ state, context }: { state: State; context: GraphContext }) {
+  return hasHandle(state, context) ? <ArrowHandle state={state} onStart={context.onGripStart} /> : null;
+}
+
+/** The handler that makes the state the hovered one: the innermost state under the mouse. */
+function hoverHandler(state: State, context: GraphContext) {
+  return (event: MouseEvent) => {
+    event.stopPropagation();
+    context.onHover(state.id);
+  };
+}
+
+/**
+ * The toggle of a state with children: ▾ on a box collapses it (`collapses`), ▸ on a collapsed node expands it. A mouse
+ * down on it starts no drag, so that a click on it always toggles.
+ */
+function Toggle({ state, collapses, x, context }: { state: State; collapses: boolean; x: number; context: GraphContext }) {
+  return (
+    <text
+      className="toggle"
+      x={x}
+      y={collapses ? 22 : 21}
+      fill="#9aa2b4"
+      cursor="pointer"
+      onMouseDown={(event) => event.stopPropagation()}
+      onClick={() => context.onToggle(state, collapses)}
+    >
+      {collapses ? '▾' : '▸'}
+    </text>
+  );
+}
+
+/** A double click on a node: expands a collapsed state with children, else opens the workflow of a sub-workflow. */
+function openNode(state: State, context: GraphContext) {
+  if (state.children.length > 0) context.onToggle(state, false);
+  else if (state.subworkflow) context.onOpen(state.subworkflow);
+}
+
+/** The mouse handlers that hover, select and drag a state. */
 function stateHandlers(state: State, context: GraphContext) {
   return {
+    onMouseOver: hoverHandler(state, context),
     onClick: (event: MouseEvent) => {
       event.stopPropagation();
       context.onSelect({ type: 'state', id: state.id });
@@ -220,8 +275,20 @@ function edgeProps(base: string, edge: Edge, context: GraphContext) {
   };
 }
 
+/** Whether the head of the arrow is being dragged: the arrow is drawn by the live arrow instead. */
+function isDraggedEdge(edge: Edge, { grip }: GraphContext): boolean {
+  return grip?.from === edge.from && grip.idx === edge.idx;
+}
+
+/** "1 state" or "<n> states": the inner states of a collapsed box. */
+function innerLabel(state: State): string {
+  const count = innerCount(state);
+  return `${count} ${count === 1 ? 'state' : 'states'}`;
+}
+
 /** The line of an arrow, drawn under the states of its level. */
 function Arrow({ edge, context }: { edge: Edge; context: GraphContext }) {
+  if (isDraggedEdge(edge, context)) return null;
   return (
     <g {...edgeProps('edge', edge, context)}>
       <path
@@ -299,7 +366,7 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
       data-id={state.id}
       transform={translate(state)}
       {...stateHandlers(state, context)}
-      onDoubleClick={() => state.subworkflow && context.onOpen(state.subworkflow)}
+      onDoubleClick={() => openNode(state, context)}
     >
       <title>{badge ? `${state.name}\n${full}\n${badgeTitle(badge, state)}` : `${state.name}\n${full}`}</title>
       {badge && <StackBehind className="card" width={NW} height={NH} rx={10} />}
@@ -317,15 +384,14 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
       {collapsed && (
         <>
           <text className="badge" x={TEXT_LEFT} y={COLLAPSED_LINES.badge} fill={kind.color} fontSize={10}>
-            ▣ {innerCount(state)} states
+            ▣ {innerLabel(state)}
           </text>
-          <text className="toggle" x={NW - 18} y={21} fill="#9aa2b4" cursor="pointer" onClick={() => context.onToggle(state, false)}>
-            ▸
-          </text>
+          <Toggle state={state} collapses={false} x={NW - 18} context={context} />
         </>
       )}
       {chips.length > 0 && <Chips chips={chips} x={chipLeft} y={CHIP_TOP} width={NW - chipLeft - TEXT_RIGHT} />}
       {badge && <ForEachBadge badge={badge} color={kind.color} maxParallel={state.max_parallel} />}
+      <Handle state={state} context={context} />
     </g>
   );
 }
@@ -354,7 +420,12 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
   const sub = subtitle(state, context);
   const chipLeft = headerChipLeft(shortName(state.name), sub);
   return (
-    <g className={stateClass(badge ? 'box stacked' : 'box', state, context)} data-id={state.id} transform={translate(state)}>
+    <g
+      className={stateClass(badge ? 'box stacked' : 'box', state, context)}
+      data-id={state.id}
+      transform={translate(state)}
+      onMouseOver={hoverHandler(state, context)}
+    >
       {badge && (
         <>
           <StackBehind className="frame-back" width={width} height={height} rx={12} stroke={kind.color} />
@@ -364,9 +435,7 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
       <rect className="frame" width={width} height={height} rx={12} fill={`${kind.color}0f`} stroke={kind.color} strokeWidth={1.5} />
       <g className="box-h" {...stateHandlers(state, context)}>
         <rect className="head" width={width} height={BOX_HEADER} rx={12} fill={`${kind.color}22`} />
-        <text className="toggle" x={10} y={22} fill="#9aa2b4" cursor="pointer" onClick={() => context.onToggle(state, true)}>
-          ▾
-        </text>
+        <Toggle state={state} collapses x={10} context={context} />
         <text className="name" x={HEADER_TEXT_LEFT} y={22} fill="#eef1f7" fontSize={13} fontWeight={600}>
           <tspan fill={kind.color}>{kind.icon}</tspan> {shortName(state.name)}
           <tspan className="sub" dx={HEADER_SUB_GAP} fill="#7d8597" fontSize={11} fontWeight={400}>
@@ -379,6 +448,7 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
       </g>
       {badge && <ForEachBadge badge={badge} color={kind.color} maxParallel={state.max_parallel} />}
       <Level states={state.children} context={context} />
+      <Handle state={state} context={context} />
     </g>
   );
 }
@@ -417,6 +487,9 @@ export function Level({ states, context }: { states: State[]; context: GraphCont
         .map((edge) => (
           <Label key={`${edge.from}#${edge.idx}`} edge={edge} context={context} />
         ))}
+      {edges.map((edge) => (
+        <ArrowHead key={`${edge.from}#${edge.idx}`} edge={edge} onStart={context.onGripStart} />
+      ))}
     </>
   );
 }

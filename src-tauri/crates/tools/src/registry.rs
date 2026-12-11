@@ -11,7 +11,9 @@ use crate::dependencies::dependency_graph;
 use crate::levels::move_state;
 use crate::position_tools::{StatePosition, set_positions};
 use crate::python_tools::{list_python_tools, read_python_tools, write_python_tools};
-use crate::state_tools::{NewState, StateChanges, add_state, delete_state, update_state};
+use crate::state_tools::{
+    KIND_NAMES, NewState, StateChanges, add_state, delete_state, update_state,
+};
 use crate::transition_tools::{
     TransitionChanges, add_transition, delete_transition, update_transition,
 };
@@ -257,8 +259,7 @@ fn effort(description: &str) -> Value {
     })
 }
 
-const NEW_KINDS: [&str; 5] = ["agent", "tool", "human", "subworkflow", "final"];
-const ALL_KINDS: [&str; 6] = ["initial", "agent", "tool", "human", "subworkflow", "final"];
+const NEW_KINDS: [&str; 5] = ["agent", "box", "human", "subworkflow", "final"];
 
 fn no_arguments() -> Value {
     object(json!({}), &[])
@@ -306,7 +307,7 @@ fn rename_workflow_schema() -> Value {
 fn update_workflow_settings_schema() -> Value {
     object(
         in_workflow(json!({
-            "default_model": text("The model given to each new agent or tool state."),
+            "default_model": text("The model given to each new agent state."),
             "max_iterations": {
                 "type": "integer",
                 "minimum": 0,
@@ -317,7 +318,7 @@ fn update_workflow_settings_schema() -> Value {
                 "enum": ["sequential", "parallel"],
                 "description": "Whether the states run one after the other or at the same time.",
             },
-            "default_effort": effort("The reasoning effort of the agent and tool states that have none of their own; null for the default of the model."),
+            "default_effort": effort("The reasoning effort of the agent states that have none of their own; null for the default of the model."),
         })),
         &["workspace", "workflow"],
     )
@@ -396,10 +397,10 @@ fn update_state_schema() -> Value {
         in_workflow(json!({
             "state": text(STATE),
             "name": text("The new name, unique in the workflow in any case."),
-            "kind": kind("The new kind of the state.", &ALL_KINDS),
+            "kind": kind("The new kind of the state.", &KIND_NAMES),
             "position": position("The new position, relative to the box of its parent."),
-            "model": text("The LLM model of an agent or tool state."),
-            "effort": effort("The reasoning effort of an agent or tool state; null to use the default effort of the workflow."),
+            "model": text("The LLM model of an agent state; a box has none."),
+            "effort": effort("The reasoning effort of an agent state; null to use the default effort of the workflow."),
             "tools": {
                 "type": "array",
                 "items": {"type": "string"},

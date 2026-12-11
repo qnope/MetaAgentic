@@ -5,6 +5,8 @@ use std::fmt::Write as _;
 
 use model::{Effort, State, Workflow};
 
+use crate::inherited_model::{INHERIT, resolved_model};
+
 /// The client that reads the agent file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Client {
@@ -37,8 +39,8 @@ pub fn subagent(workflow: &Workflow, state: &State) -> String {
     format!("{}-{}", workflow.id, state.id)
 }
 
-/// The agent file of the agent `state` of `workflow` for `client`; its model and effort default to those of
-/// the workflow settings.
+/// The agent file of the agent `state` of `workflow` for `client`; its effort defaults to that of the workflow
+/// settings, and its model is resolved by `resolved_model`.
 pub fn agent_file(workflow: &Workflow, state: &State, client: Client) -> AgentFile {
     agent_file_on_server(workflow, state, client, &workflow.id)
 }
@@ -59,13 +61,8 @@ pub fn agent_file_on_server(
             state.name, workflow.name
         ))
     );
-    let model = [
-        state.model.as_deref(),
-        Some(workflow.settings.default_model.as_str()),
-    ]
-    .into_iter()
-    .flatten()
-    .find(|model| !model.is_empty());
+    let model = resolved_model(workflow, state);
+    let model = model.as_deref();
     let effort = state
         .effort
         .or(workflow.settings.default_effort)
@@ -88,6 +85,14 @@ pub fn agent_file_on_server(
         }
         Client::Cursor => {
             match (model, effort) {
+                (Some(INHERIT), Some(effort)) => {
+                    let _ = writeln!(header, "model: {INHERIT}");
+                    warnings.push(format!(
+                        "State {}: Cursor does not apply the effort {effort} to the inherited model of the \
+                         session; set a model on the state, an ancestor or the workflow.",
+                        state.id
+                    ));
+                }
                 (Some(model), Some(effort)) => {
                     let _ = writeln!(header, "model: {model}[effort={effort}]");
                 }

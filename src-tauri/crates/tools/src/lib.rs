@@ -9,6 +9,7 @@ pub mod levels;
 pub mod position_tools;
 pub mod python_tools;
 pub mod registry;
+pub mod state_ids;
 pub mod state_tools;
 pub mod transition_tools;
 pub mod workflow_tools;
@@ -36,19 +37,24 @@ pub(crate) fn same_name(first: &str, second: &str) -> bool {
     first.to_lowercase() == second.to_lowercase()
 }
 
-/// A slug built from `name` (`fallback` when nothing is left of it), with a number added until `taken` refuses it.
-pub(crate) fn unique_slug(name: &str, fallback: &str, taken: impl Fn(&str) -> bool) -> String {
+/// The kebab-case of `name`: its words in lower case joined by `-`, or `fallback` when it has no word.
+pub(crate) fn slug(name: &str, fallback: &str) -> String {
     let words: Vec<String> = name
         .to_lowercase()
         .split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_string)
         .collect();
-    let base = if words.is_empty() {
+    if words.is_empty() {
         fallback.to_string()
     } else {
         words.join("-")
-    };
+    }
+}
+
+/// A slug built from `name` (`fallback` when nothing is left of it), with a number added until `taken` refuses it.
+pub(crate) fn unique_slug(name: &str, fallback: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = slug(name, fallback);
     (1..)
         .map(|number| {
             if number == 1 {

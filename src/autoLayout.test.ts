@@ -61,7 +61,7 @@ describe('autoLayout', () => {
       state('initial', 'initial', [['', 'a']]),
       state('a', 'agent', [['ko', 'end-early'], ['ok', 'b']]),
       state('b', 'agent', [['next', 'c']]),
-      state('c', 'tool', [['done', 'end']]),
+      state('c', 'box', [['done', 'end']]),
       state('end-early', 'final'),
       state('end', 'final'),
     ];
@@ -107,7 +107,7 @@ describe('autoLayout', () => {
     const box = state('box', 'agent', [['done', 'final']], [
       state('in-initial', 'initial', [['', 'x']]),
       state('x', 'agent', [['next', 'y']]),
-      state('y', 'tool', [['done', 'in-final']]),
+      state('y', 'box', [['done', 'in-final']]),
       state('in-final', 'final'),
     ]);
     const level = [state('initial', 'initial', [['', 'box']]), box, state('final', 'final')];
@@ -144,7 +144,7 @@ describe('autoLayout', () => {
       state('plan', 'agent', [['ok', 'outer'], ['ok2', 'human']]),
       outer,
       state('human', 'human', [['yes', 'tool'], ['no', 'plan']]),
-      state('tool', 'tool', [['done', 'end']]),
+      state('tool', 'box', [['done', 'end']]),
       state('end', 'final'),
       state('end-fail', 'final'),
     ];
@@ -216,5 +216,31 @@ describe('autoLayout', () => {
     const positions = statePositions(await autoLayout(level));
 
     expect(positions.map((p) => p.state).sort()).toEqual(['box', 'in-initial', 'initial', 'x']);
+  });
+
+  it('lays out near the top a workflow whose states are not connected, with a short Initial → End arrow (the "Rename test" of the real test)', async () => {
+    const level = [
+      state('initial', 'initial', [['', 'end']]),
+      state('end', 'final'),
+      state('writer', 'agent'),
+      state('planner', 'agent'),
+    ];
+    const view = { width: 800, height: 408 };
+
+    const laidOut = await autoLayout(level);
+
+    expect(stateRect(laidOut.find((s) => s.id === 'initial')!).y).toBeLessThanOrEqual(40);
+    for (const s of laidOut) {
+      const rect = stateRect(s);
+      expect(rect.y, s.id).toBeGreaterThanOrEqual(0);
+      expect(bottom(rect), s.id).toBeLessThanOrEqual(view.height);
+      expect(rect.x + rect.width, s.id).toBeLessThanOrEqual(view.width);
+    }
+    for (const { from, bounds } of levelEdges(laidOut)) {
+      expect(bounds.x, from).toBeGreaterThanOrEqual(0);
+      expect(bounds.y, from).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width, from).toBeLessThanOrEqual(view.width);
+      expect(bottom(bounds), from).toBeLessThanOrEqual(view.height);
+    }
   });
 });

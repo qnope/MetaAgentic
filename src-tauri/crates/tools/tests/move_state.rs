@@ -387,7 +387,7 @@ fn a_box_that_grows_over_its_siblings_pushes_them_aside() {
     });
 
     fixture.move_to(&write_test, Some(&developer)).unwrap();
-    fixture.added(StateKind::Tool, "Run tests", Some(&developer));
+    fixture.added(StateKind::Box, "Run tests", Some(&developer));
 
     assert_eq!(
         fixture.state(&developer).position,

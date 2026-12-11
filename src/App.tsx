@@ -10,8 +10,9 @@ import { Sidebar, type WorkspaceEntry } from './components/Sidebar';
 import StatusBar from './components/StatusBar';
 import Toolbar from './components/Toolbar';
 import { WorkflowGraph } from './components/WorkflowGraph';
+import { useDeleteKey } from './components/useDeleteKey';
 import { useWorkflowError } from './components/useWorkflowError';
-import { parentOf } from './tree';
+import { findState, parentOf } from './tree';
 import type { Selection, State, Workflow, WorkflowRef } from './types';
 import { useAutoLayout } from './useAutoLayout';
 
@@ -25,6 +26,41 @@ function ancestorsOf(states: State[], id: string): string[] {
   const ids: string[] = [];
   for (let parent = parentOf(states, id); parent; parent = parentOf(states, parent.id)) ids.push(parent.id);
   return ids;
+}
+
+/** The ids of the states at every depth. */
+function allIds(states: State[]): Set<string> {
+  const ids = new Set<string>();
+  const walk = (level: State[]) =>
+    level.forEach((state) => {
+      ids.add(state.id);
+      walk(state.children);
+    });
+  walk(states);
+  return ids;
+}
+
+/**
+ * The id that the state `id` of `previous` has in `next`: the same id, or the new id that a rename gave it, i.e. the
+ * only state of its kind at its level of `next` whose id is new. Null when the state cannot be found.
+ */
+function idAfterReload(previous: Workflow, next: Workflow, id: string): string | null {
+  if (findState(next.states, id)) return id;
+  const old = findState(previous.states, id);
+  if (!old) return null;
+  const parent = parentOf(previous.states, id);
+  const level = parent ? (findState(next.states, parent.id)?.children ?? []) : next.states;
+  const oldIds = allIds(previous.states);
+  const renamed = level.filter((state) => !oldIds.has(state.id) && state.kind === old.kind);
+  return renamed.length === 1 ? renamed[0].id : null;
+}
+
+/** The selection of `previous` in the reloaded `next`, which follows a selected state renamed under a new id. */
+function selectionAfterReload(previous: Workflow | null, next: Workflow, selection: Selection): Selection {
+  if (!previous || selection === null) return selection;
+  const id = idAfterReload(previous, next, selectedStateId(selection)!);
+  if (id === null) return selection;
+  return selection.type === 'state' ? { ...selection, id } : { ...selection, from: id };
 }
 
 /**
@@ -49,6 +85,8 @@ export default function App() {
   /** The id of the element to focus as soon as it is drawn. */
   const [focusId, setFocusId] = useState<string | null>(null);
   const openRef = useRef<WorkflowRef | null>(null);
+  /** The workflow last loaded, to follow the selection across a reload. */
+  const workflowRef = useRef<Workflow | null>(null);
   const [graphBanner, setGraphBanner] = useWorkflowError(workflow);
   useAutoLayout(open, workflow);
 
@@ -58,7 +96,11 @@ export default function App() {
     if (!ref) return;
     try {
       const loaded = await callTool<Workflow>('get_workflow', { ...ref });
-      if (sameRef(openRef.current, ref)) setWorkflow(loaded);
+      if (!sameRef(openRef.current, ref)) return;
+      const previous = workflowRef.current;
+      workflowRef.current = loaded;
+      setWorkflow(loaded);
+      setSelection((selected) => selectionAfterReload(previous, loaded, selected));
     } catch {
       if (sameRef(openRef.current, ref)) showWorkflow(null);
     }
@@ -99,6 +141,7 @@ export default function App() {
   function showWorkflow(ref: WorkflowRef | null) {
     openRef.current = ref;
     setOpen(ref);
+    workflowRef.current = null;
     setWorkflow(null);
     setSelection(null);
     setTab('settings');
@@ -109,6 +152,21 @@ export default function App() {
     showWorkflow({ workspace, workflow: id });
     void loadWorkflow();
   }
+
+  /** Deletes the selected state or transition with the tool of its button; shows the error of a refusal. */
+  async function deleteSelected(selected: NonNullable<Selection>) {
+    const ref = openRef.current;
+    if (!ref) return;
+    try {
+      if (selected.type === 'state') await callTool('delete_state', { ...ref, state: selected.id });
+      else await callTool('delete_transition', { ...ref, state: selected.from, index: selected.idx });
+      setSelection(null);
+    } catch (error) {
+      setGraphBanner(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  useDeleteKey(selection, (selected) => void deleteSelected(selected));
 
   function select(next: Selection) {
     setSelection(next);

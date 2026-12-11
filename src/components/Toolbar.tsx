@@ -6,7 +6,7 @@ import { arrange } from '../useAutoLayout';
 /** The kinds the toolbar adds, with the label of the button and the name of the new state. No Initial step: a level has exactly one. */
 const ADDABLE: { kind: StateKind; label: string; name: string }[] = [
   { kind: 'agent', label: '+ Agent', name: 'New agent' },
-  { kind: 'tool', label: '+ Tool', name: 'New tool' },
+  { kind: 'box', label: '+ Box', name: 'New box' },
   { kind: 'human', label: '+ Human', name: 'Validation' },
   { kind: 'subworkflow', label: '+ Sub-workflow', name: 'Sub-workflow' },
   { kind: 'final', label: '+ Final', name: 'End' },

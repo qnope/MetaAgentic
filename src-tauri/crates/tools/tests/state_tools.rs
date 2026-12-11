@@ -179,15 +179,91 @@ fn add_state_agent_at_the_top_level_gets_a_slug_id_and_the_default_model_saved_o
 }
 
 #[test]
-fn add_state_gives_the_default_model_to_a_tool_but_not_to_a_human_step() {
+fn add_state_of_kind_box_gives_a_box_with_no_model() {
     let fixture = Fixture::new();
-    let default_model = fixture.on_disk().settings.default_model;
 
-    let tool = fixture.added(StateKind::Tool, "Run tests", None);
+    let added = fixture.add(StateKind::Box, "Tasks", None).unwrap();
+
+    assert_eq!(added["kind"], "box");
+    assert_eq!(added["model"], serde_json::Value::Null);
+    let tasks = fixture.state(&id_of(&Ok(added)));
+    assert_eq!((tasks.kind, tasks.model), (StateKind::Box, None));
+}
+
+#[test]
+fn add_state_gives_no_model_to_a_human_step() {
+    let fixture = Fixture::new();
+
     let human = fixture.added(StateKind::Human, "Validation", None);
 
-    assert_eq!(fixture.state(&tool).model, Some(default_model));
     assert_eq!(fixture.state(&human).model, None);
+}
+
+#[test]
+fn move_state_of_an_agent_into_a_box_makes_it_a_child_of_the_box() {
+    let fixture = Fixture::new();
+    let tasks = fixture.added(StateKind::Box, "Tasks", None);
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+
+    tools::levels::move_state(
+        &fixture.store,
+        &fixture.workspace,
+        &fixture.workflow,
+        &developer,
+        Some(&tasks),
+    )
+    .unwrap();
+
+    let children = fixture.state(&tasks).children;
+    assert!(ids(&children).contains(&developer.as_str()), "{children:?}");
+}
+
+#[test]
+fn add_state_of_kind_tool_is_refused_with_the_list_of_kinds_and_nothing_saved() {
+    let fixture = Fixture::new();
+    let before = fixture.file_text();
+
+    let args = serde_json::json!({
+        "workspace": fixture.workspace,
+        "workflow": fixture.workflow,
+        "kind": "tool",
+        "name": "Run tests",
+    });
+    let message = tools::registry::call(&fixture.store, "add_state", &args).unwrap_err();
+
+    for kind in ["agent", "box", "human", "subworkflow", "final"] {
+        assert!(message.contains(kind), "{message:?} should list {kind}");
+    }
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn update_state_to_the_kind_tool_is_refused_and_nothing_saved() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let before = fixture.file_text();
+
+    let message = fixture
+        .update_through_registry(&developer, serde_json::json!({"kind": "tool"}))
+        .unwrap_err();
+
+    assert!(message.contains("box"), "{message:?} should list box");
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn update_state_of_an_agent_with_a_model_to_a_box_removes_the_model() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    assert!(fixture.state(&developer).model.is_some());
+
+    let updated = fixture
+        .update(&developer, kind_change(StateKind::Box))
+        .unwrap();
+
+    assert_eq!(updated["model"], serde_json::Value::Null);
+    let developer = fixture.state(&developer);
+    assert_eq!((developer.kind, developer.model), (StateKind::Box, None));
 }
 
 #[test]
@@ -303,7 +379,7 @@ fn add_state_in_a_box_keeps_its_initial_and_final_steps() {
     let fixture = Fixture::new();
     let (developer, write_test) = fixture.developer_box();
 
-    let write_code = fixture.added(StateKind::Tool, "Write code", Some(&developer));
+    let write_code = fixture.added(StateKind::Box, "Write code", Some(&developer));
 
     let children = fixture.state(&developer).children;
     assert_eq!(children.len(), 4);
@@ -584,7 +660,7 @@ fn add_state_without_a_position_places_each_new_state_on_a_free_spot() {
     let fixture = Fixture::new();
 
     fixture.added(StateKind::Agent, "New agent", None);
-    fixture.added(StateKind::Tool, "New tool", None);
+    fixture.added(StateKind::Box, "New box", None);
     fixture.added(StateKind::Human, "Validation", None);
     fixture.added(StateKind::Subworkflow, "Sub-workflow", None);
     fixture.added(StateKind::Final, "End 2", None);
@@ -601,7 +677,7 @@ fn add_state_without_a_position_in_a_box_places_its_children_apart_under_the_hea
     let (developer, _) = fixture.developer_box();
 
     fixture.added(StateKind::Agent, "Write code", Some(&developer));
-    fixture.added(StateKind::Tool, "Run tests", Some(&developer));
+    fixture.added(StateKind::Box, "Run tests", Some(&developer));
 
     let developer = fixture.state(&developer);
     assert!(common::inside_box(&developer), "{:?}", developer.children);
@@ -867,9 +943,9 @@ fn update_state_without_foreach_keeps_the_call() {
 }
 
 #[test]
-fn update_state_with_foreach_on_a_tool_human_or_final_state_is_refused_and_nothing_saved() {
+fn update_state_with_foreach_on_an_empty_box_a_human_or_final_state_is_refused_and_nothing_saved() {
     let fixture = Fixture::new();
-    let tool = fixture.added(StateKind::Tool, "Run tests", None);
+    let tool = fixture.added(StateKind::Box, "Run tests", None);
     let human = fixture.added(StateKind::Human, "Validation", None);
 
     for state_id in [tool.as_str(), human.as_str(), "end"] {
@@ -882,7 +958,7 @@ fn update_state_with_foreach_on_a_tool_human_or_final_state_is_refused_and_nothi
 }
 
 #[test]
-fn update_state_of_an_agent_to_a_tool_with_its_foreach_kept_is_refused_and_nothing_saved() {
+fn update_state_of_an_agent_to_an_empty_box_with_its_foreach_kept_is_refused_and_nothing_saved() {
     let fixture = Fixture::new();
     let developer = fixture.added(StateKind::Agent, "Developer", None);
     fixture
@@ -891,18 +967,18 @@ fn update_state_of_an_agent_to_a_tool_with_its_foreach_kept_is_refused_and_nothi
 
     fixture.assert_foreach_refused(
         &developer,
-        serde_json::json!({"kind": "tool"}),
+        serde_json::json!({"kind": "box"}),
         "agent state",
     );
 
     fixture
         .update_through_registry(
             &developer,
-            serde_json::json!({"kind": "tool", "foreach": null}),
+            serde_json::json!({"kind": "box", "foreach": null}),
         )
         .unwrap();
     let developer = fixture.state(&developer);
-    assert_eq!((developer.kind, developer.foreach), (StateKind::Tool, None));
+    assert_eq!((developer.kind, developer.foreach), (StateKind::Box, None));
 }
 
 #[test]
@@ -994,7 +1070,7 @@ fn update_state_with_foreach_on_a_subworkflow_state_keeps_the_call_in_the_workfl
 #[test]
 fn update_state_with_foreach_on_a_box_of_any_kind_keeps_the_call_in_the_workflow_file() {
     let fixture = Fixture::new();
-    for kind in [StateKind::Human, StateKind::Tool] {
+    for kind in [StateKind::Human, StateKind::Box] {
         let name = format!("Box {kind:?}");
         let tasks_box = fixture.added(kind, &name, None);
         fixture.added(StateKind::Agent, &format!("Dev {kind:?}"), Some(&tasks_box));
@@ -1079,4 +1155,36 @@ fn update_state_schema_of_the_registry_has_a_boolean_worktree() {
 
     let worktree = &update_state.schema["properties"]["worktree"];
     assert_eq!(worktree["type"], "boolean");
+}
+
+#[test]
+fn update_state_on_a_box_with_children_saves_its_foreach_worktree_and_max_parallel() {
+    let fixture = Fixture::new();
+    let tasks = fixture.added(StateKind::Box, "Tasks", None);
+    fixture.added(StateKind::Agent, "Developer", Some(&tasks));
+
+    let updated = fixture
+        .update_through_registry(
+            &tasks,
+            serde_json::json!({"foreach": READY_TASKS, "worktree": true, "max_parallel": 2}),
+        )
+        .unwrap();
+
+    assert_eq!(
+        (
+            &updated["foreach"],
+            &updated["worktree"],
+            &updated["max_parallel"]
+        ),
+        (
+            &serde_json::json!(READY_TASKS),
+            &serde_json::json!(true),
+            &serde_json::json!(2)
+        )
+    );
+    let tasks = fixture.state(&tasks);
+    assert_eq!(
+        (tasks.foreach.as_deref(), tasks.worktree, tasks.max_parallel),
+        (Some(READY_TASKS), true, Some(2))
+    );
 }

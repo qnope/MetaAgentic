@@ -447,8 +447,8 @@ start one subagent per open branch, all in one single message, each given its br
 subagent ends, call `run_branch_done(run, branch)` with its branch; this can open new branches. Then start \
 the subagents of the newly opened branches, again all in one single message. Leave the state only when no \
 branch is open.
-4. For a tool state, call its tools; for a human state, ask the user and wait for the answer; for a \
-sub-workflow state, run that workflow.
+4. For a box, run the states it holds, from its Initial step to its Final step; for a human state, ask the \
+user and wait for the answer; for a sub-workflow state, run that workflow.
 5. To leave a state whose transitions, or those of a box that holds it, have conditions, call \
 `run_next(run)`: the server checks the conditions and moves the run. Otherwise call `run_event(run, event)` \
 with the event of the transition to follow. When a call is an error, read it, do the missing work and try \
@@ -748,7 +748,7 @@ fn kind_label(kind: StateKind) -> &'static str {
     match kind {
         StateKind::Initial => "initial step",
         StateKind::Agent => "agent",
-        StateKind::Tool => "tool",
+        StateKind::Box => "box",
         StateKind::Human => "human",
         StateKind::Subworkflow => "sub-workflow",
         StateKind::Final => "final step",

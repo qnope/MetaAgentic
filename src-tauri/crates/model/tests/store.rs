@@ -130,7 +130,7 @@ fn tdd_development() -> Workflow {
                     },
                     transition("tests.failed", "bugfix"),
                 ],
-                ..step("reviewer", "Reviewer", StateKind::Tool, 600.0, 90.0)
+                ..step("reviewer", "Reviewer", StateKind::Box, 600.0, 90.0)
             },
             State {
                 subworkflow: Some(WorkflowRef {
@@ -282,4 +282,37 @@ fn a_malformed_workflow_file_is_reported_and_the_other_workflows_load() {
         "{}",
         loaded.errors[0]
     );
+}
+
+/// The index of the top-level state `id` in the JSON of a workflow file.
+fn index_of(workflow: &Value, id: &str) -> usize {
+    workflow["states"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|state| state["id"] == id)
+        .unwrap()
+}
+
+#[test]
+fn a_workflow_file_with_a_state_of_kind_tool_loads_it_as_a_box_and_saves_it_as_box() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path()).unwrap();
+    store.save_workspace(&development()).unwrap();
+    store
+        .save_workflow("development", &tdd_development())
+        .unwrap();
+    let file = store.workflow_file("development", "tdd-development");
+    let mut old_file = read_json(&file);
+    let reviewer = index_of(&old_file, "reviewer");
+    old_file["states"][reviewer]["kind"] = "tool".into();
+    fs::write(&file, old_file.to_string()).unwrap();
+
+    let workflow = store
+        .load_workflow("development", "tdd-development")
+        .unwrap();
+    store.save_workflow("development", &workflow).unwrap();
+
+    assert_eq!(workflow.states[reviewer].kind, StateKind::Box);
+    assert_eq!(read_json(&file)["states"][reviewer]["kind"], "box");
 }

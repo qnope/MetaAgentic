@@ -239,6 +239,81 @@ describe('App', () => {
     await waitFor(() => expect(scrollIntoView.mock.contexts).toContain(container.querySelector('.graph [data-id="new-agent"]')));
   });
 
+  it('B1: deletes the selected state with Delete pressed outside any field, and selects nothing', async () => {
+    const { user } = await openMain();
+    await user.selectOptions(elementSelect(), 'research');
+    (document.activeElement as HTMLElement).blur();
+
+    await user.keyboard('{Delete}');
+
+    expect(callToolMock).toHaveBeenCalledWith('delete_state', { workspace: 'ws', workflow: 'main', state: 'research' });
+    await waitFor(() => expect(elementSelect()).toHaveValue(''));
+  });
+
+  it('B2: deletes the selected transition with Backspace, and selects nothing', async () => {
+    const { user, container } = await openMain();
+    await user.click(container.querySelector('.graph .edge[data-from="research"] path.hit') as Element);
+
+    await user.keyboard('{Backspace}');
+
+    expect(callToolMock).toHaveBeenCalledWith('delete_transition', {
+      workspace: 'ws',
+      workflow: 'main',
+      state: 'research',
+      index: 0,
+    });
+    await waitFor(() => expect(container.querySelector('.graph .edge.sel')).toBeNull());
+  });
+
+  it('B3: edits the text of the Name field with Backspace and deletes nothing', async () => {
+    const { user, container } = await openMain();
+    await user.selectOptions(elementSelect(), 'research');
+
+    await user.click(container.querySelector('#f-name') as Element);
+    await user.keyboard('{Backspace}');
+
+    expect(container.querySelector('#f-name')).toHaveValue('Researc');
+    expect(calls('delete_state')).toBe(0);
+  });
+
+  it('B4: shows the error of a refused deletion and keeps the selection', async () => {
+    const { user, container } = await openMain();
+    const answer = callToolMock.getMockImplementation()!;
+    callToolMock.mockImplementation((name: string, args: Record<string, unknown>) =>
+      name === 'delete_state' ? Promise.reject(new Error('The Initial step cannot be deleted.')) : answer(name, args),
+    );
+    await user.selectOptions(elementSelect(), 'initial');
+    (document.activeElement as HTMLElement).blur();
+
+    await user.keyboard('{Delete}');
+
+    await waitFor(() => expect(container.querySelector('.graph-view > .banner')).toHaveTextContent('cannot be deleted'));
+    expect(elementSelect()).toHaveValue('initial');
+  });
+
+  it('B5: keeps a renamed state selected under its new id', async () => {
+    const withState = (added: State) => ({ ...mainWorkflow(), states: [...mainWorkflow().states, added] });
+    getWorkflow = () => Promise.resolve(withState(state('new-agent', 'New agent', 'agent', { position: { x: 700, y: 40 } })));
+    const { user, container } = await openMain();
+    await waitFor(() => expect(onWorkflowChangedMock).toHaveBeenCalled());
+    await user.selectOptions(elementSelect(), 'new-agent');
+    getWorkflow = () => Promise.resolve(withState(state('planner', 'Planner', 'agent', { position: { x: 700, y: 40 } })));
+
+    await user.clear(container.querySelector('#f-name') as Element);
+    await user.type(container.querySelector('#f-name') as Element, 'Planner{Enter}');
+    await act(async () => emitChanged({ workspace: 'ws', workflow: 'main' }));
+
+    expect(callToolMock).toHaveBeenCalledWith('update_state', {
+      workspace: 'ws',
+      workflow: 'main',
+      state: 'new-agent',
+      name: 'Planner',
+    });
+    await waitFor(() => expect(elementSelect()).toHaveValue('planner'));
+    expect(container.querySelector('#f-name')).toHaveValue('Planner');
+    expect(container.querySelector('.graph [data-id="planner"]')).toHaveClass('sel');
+  });
+
   it('B61: clears the banner of a failed "+ Agent" once the workflow is reloaded after a successful change', async () => {
     const { user, container } = await openMain();
     await waitFor(() => expect(onWorkflowChangedMock).toHaveBeenCalled());

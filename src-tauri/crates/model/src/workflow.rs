@@ -33,11 +33,11 @@ pub struct Workflow {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkflowSettings {
-    /// The model given to each new agent or tool state.
+    /// The model given to each new agent state.
     pub default_model: String,
     pub max_iterations: u32,
     pub mode: Mode,
-    /// The effort of each agent or tool state that has none of its own; absent in older files.
+    /// The effort of each agent state that has none of its own; absent in older files.
     #[serde(default)]
     pub default_effort: Option<Effort>,
 }
@@ -54,7 +54,9 @@ pub enum Mode {
 pub enum StateKind {
     Initial,
     Agent,
-    Tool,
+    /// A plain box with no model, that holds a level; `tool` in older files.
+    #[serde(alias = "tool")]
+    Box,
     Human,
     Subworkflow,
     Final,

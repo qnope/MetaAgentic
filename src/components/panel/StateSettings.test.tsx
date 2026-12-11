@@ -38,7 +38,7 @@ const tools: PanelTools = {
   clearError: () => {},
 };
 
-function show(selected: State) {
+function show(selected: State, models: string[] = []) {
   const workflow: Workflow = {
     id: 'plan-dev-review',
     name: 'Plan dev review',
@@ -54,7 +54,7 @@ function show(selected: State) {
       state={selected}
       onSelect={() => {}}
       workspaces={[]}
-      models={[]}
+      models={models}
       tools={tools}
     />,
   );
@@ -73,7 +73,7 @@ describe('StateSettings of a "for each" sub-workflow state or box (B21)', () => 
   it('A2: shows "For each" and "One git worktree per run" for a sub-workflow state', () => {
     show(subworkflow({ foreach: 'tasks("ready")', worktree: true }));
 
-    expect(screen.getByLabelText('For each')).toHaveValue('tasks("ready")');
+    expect(screen.getByRole('checkbox', { name: 'For each' })).toBeChecked();
     const worktree = screen.getByLabelText('One git worktree per run');
     expect(worktree).toBeChecked();
     expect(worktree).toBeEnabled();
@@ -89,29 +89,30 @@ describe('StateSettings of a "for each" sub-workflow state or box (B21)', () => 
     expect(run).toHaveBeenCalledWith('worktree', 'update_state', { state: 'tasks', worktree: true });
   });
 
-  it('A2: disables "One git worktree per run" while "For each" is empty', () => {
+  it('B28: hides "One git worktree per run" while "For each" is unchecked', () => {
     show(subworkflow());
 
-    expect(screen.getByLabelText('For each')).toHaveValue('');
-    expect(screen.getByLabelText('One git worktree per run')).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'For each' })).not.toBeChecked();
+    expect(screen.queryByLabelText('One git worktree per run')).toBeNull();
   });
 
-  it('saves the "For each" call of a sub-workflow state with update_state', async () => {
+  it('B26: checking "For each" of a sub-workflow state shows the select of the sources', async () => {
     show(subworkflow());
 
-    await userEvent.type(screen.getByLabelText('For each'), 'tasks("ready"){Enter}');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'For each' }));
 
-    expect(run).toHaveBeenLastCalledWith('foreach', 'update_state', { state: 'tasks', foreach: 'tasks("ready")' });
-  });
-
-  it.each<StateKind>(['agent', 'human', 'tool'])('shows both fields for a box of kind %s', (kind) => {
-    show(state('tasks_box', kind, { children: inner, foreach: 'tasks("ready")' }));
-
-    expect(screen.getByLabelText('For each')).toHaveValue('tasks("ready")');
+    expect(screen.getByLabelText('Source')).toBeInTheDocument();
     expect(screen.getByLabelText('One git worktree per run')).toBeEnabled();
   });
 
-  it.each<StateKind>(['agent', 'human', 'tool', 'final'])('shows no worktree checkbox for a %s state with no children', (kind) => {
+  it.each<StateKind>(['agent', 'human', 'box'])('shows both fields for a box of kind %s', (kind) => {
+    show(state('tasks_box', kind, { children: inner, foreach: 'tasks("ready")' }));
+
+    expect(screen.getByRole('checkbox', { name: 'For each' })).toBeChecked();
+    expect(screen.getByLabelText('One git worktree per run')).toBeEnabled();
+  });
+
+  it.each<StateKind>(['agent', 'human', 'box', 'final'])('shows no worktree checkbox for a %s state with no children', (kind) => {
     show(state('one', kind));
 
     expect(screen.queryByLabelText('One git worktree per run')).toBeNull();
@@ -158,10 +159,10 @@ describe('StateSettings of inputs, outputs, max parallel and result (B29)', () =
     expect(run).toHaveBeenLastCalledWith('max_parallel', 'update_state', { state: 'tasks', max_parallel: null });
   });
 
-  it('A2: "Max in parallel" is disabled for a state with no foreach', () => {
+  it('B28: "Max in parallel" is hidden for a state with no foreach', () => {
     show(subworkflow());
 
-    expect(screen.getByLabelText('Max in parallel')).toBeDisabled();
+    expect(screen.queryByLabelText('Max in parallel')).toBeNull();
   });
 
   it('A2: picking "failed" in "Result" of a Final step calls update_state with result failed', async () => {
@@ -182,7 +183,7 @@ describe('StateSettings of inputs, outputs, max parallel and result (B29)', () =
     expect(run).toHaveBeenLastCalledWith('result', 'update_state', { state: 'stop', result: 'done' });
   });
 
-  it.each<StateKind>(['agent', 'tool', 'human', 'subworkflow'])('shows no "Result" for a %s state', (kind) => {
+  it.each<StateKind>(['agent', 'box', 'human', 'subworkflow'])('shows no "Result" for a %s state', (kind) => {
     show(state('one', kind));
 
     expect(screen.queryByLabelText('Result')).toBeNull();
@@ -197,5 +198,58 @@ describe('StateSettings of inputs, outputs, max parallel and result (B29)', () =
 
     expect(screen.getByLabelText(label)).toHaveClass('bad');
     expect(screen.getByText(`bad ${field}`)).toBeInTheDocument();
+  });
+});
+
+const suggestions = (input: HTMLElement) =>
+  Array.from(document.getElementById(input.getAttribute('list')!)!.querySelectorAll('option')).map(
+    (option) => option.value,
+  );
+
+describe('StateSettings of the kind Box (B19)', () => {
+  it('offers "Box" and not "Tool" in the Kind select', () => {
+    show(state('dev', 'agent'));
+
+    const kinds = within(screen.getByLabelText('Kind')).getAllByRole('option').map((option) => option.textContent);
+    expect(kinds.some((text) => text!.endsWith(' Box'))).toBe(true);
+    expect(kinds.some((text) => text!.includes('Tool'))).toBe(false);
+  });
+
+  it('picking "Box" calls update_state with the kind box', async () => {
+    show(state('dev', 'agent'));
+    const kind = screen.getByLabelText('Kind');
+    const box = within(kind).getAllByRole('option').find((option) => option.textContent!.endsWith(' Box'))!;
+
+    await userEvent.selectOptions(kind, box);
+
+    expect(run).toHaveBeenLastCalledWith('kind', 'update_state', { state: 'dev', kind: 'box' });
+  });
+
+  it('shows no Model, Effort, Allowed tools nor Max turns for a box', () => {
+    show(state('group', 'box', { children: inner }));
+
+    expect(screen.getByLabelText('Kind')).toHaveValue('box');
+    expect(screen.queryByLabelText('Model')).toBeNull();
+    expect(screen.queryByLabelText('Effort')).toBeNull();
+    expect(screen.queryByText('Allowed tools')).toBeNull();
+    expect(screen.queryByLabelText('Max turns')).toBeNull();
+  });
+});
+
+describe('StateSettings model inherit (B20)', () => {
+  it('A2: offers inherit as the first model of an agent, before the other models', () => {
+    show(state('dev', 'agent'), ['claude-sonnet-5-5', 'gpt-5']);
+
+    expect(suggestions(screen.getByLabelText('Model'))).toEqual(['inherit', 'claude-sonnet-5-5', 'gpt-5']);
+  });
+
+  it('A2: choosing inherit calls update_state with the model inherit', async () => {
+    show(state('dev', 'agent', { model: 'gpt-5' }), ['gpt-5']);
+    const model = screen.getByLabelText('Model');
+
+    await userEvent.clear(model);
+    await userEvent.type(model, 'inherit{Enter}');
+
+    expect(run).toHaveBeenLastCalledWith('model', 'update_state', { state: 'dev', model: 'inherit' });
   });
 });

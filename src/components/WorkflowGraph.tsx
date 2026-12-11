@@ -1,10 +1,12 @@
 // The SVG graph of a workflow: the top level, and the boxes of the states with children at every depth.
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { BOX_HEADER, rightOf, stateRect, type Size } from '../graphLayout';
-import { parentOf } from '../tree';
+import { findState, parentOf } from '../tree';
 import { callTool } from '../api';
 import type { Selection, State, Workflow, WorkflowRef } from '../types';
 import { Level, type GraphContext } from './StateBox';
+import { LiveArrowLine } from './ArrowHandle';
+import { freeEvent, useArrowDrag, type ArrowDrop } from './useArrowDrag';
 import { useGraphDrag, type DragOffset, type Drop } from './useGraphDrag';
 import { useWorkflowError } from './useWorkflowError';
 
@@ -24,9 +26,12 @@ export interface WorkflowGraphProps {
   expanded?: string[];
 }
 
-/** The collapsed flags toggled in the graph, kept until the workflow is reloaded. */
+/**
+ * The collapsed flags toggled in the graph, by state id, for the workflow `workflow` (an id). A flag is kept across
+ * the reloads until a reload shows it saved, so that a reload that comes before the save lands does not undo it.
+ */
 interface Toggled {
-  workflow: Workflow;
+  workflow: string;
   collapsed: Record<string, boolean>;
 }
 
@@ -49,6 +54,15 @@ function withToggled(states: State[], collapsed: Record<string, boolean>, expand
     collapsed: collapsed[state.id] ?? (expanded.has(state.id) ? false : state.collapsed),
     children: withToggled(state.children, collapsed, expanded),
   }));
+}
+
+/** The flags of `toggled` that `states` do not show yet: the ones whose save has not landed. */
+function pendingFlags(toggled: Record<string, boolean>, states: State[]): Record<string, boolean> {
+  const pending = Object.entries(toggled).filter(([id, collapsed]) => {
+    const state = findState(states, id);
+    return state !== null && state.collapsed !== collapsed;
+  });
+  return Object.fromEntries(pending);
 }
 
 /** The space left right of and under the farthest states, in px. */
@@ -118,8 +132,8 @@ export function WorkflowGraph({
   onOpen = ignore,
   expanded = [],
 }: WorkflowGraphProps) {
-  const [toggled, setToggled] = useState<Toggled>({ workflow, collapsed: {} });
-  const collapsed = toggled.workflow === workflow ? toggled.collapsed : {};
+  const [toggled, setToggled] = useState<Toggled>({ workflow: workflow.id, collapsed: {} });
+  const collapsed = toggled.workflow === workflow.id ? toggled.collapsed : {};
   const states = withToggled(workflow.states, collapsed, new Set(expanded));
   const [placed, setPlaced] = useState<Placed | null>(null);
   const [banner, setBanner] = useWorkflowError(workflow);
@@ -145,17 +159,53 @@ export function WorkflowGraph({
     });
   };
 
-  const drag = useGraphDrag(states, svgRef, onDrop);
-  const select = (selected: Selection) => {
-    if (!drag.wasDragged()) onSelect(selected);
+  /** Saves a released head (a new target) or handle (a new transition), then selects the transition. */
+  const onArrowDrop = ({ grip, target }: ArrowDrop) => {
+    const source = findState(states, grip.from);
+    if (!source) return;
+    if (grip.idx !== undefined && source.transitions[grip.idx]?.target === target.id) return;
+    const where = { workspace, workflow: workflow.id, state: source.id };
+    const idx = grip.idx ?? source.transitions.length;
+    const saved =
+      grip.idx === undefined
+        ? callTool('add_transition', { ...where, event: freeEvent(source), target: target.id })
+        : callTool('update_transition', { ...where, index: grip.idx, target: target.id });
+    setBanner('');
+    saved.then(
+      () => onSelect({ type: 'transition', from: source.id, idx }),
+      (error: unknown) => setBanner(errorText(error)),
+    );
   };
+
+  const drag = useGraphDrag(states, svgRef, onDrop);
+  const arrow = useArrowDrag(states, svgRef, onArrowDrop);
+  const [hovered, setHovered] = useState<string | null>(null);
+  const select = (selected: Selection) => {
+    // Both are read, so that each forgets its drag.
+    const dragged = [drag.wasDragged(), arrow.wasDragged()];
+    if (!dragged.includes(true)) onSelect(selected);
+  };
+  const press = () => {
+    drag.press();
+    arrow.press();
+  };
+
+  // A reload that shows a toggled flag saved drops it: a later change of the file (e.g. by the chat) is then drawn.
+  useEffect(() => {
+    setToggled((current) => {
+      if (current.workflow !== workflow.id) return { workflow: workflow.id, collapsed: {} };
+      const pending = pendingFlags(current.collapsed, workflow.states);
+      const unchanged = Object.keys(pending).length === Object.keys(current.collapsed).length;
+      return unchanged ? current : { workflow: workflow.id, collapsed: pending };
+    });
+  }, [workflow]);
 
   const setCollapsed = (id: string, value: boolean | undefined) =>
     setToggled((current) => {
-      const flags = { ...(current.workflow === workflow ? current.collapsed : {}) };
+      const flags = { ...(current.workflow === workflow.id ? current.collapsed : {}) };
       if (value === undefined) delete flags[id];
       else flags[id] = value;
-      return { workflow, collapsed: flags };
+      return { workflow: workflow.id, collapsed: flags };
     });
 
   const canvas = canvasSize(states);
@@ -170,8 +220,18 @@ export function WorkflowGraph({
     selection,
     onSelect: select,
     onOpen,
-    onDragStart: drag.start,
+    onDragStart: (state, event) => {
+      arrow.press();
+      drag.start(state, event);
+    },
     offset: drag.offset ?? (placed?.workflow === workflow ? placed.offset : null),
+    hovered,
+    onHover: setHovered,
+    onGripStart: (grip, event) => {
+      drag.press();
+      arrow.start(grip, event);
+    },
+    grip: arrow.live?.grip ?? null,
   };
 
   return (
@@ -187,8 +247,10 @@ export function WorkflowGraph({
           ref={svgRef}
           width={canvas.width}
           height={canvas.height}
-          onMouseDown={drag.press}
+          onMouseDown={press}
           onClick={() => select(null)}
+          onMouseOver={() => setHovered(null)}
+          onMouseLeave={() => setHovered(null)}
         >
           <defs>
             {MARKERS.map(([id, color]) => (
@@ -198,6 +260,7 @@ export function WorkflowGraph({
             ))}
           </defs>
           <Level states={states} context={context} />
+          {arrow.live && <LiveArrowLine arrow={arrow.live} />}
         </svg>
       </div>
     </>
