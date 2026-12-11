@@ -2,8 +2,8 @@
 """The MCP server of one MetaAgentic workflow, over stdio.
 
 Start it from the project root: `python3 mcp-servers/workflow/server.py <path of the workflow JSON file>`.
-Tools: `run_start`, `run_event`, `run_status`, `run_next`, `run_branch_done` and `run_cancel` (the runs of the
-workflow, see runs.py), then one tool per public function of the tools file of the workflow,
+Tools: `run_start`, `run_event`, `run_status`, `run_next`, `run_branch_done`, `run_cancel`, `run_output` and
+`run_input` (the runs of the workflow, see runs.py), then one tool per public function of the tools file of the workflow,
 `<workflow file minus .json>.py`, and of the tools file of each sub-workflow it runs (see pytools.py). The
 conditions and the "for each" calls of the runs, child runs included, call these Python tools.
 
@@ -59,6 +59,12 @@ def progress_tools(runs):
     def run_cancel(run):
         return runs.cancel(run)
 
+    def run_output(run, name, value):
+        return runs.run_output(run, name, value)
+
+    def run_input(run, name):
+        return runs.run_input(run, name)
+
     def schema(**properties):
         return {"type": "object", "properties": {"run": RUN, **properties},
                 "required": ["run", *properties]}
@@ -79,6 +85,15 @@ def progress_tools(runs):
                run_branch_done),
         PyTool("run_cancel", "Abandons the run: marks it finished and cancelled. Returns the status of the run.",
                schema(), run_cancel),
+        PyTool("run_output", "Writes the value of a value output of the current state of the run, checked against "
+               "its type; the run keeps the last value written. Returns the status of the run.",
+               schema(name={"type": "string", "description": "The name of the output."},
+                      value={"description": "The value: a text, a JSON value, or a list of items "
+                                            "{id, depends, ...} for an output of type list."}), run_output),
+        PyTool("run_input", "The value of an input of the current state of the run: the last value written for "
+               "its output (null when never written), or {path, exists} for a file output. A child run has the "
+               "input \"item\", its item.",
+               schema(name={"type": "string", "description": "The name of the input."}), run_input),
     ]
 
 
@@ -125,7 +140,8 @@ class WorktreeRuns(Runs):
     """
 
     def __init__(self, workflow_file, project_root):
-        super().__init__(workflow_file, on_child_open=self._add_worktree, on_child_end=self._remove_worktree)
+        super().__init__(workflow_file, project_root=project_root, on_child_open=self._add_worktree,
+                         on_child_end=self._remove_worktree)
         self.project_root = project_root
         self._opening = None  # The "for each" state whose child runs are being opened, and their worktrees.
 

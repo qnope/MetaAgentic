@@ -12,7 +12,8 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 SERVER = Path(__file__).resolve().parent / "server.py"
-PROGRESS_TOOLS = ["run_start", "run_event", "run_status", "run_next", "run_branch_done", "run_cancel"]
+PROGRESS_TOOLS = ["run_start", "run_event", "run_status", "run_next", "run_branch_done", "run_cancel", "run_output",
+                  "run_input"]
 
 
 def state(id, kind="agent", transitions=(), foreach=None, tools=()):
@@ -188,6 +189,41 @@ class ServerTest(unittest.TestCase):
             return await session.call_tool("run_event", {"run": "r1", "event": "done"})
         result = self.session(body)
         self.assertEqual(json.loads(result.content[0].text)["current"], "review")
+
+    def test_the_tools_run_output_and_run_input_are_listed_with_their_schemas(self):
+        async def body(session):
+            return {tool.name: tool.input_schema for tool in (await session.list_tools()).tools}
+        schemas = self.session(body)
+        self.assertEqual(schemas["run_output"]["required"], ["run", "name", "value"])
+        self.assertEqual(set(schemas["run_output"]["properties"]), {"run", "name", "value"})
+        self.assertEqual(schemas["run_input"]["required"], ["run", "name"])
+        self.assertEqual(set(schemas["run_input"]["properties"]), {"run", "name"})
+
+    def test_run_output_then_run_status_and_run_input_through_the_server(self):
+        self.write_workflow([
+            state("init", "initial", [("", "plan")]),
+            {**state("plan", transitions=[("done", "review")]),
+             "outputs": [{"name": "tasks", "kind": "value", "type": "list"}]},
+            {**state("review", transitions=[("ok", "final")]),
+             "inputs": [{"name": "tasks", "from": "plan.tasks", "cond": ""}]},
+            state("final", "final"),
+        ])
+        tasks = [{"id": "T1"}, {"id": "T2", "depends": ["T1"]}]
+
+        async def body(session):
+            await session.call_tool("run_start", {"run": "r1"})
+            refused = await session.call_tool("run_event", {"run": "r1", "event": "done"})
+            await session.call_tool("run_output", {"run": "r1", "name": "tasks", "value": tasks})
+            status = await session.call_tool("run_status", {"run": "r1"})
+            await session.call_tool("run_event", {"run": "r1", "event": "done"})
+            read = await session.call_tool("run_input", {"run": "r1", "name": "tasks"})
+            return refused, status, read
+        refused, status, read = self.session(body)
+        self.assertTrue(refused.is_error)
+        self.assertIn("tasks", refused.content[0].text)
+        self.assertEqual(json.loads(status.content[0].text)["outputs"], {"plan.tasks": tasks})
+        self.assertFalse(read.is_error, read.content[0].text)
+        self.assertEqual(json.loads(read.content[0].text), tasks)
 
     def test_wrong_request_is_a_tool_error_with_the_reason(self):
         async def body(session):

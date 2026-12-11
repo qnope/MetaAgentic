@@ -23,7 +23,9 @@ A sub-workflow state with a `foreach` opens a child run of its sub-workflow per 
 run `<run>/<item id>` starts at the first step of the sub-workflow and is driven like a top-level run, with the
 transitions of the sub-workflow; it is kept in `<run>/<item id>.json` next to the file of its parent. When a child
 run reaches a Final step of the sub-workflow it is finished, and the parent makes its "for each" call again to open
-one child run per new item. No event and no `next` leaves the parent while a child run is unfinished. The
+one child run per new item. No event and no `next` leaves the parent while a child run is unfinished. A
+sub-workflow state with no `foreach` whose sub-workflow declares workflow outputs opens its one child run
+`<run>/<state id>`, with no item, driven and ended the same way; with no workflow outputs, the client drives it. The
 sub-workflow `{workspace, workflow}` is `<workflow>.json` next to the workflow file, else
 `<folder of the workflow file>/../<workspace>/<workflow>.json`.
 
@@ -31,10 +33,29 @@ A box with a `foreach` is a step of its own: entering it stays on the box and op
 "for each" sub-workflow state, whose workflow is the level inside the box (the child data holds the `box`). A child
 run of a box follows only the transitions inside the box: the events of the box itself are not possible from it.
 
+A state declares `outputs` (`{name, kind: "value"|"file", type?, path?}`, see outputs.py) and `inputs`
+(`{name, from: "<state>.<output>", cond}`). The run file keeps `outputs`, `{"<state>.<name>": last value written}`;
+`run_output` writes a value output of the current state, `run_input` reads an input (for a file output
+`{"path", "exists"}`; a child run also has the input `item`, its item). No event and no `next` leaves a state while
+one of its outputs is missing. A state entered while an input with a condition has its output not produced, or its
+condition false, is `waiting` (the run file and the status hold `waiting` and `waiting_for`, the names of these
+inputs): it does not start, and `run_input`, `run_output`, `run_event` and `run_next` are refused. Each request
+checks the conditions again: once they hold, the state starts. The conditions get the built-ins of builtins.py.
+
+A sub-workflow state or a box whose `foreach` is `input("name")` loops over the list that its input `name` reads:
+the run file holds the `schedule` (see schedule.py, with the items themselves in `values`); entering the state
+opens the child runs of the ready items in list order, at most `max_parallel` of the state at a time (1 in the mode
+"sequential"). A child run reaching a Final step ends its item `done`, or `failed` when the `result` of the Final
+step is `failed`; a cancelled child run ends it `failed`; then the ready items open. The status holds `items`
+(`{id, status, depends, run}` in list order, None otherwise) and `max_parallel`. When a child run of a sub-workflow
+state reaches a Final step, each workflow output `{name, from}` of its sub-workflow is kept in the parent as the
+output `<state>.<name>`: `{item id: value}` for a "for each", else the value.
+
 API:
 - `Runs(workflow_file, project_root=None, home=None, call=None, functions=None, on_child_open=None,
   on_child_end=None)`: `start(run)`, `event(run, event)`, `next(run)`,
-  `branch_done(run, branch)`, `cancel(run)`, `status(run)`. Each returns the status of the run (see `Runs.status`) and raises
+  `branch_done(run, branch)`, `cancel(run)`, `status(run)`, `run_output(run, name, value)`, and `run_input(run,
+  name)` that returns the input. The others return the status of the run (see `Runs.status`). Each raises
   `RunError` on a wrong request, leaving the run file unchanged. `functions`, when given, are the names of the
   Python tools: a condition or a "for each" call of another function is an error that shows the allowed form.
   `on_child_open(child)`, when given, is called with the data of each new child run before it is saved and returns
@@ -46,7 +67,9 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from conditions import ConditionError, evaluate, parse_call
+import schedule
+from conditions import ConditionError, RunData, evaluate, parse_call
+from outputs import OutputError, expand_path, missing, record
 
 RUNS_FOLDER = "workflow-runs"
 
@@ -70,7 +93,8 @@ class Runs:
     def __init__(self, workflow_file, project_root=None, home=None, call=None, functions=None,
                  on_child_open=None, on_child_end=None):
         self.workflow_file = Path(workflow_file).resolve()
-        self.project = Path(project_root if project_root is not None else os.getcwd()).resolve().name
+        self.project_root = Path(project_root if project_root is not None else os.getcwd()).resolve()
+        self.project = self.project_root.name
         self.home = home
         self.call = call
         self.functions = functions
@@ -98,6 +122,10 @@ class Runs:
             "cancelled": False,
             "branches": None,
             "children": None,
+            "schedule": None,
+            "outputs": {},
+            "waiting": False,
+            "waiting_for": [],
             "history": [],
         }
         self._move(workflow, data, self._enter(workflow["states"]), None)
@@ -114,7 +142,7 @@ class Runs:
                            f"possible events are {possible}")
         conditions = []
         if transition.get("cond"):
-            conditions.append(self._evaluate(transition["cond"]))
+            conditions.append(self._evaluate(transition["cond"], self._run_data(workflow, data)))
             if not conditions[0]["holds"]:
                 raise RunError(f'the condition of the transition "{event}" from the state "{data["current"]}" '
                                f"is false: {_describe(conditions[0])}")
@@ -129,7 +157,7 @@ class Runs:
         for transition, level in self._outward_transitions(workflow, data["current"]):
             if not transition.get("cond"):
                 continue
-            conditions.append(self._evaluate(transition["cond"]))
+            conditions.append(self._evaluate(transition["cond"], self._run_data(workflow, data)))
             if conditions[-1]["holds"]:
                 self._follow(workflow, data, transition, level, conditions)
                 return self._status(workflow, data)
@@ -142,7 +170,7 @@ class Runs:
     def branch_done(self, run, branch):
         """Marks the open branch `branch` done, then makes the `foreach` call again and opens one branch per item
         whose id has no branch yet."""
-        workflow, data = self._load(run)
+        workflow, data = self._open(run)
         branches = data.get("branches")
         if data["finished"] or branches is None:
             raise RunError(f'the state "{data["current"]}" of the run "{run}" is not a "for each" state')
@@ -168,7 +196,7 @@ class Runs:
             if not child_data["finished"]:
                 self._mark_cancelled(child_data)
         if data.get("parent"):
-            self._open_new_children_of(data["parent"])
+            self._child_ended(data, workflow, "cancelled")
         return self._status(workflow, data)
 
     def _mark_cancelled(self, data):
@@ -184,7 +212,39 @@ class Runs:
         "cancelled", "worktree"}`, the unfinished ones first, or None outside a "for each" sub-workflow state),
         `parallel` (false in the mode "sequential"), the `parent`, `item` and `worktree` of a child run (None for a
         top-level run) and the history oldest first."""
-        return self._status(*self._load(run))
+        return self._status(*self._open(run))
+
+    def run_output(self, run, name, value):
+        """Writes `value` for the value output `name` of the current state of `run`, once checked against its
+        declaration; the run keeps the last value written, as `outputs["<state>.<name>"]`."""
+        workflow, data = self._open_started(run)
+        current = data["current"]
+        state = _path_to(workflow["states"], current)[-1]
+        try:
+            record(self._values_of(data, current), state.get("outputs") or [], name, value)
+        except OutputError as error:
+            raise RunError(f'the state "{current}" of the run "{run}": {error}') from error
+        data["outputs"][f"{current}.{name}"] = value
+        self._save(self._path(run), data)
+        return self._status(workflow, data)
+
+    def run_input(self, run, name):
+        """The input `name` of the current state of `run`: the last value written for its output, None when never
+        written, or `{"path", "exists"}` for a file output. A child run has the input `item`, its item."""
+        workflow, data = self._open_started(run)
+        state = _path_to(workflow["states"], data["current"])[-1]
+        declared = next((each for each in state.get("inputs") or [] if each["name"] == name), None)
+        if declared is None:
+            if name == "item" and data.get("parent"):
+                return data.get("item")
+            names = ", ".join(each["name"] for each in state.get("inputs") or []) or "none"
+            raise RunError(f'the state "{data["current"]}" of the run "{run}" has no input "{name}": its inputs '
+                           f"are {names}")
+        output = self._output_declaration(workflow, declared["from"])
+        if output and output.get("kind") == "file":
+            path = self._file_path(data, output)
+            return {"path": path, "exists": Path(path).exists()}
+        return data.get("outputs", {}).get(declared["from"])
 
     # Graph
 
@@ -205,6 +265,11 @@ class Runs:
             "parent": data.get("parent"),
             "item": data.get("item"),
             "worktree": data.get("worktree"),
+            "outputs": data.get("outputs", {}),
+            "waiting": data.get("waiting", False),
+            "waiting_for": data.get("waiting_for", []),
+            "items": _items_status(data),
+            "max_parallel": (data.get("schedule") or {}).get("max_parallel"),
             "history": data["history"],
         }
 
@@ -248,25 +313,183 @@ class Runs:
         if data["finished"] and data.get("parent"):
             if self.on_child_end:
                 self.on_child_end(data)
-            self._open_new_children_of(data["parent"])
+            final = _path_to(workflow["states"], data["current"])[-1]
+            self._child_ended(data, workflow, final.get("result") or "done")
 
     def _move(self, workflow, data, current, event, conditions=()):
         """Moves `data` to the step `current`: opens its branches and adds the move to the history."""
         data["current"] = current
         data["branches"] = None
         data["children"] = None
+        data["schedule"] = None
         state = _path_to(workflow["states"], current)[-1]
-        if _runs_children(state):
-            data["children"] = []
-            self._open_new_children(workflow, data, state)
-        elif state.get("foreach"):
-            data["branches"] = {"open": [], "done": []}
-            self._open_new_branches(workflow, data["branches"], state)
+        data["waiting_for"] = self._waiting_for(workflow, data, state)
+        data["waiting"] = bool(data["waiting_for"])
+        if not data["waiting"]:
+            self._start_state(workflow, data, state)
         move = {"state": current, "event": event, "time": _now()}
         if conditions:
             move["conditions"] = list(conditions)
         data["history"].append(move)
         self._finish_if_final(workflow, data)
+
+    def _start_state(self, workflow, data, state):
+        """Opens the branches or the child runs of `state`, the current state of `data`, once it waits for nothing."""
+        if _runs_children(state):
+            data["children"] = []
+            source = self._foreach_source(state)
+            if source is not None:
+                items = data["outputs"][source]
+                limit = schedule.limit(_settings(workflow).get("mode"), state.get("max_parallel"))
+                data["schedule"], _ = schedule.open_ready(schedule.new_schedule(items, limit))
+                data["schedule"]["values"] = items
+            self._open_new_children(workflow, data, state)
+        elif state.get("foreach"):
+            data["branches"] = {"open": [], "done": []}
+            self._open_new_branches(workflow, data["branches"], state)
+        else:
+            single = self._single_child_workflow(state)
+            if single is not None:
+                data["children"] = []
+                self._open_child(data, state, *single, state["id"], None)
+
+    def _single_child_workflow(self, state):
+        """The file and the sub-workflow of `state` when entering it opens its one child run: a sub-workflow state
+        with no `foreach` whose sub-workflow declares workflow outputs; None otherwise (the client drives it)."""
+        if not (state.get("kind") == "subworkflow" and state.get("subworkflow") and not state.get("foreach")
+                and not state.get("children")):
+            return None
+        try:
+            file, subworkflow = self._subworkflow(state)
+        except RunError:
+            return None
+        return (file, subworkflow) if subworkflow.get("outputs") else None
+
+    # Inputs, outputs and waiting
+
+    def _open(self, run):
+        """The workflow and the data of `run`, its waiting state checked again: a run whose input conditions now
+        hold stops waiting and its state starts."""
+        workflow, data = self._load(run)
+        if data.get("waiting") and not data["finished"]:
+            state = _path_to(workflow["states"], data["current"])[-1]
+            data["waiting_for"] = self._waiting_for(workflow, data, state)
+            data["waiting"] = bool(data["waiting_for"])
+            if not data["waiting"]:
+                self._start_state(workflow, data, state)
+            self._save(self._path(run), data)
+        return workflow, data
+
+    def _open_started(self, run):
+        """`_open` of a run that is not finished and does not wait."""
+        workflow, data = self._open(run)
+        if data["finished"]:
+            raise RunError(f'the run "{run}" is finished')
+        if data.get("waiting"):
+            raise RunError(f'the state "{data["current"]}" of the run "{run}" waits for its inputs '
+                           f'{", ".join(data["waiting_for"])}: it has not started')
+        return workflow, data
+
+    def _waiting_for(self, workflow, data, state):
+        """The names of the inputs of `state` that it waits for: an input with a condition whose output is not
+        produced or whose condition is false, and the input of a "for each" that is not produced."""
+        foreach_input = _foreach_input(state)
+        waiting = []
+        for declared in state.get("inputs") or []:
+            is_foreach = declared["name"] == foreach_input
+            if not declared.get("cond") and not is_foreach:
+                continue
+            if not self._produced(workflow, data, declared["from"]):
+                waiting.append(declared["name"])
+            elif not is_foreach and not self._holds(declared["cond"], workflow, data):
+                waiting.append(declared["name"])
+        if foreach_input is not None and _runs_children(state):
+            self._foreach_source(state)  # Refuses a "for each" over an input that the state does not declare.
+        return waiting
+
+    def _holds(self, condition, workflow, data):
+        """Whether `condition` holds on the data of the run: a condition that cannot be evaluated does not."""
+        try:
+            return self._evaluate(condition, self._run_data(workflow, data))["holds"]
+        except RunError:
+            return False
+
+    def _run_data(self, workflow, data):
+        """The data the built-in conditions read: the outputs, the statuses of the items and the current item."""
+        statuses = {}
+        if data.get("schedule"):
+            state = _path_to(workflow["states"], data["current"])[-1]
+            statuses[_foreach_input(state)] = {item["id"]: item["status"] for item in data["schedule"]["items"]}
+        return RunData(outputs=data.get("outputs", {}), statuses=statuses, item=data.get("item"))
+
+    def _produced(self, workflow, data, source):
+        """Whether the output `source` (`<state>.<name>`) is produced: written, or for a file output existing."""
+        output = self._output_declaration(workflow, source)
+        if output and output.get("kind") == "file":
+            return Path(self._file_path(data, output)).exists()
+        return source in data.get("outputs", {})
+
+    def _output_declaration(self, workflow, source):
+        """The declaration of the output `source` (`<state>.<name>`) in `workflow`, or None."""
+        state_id, _, name = source.partition(".")
+        state = _path_to(workflow["states"], state_id)
+        outputs = state[-1].get("outputs") or [] if state else []
+        return next((output for output in outputs if output.get("name") == name), None)
+
+    def _file_path(self, data, output):
+        return expand_path(output["path"], data["run"], self._folder(data), _id_of(data.get("item")), self.home)
+
+    def _folder(self, data):
+        """The working folder of the run: its worktree, else the project root."""
+        return data.get("worktree") or str(self.project_root)
+
+    def _values_of(self, data, state_id):
+        """The values written for the outputs of the state `state_id`, by output name."""
+        prefix = f"{state_id}."
+        return {key[len(prefix):]: value for key, value in data.get("outputs", {}).items() if key.startswith(prefix)}
+
+    def _check_outputs(self, workflow, data):
+        """Refuses to leave the current state while one of its declared outputs is missing."""
+        current = data["current"]
+        declared = _path_to(workflow["states"], current)[-1].get("outputs") or []
+        names = missing(declared, self._values_of(data, current), data["run"], self._folder(data),
+                        _id_of(data.get("item")), self.home)
+        if names:
+            raise RunError(f'the state "{current}" of the run "{data["run"]}" cannot be left: its outputs '
+                           f'{", ".join(names)} are missing; write each value with run_output and each file at '
+                           f"its path")
+
+    def _foreach_source(self, state):
+        """The output that the "for each" over an input of `state` loops on, or None for a "for each" call."""
+        name = _foreach_input(state)
+        if name is None:
+            return None
+        declared = next((each for each in state.get("inputs") or [] if each["name"] == name), None)
+        if declared is None:
+            raise RunError(f'the "for each" of the state "{state["id"]}" loops on the input "{name}", which the '
+                           f"state does not declare")
+        return declared["from"]
+
+    def _child_ended(self, child, child_workflow, result):
+        """Marks the end of the child run `child` (result `done`, `failed` or `cancelled`) in its parent: keeps
+        the outputs of its sub-workflow, ends its item, then opens the child runs that can open."""
+        workflow, data = self._load(child["parent"])
+        if data["finished"] or data.get("children") is None:
+            return
+        state = _path_to(workflow["states"], data["current"])[-1]
+        if result != "cancelled" and not child.get("box"):
+            for output in child_workflow.get("outputs") or []:
+                value = child.get("outputs", {}).get(output["from"])
+                key = f'{state["id"]}.{output["name"]}'
+                if state.get("foreach"):
+                    data["outputs"].setdefault(key, {})[str(_item_id(child["item"], state))] = value
+                else:
+                    data["outputs"][key] = value
+        if data.get("schedule"):
+            data["schedule"], _ = schedule.end_item(data["schedule"], _item_id(child["item"], state), result)
+        if state.get("foreach"):
+            self._open_new_children(workflow, data, state)
+        self._save(self._path(data["run"]), data)
 
     def _check_iterations(self, workflow, data, target):
         """Refuses a move into `target` when the run has already entered it `max_iterations` times."""
@@ -298,36 +521,39 @@ class Runs:
         while no child run is unfinished."""
         file, subworkflow = self._child_workflow(workflow, data, state)
         known = {child["run"] for child in data["children"]}
+        if data.get("schedule"):
+            values = data["schedule"]["values"]
+            for index, item in enumerate(data["schedule"]["items"]):
+                if item["status"] == schedule.RUNNING and f'{data["run"]}/{item["id"]}' not in known:
+                    self._open_child(data, state, file, subworkflow, item["id"], values[index])
+            return
         busy = any(not self._load(child["run"])[1]["finished"] for child in data["children"])
         for branch in self._branches_of(state):
             if busy and _sequential(workflow):
                 break
-            run = f'{data["run"]}/{branch["id"]}'
-            if run in known:
+            if f'{data["run"]}/{branch["id"]}' in known:
                 continue
-            self._path(run)  # Refuses an item id that is not a file name.
-            child = {
-                "run": run, "parent": data["run"], "item": branch["item"], "project": self.project,
-                "workflow": subworkflow["id"], "workflow_file": str(file), "current": None, "finished": False,
-                "cancelled": False, "branches": None, "children": None, "worktree": None, "history": [],
-            }
-            if state.get("children"):
-                child["box"] = state["id"]
-            self._move(subworkflow, child, self._enter(subworkflow["states"]), None)
-            if self.on_child_open:
-                child["worktree"] = self.on_child_open(child)
-            self._save(self._path(run), child)
-            data["children"].append({"run": run, "item": branch["item"]})
-            known.add(run)
+            known.add(self._open_child(data, state, file, subworkflow, branch["id"], branch["item"]))
             busy = True
 
-    def _open_new_children_of(self, run):
-        """Opens the new child runs of the parent `run`, unless it is finished or left its "for each" state."""
-        workflow, data = self._load(run)
-        if data["finished"] or data.get("children") is None:
-            return
-        self._open_new_children(workflow, data, _path_to(workflow["states"], data["current"])[-1])
-        self._save(self._path(run), data)
+    def _open_child(self, data, state, file, subworkflow, item_id, item):
+        """Opens the child run `<run>/<item id>` of `data` at the first step of `subworkflow`; returns its name."""
+        run = f'{data["run"]}/{item_id}'
+        self._path(run)  # Refuses an item id that is not a file name.
+        child = {
+            "run": run, "parent": data["run"], "item": item, "project": self.project,
+            "workflow": subworkflow["id"], "workflow_file": str(file), "current": None, "finished": False,
+            "cancelled": False, "branches": None, "children": None, "schedule": None, "outputs": {},
+            "waiting": False, "waiting_for": [], "worktree": None, "history": [],
+        }
+        if state.get("children"):
+            child["box"] = state["id"]
+        self._move(subworkflow, child, self._enter(subworkflow["states"]), None)
+        if self.on_child_open:
+            child["worktree"] = self.on_child_open(child)
+        self._save(self._path(run), child)
+        data["children"].append({"run": run, "item": item})
+        return run
 
     def _child_workflow(self, workflow, data, state):
         """The file and the workflow that the child runs of `state` follow: the sub-workflow of a sub-workflow
@@ -367,10 +593,11 @@ class Runs:
                            f"{items!r}, not a list")
         return [{"id": _item_id(item, state), "item": item} for item in items]
 
-    def _evaluate(self, condition):
-        """`{"condition", "value", "holds"}` of `condition`, proved by calling its tool."""
+    def _evaluate(self, condition, run=None):
+        """`{"condition", "value", "holds"}` of `condition`, proved by calling its tool or a built-in on `run`, the
+        `RunData` of the run."""
         try:
-            holds, value = evaluate(condition, self._call, self.functions)
+            holds, value = evaluate(condition, self._call, self.functions, run)
         except ConditionError as error:
             raise RunError(str(error)) from error
         return {"condition": condition, "value": value, "holds": holds}
@@ -424,9 +651,7 @@ class Runs:
     def _load_leavable(self, run):
         """The workflow and the data of `run`, whose current state can be left: the run is not finished and has no
         open branch and no unfinished child run."""
-        workflow, data = self._load(run)
-        if data["finished"]:
-            raise RunError(f'the run "{run}" is finished')
+        workflow, data = self._open_started(run)
         branches = data.get("branches")
         if branches and branches["open"]:
             raise RunError(f'the state "{data["current"]}" of the run "{run}" has open branches: '
@@ -435,6 +660,7 @@ class Runs:
         if unfinished:
             raise RunError(f'the state "{data["current"]}" of the run "{run}" has unfinished child runs: '
                            f'{", ".join(unfinished)}; each ends at a Final step of its sub-workflow')
+        self._check_outputs(workflow, data)
         return workflow, data
 
     def _load(self, run):
@@ -499,6 +725,37 @@ def _path_to(states, state_id):
         if inner:
             return [state] + inner
     return []
+
+
+def _foreach_input(state):
+    """The name of the input that the "for each" of `state` loops on, `input("name")`, or None."""
+    try:
+        function, args = parse_call(state.get("foreach") or "")
+    except ConditionError:
+        return None
+    if function == "input" and len(args) == 1 and isinstance(args[0], str):
+        return args[0]
+    return None
+
+
+def _items_status(data):
+    """The items of a "for each" over an input, `{id, status, depends, run}` in list order, or None."""
+    if not data.get("schedule"):
+        return None
+    known = {child["run"] for child in data.get("children") or []}
+    items = []
+    for item in data["schedule"]["items"]:
+        run = f'{data["run"]}/{item["id"]}'
+        items.append({"id": item["id"], "status": item["status"], "depends": item["depends"],
+                      "run": run if run in known else None})
+    return items
+
+
+def _id_of(item):
+    """The id of the item of a child run, for the paths of its file outputs; None for a top-level run."""
+    if isinstance(item, dict):
+        return item.get("id")
+    return item
 
 
 def _ids(branches):
