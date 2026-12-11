@@ -18,7 +18,7 @@ import {
   type Edge,
 } from '../graphLayout';
 import { KINDS } from '../kinds';
-import type { Selection, State, WorkflowRef } from '../types';
+import type { Input, Output, Selection, State, WorkflowRef } from '../types';
 import type { DragOffset } from './useGraphDrag';
 
 /** What every level of the graph needs, passed down to the boxes at every depth. */
@@ -69,13 +69,106 @@ function StackBehind(props: { className: string; width: number; height: number; 
   );
 }
 
-/** The badge `∥ for each <call>` right of a stack, with `· worktree` when each child run has its own git worktree. */
-function ForEachBadge({ badge, color }: { badge: Badge; color: string }) {
+/** The space between the two lines of the badge of a stack. */
+const BADGE_LINE = 13;
+
+/**
+ * The badge `∥ for each <call>` right of a stack, with `· worktree` when each child run has its own git worktree, and
+ * `max <n>` on a second line under it when at most n child runs are open at the same time.
+ */
+function ForEachBadge({ badge, color, maxParallel }: { badge: Badge; color: string; maxParallel?: number | null }) {
   return (
     <text className="badge foreach" x={badge.x} y={badge.baseline} fill={color} fontSize={10}>
       ∥ for each {badge.call}
       {badge.worktree && <tspan className="worktree" fill="#9aa2b4"> · worktree</tspan>}
+      {maxParallel != null && (
+        <tspan className="max" x={badge.x} dy={BADGE_LINE}>
+          max {maxParallel}
+        </tspan>
+      )}
     </text>
+  );
+}
+
+/** The text of the badge of a stack in the tooltip of its node. */
+function badgeTitle(badge: Badge, state: State): string {
+  const max = state.max_parallel != null ? ` · max ${state.max_parallel}` : '';
+  return `∥ for each ${badge.call}${max}`;
+}
+
+/** A chip of an input or of an output: its text, its classes and its tooltip. */
+interface Chip {
+  text: string;
+  className: string;
+  title: string;
+}
+
+function inputChip(input: Input): Chip {
+  const from = `input ${input.name} from ${input.from}`;
+  return input.cond
+    ? { text: `${input.name}?`, className: 'chip input cond', title: `${from}\nwaits for ${input.cond}` }
+    : { text: input.name, className: 'chip input', title: from };
+}
+
+function outputChip(output: Output): Chip {
+  const what = output.kind === 'file' ? `file ${output.path ?? ''}` : (output.type ?? 'value');
+  return { text: output.name, className: 'chip output', title: `output ${output.name}: ${what}` };
+}
+
+/** The chips of the inputs of a state, then of its outputs. */
+function stateChips(state: State): Chip[] {
+  return [...(state.inputs ?? []).map(inputChip), ...(state.outputs ?? []).map(outputChip)];
+}
+
+/** The height of a chip, the space between two chips, the padding around its text and a generous 9 px char width. */
+const CHIP_HEIGHT = 12;
+const CHIP_GAP = 4;
+const CHIP_PADDING = 4;
+const CHIP_CHAR_WIDTH = 5.4;
+
+function chipWidth(text: string): number {
+  return text.length * CHIP_CHAR_WIDTH + 2 * CHIP_PADDING;
+}
+
+/**
+ * The chips that fit in `width` px, in order, then a chip `+<n>` whose tooltip lists the n chips left out, so that no
+ * chip goes past the border of the state; none when not even this chip fits.
+ */
+function fitChips(chips: Chip[], width: number): Chip[] {
+  const total = chips.reduce((sum, chip) => sum + chipWidth(chip.text) + CHIP_GAP, 0);
+  if (total - CHIP_GAP <= width) return chips;
+  const shown: Chip[] = [];
+  let used = 0;
+  for (const [index, chip] of chips.entries()) {
+    const more = `+${chips.length - index - 1}`;
+    if (used + chipWidth(chip.text) + CHIP_GAP + chipWidth(more) > width) break;
+    shown.push(chip);
+    used += chipWidth(chip.text) + CHIP_GAP;
+  }
+  const rest = chips.slice(shown.length);
+  if (shown.length === 0 && chipWidth(`+${rest.length}`) > width) return [];
+  return [...shown, { text: `+${rest.length}`, className: 'chip more', title: rest.map((chip) => chip.title).join('\n') }];
+}
+
+/** A row of chips from (x, y), at most `width` px wide, each with its tooltip. */
+function Chips({ chips, x, y, width }: { chips: Chip[]; x: number; y: number; width: number }) {
+  let left = x;
+  return (
+    <>
+      {fitChips(chips, width).map((chip, index) => {
+        const chipX = left;
+        left += chipWidth(chip.text) + CHIP_GAP;
+        return (
+          <g key={index} className={chip.className} transform={`translate(${chipX},${y})`}>
+            <title>{chip.title}</title>
+            <rect width={chipWidth(chip.text)} height={CHIP_HEIGHT} rx={3} />
+            <text x={CHIP_PADDING} y={CHIP_HEIGHT - 3}>
+              {chip.text}
+            </text>
+          </g>
+        );
+      })}
+    </>
   );
 }
 
@@ -175,18 +268,28 @@ function InitialStep({ state, context }: { state: State; context: GraphContext }
 const TEXT_LEFT = 14;
 const TEXT_RIGHT = 8;
 
-/** The baselines of the name, the subtitle and the badge: a collapsed state needs a third line for its badge. */
+/**
+ * The baselines of the name, the subtitle and the badge: a collapsed state needs a third line for its badge, and a state
+ * with inputs or outputs for its chips.
+ */
 const NODE_LINES = { name: 23, sub: 41 };
+const CHIP_LINES = { name: 18, sub: 32 };
 const COLLAPSED_LINES = { name: 20, sub: 35, badge: 48 };
+/** The top of the row of chips, and the x where it starts right of the badge of a collapsed state. */
+const CHIP_TOP = 37;
+const COLLAPSED_CHIP_LEFT = 84;
 
 /**
  * A 150×54 node: the name, then the subtitle cut to fit, with both whole in its tooltip. A collapsed state with
- * children also shows the badge of its inner states on a third line and the ▸ toggle.
+ * children also shows the badge of its inner states on a third line and the ▸ toggle. The chips of its inputs and
+ * outputs go on the last line, right of this badge if any.
  */
 function Node({ state, context }: { state: State; context: GraphContext }) {
   const kind = KINDS[state.kind];
   const collapsed = state.children.length > 0;
-  const lines = collapsed ? COLLAPSED_LINES : NODE_LINES;
+  const chips = stateChips(state);
+  const chipLeft = collapsed ? COLLAPSED_CHIP_LEFT : TEXT_LEFT;
+  const lines = collapsed ? COLLAPSED_LINES : chips.length > 0 ? CHIP_LINES : NODE_LINES;
   const badge = foreachBadge(state);
   const full = subtitle(state, context);
   const sub = nodeSubtitle(state, badge, context);
@@ -198,7 +301,7 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
       {...stateHandlers(state, context)}
       onDoubleClick={() => state.subworkflow && context.onOpen(state.subworkflow)}
     >
-      <title>{badge ? `${state.name}\n${full}\n∥ for each ${badge.call}` : `${state.name}\n${full}`}</title>
+      <title>{badge ? `${state.name}\n${full}\n${badgeTitle(badge, state)}` : `${state.name}\n${full}`}</title>
       {badge && <StackBehind className="card" width={NW} height={NH} rx={10} />}
       <rect className="body" width={NW} height={NH} rx={10} />
       {state.kind === 'final' && (
@@ -221,16 +324,35 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
           </text>
         </>
       )}
-      {badge && <ForEachBadge badge={badge} color={kind.color} />}
+      {chips.length > 0 && <Chips chips={chips} x={chipLeft} y={CHIP_TOP} width={NW - chipLeft - TEXT_RIGHT} />}
+      {badge && <ForEachBadge badge={badge} color={kind.color} maxParallel={state.max_parallel} />}
     </g>
   );
 }
 
-/** A state with children, expanded: a frame of the color of its kind, a header, and its child level inside. */
+/** Generous widths of a character of the 13 px name and of the 11 px subtitle of a box header, and where they start. */
+const HEADER_CHAR_WIDTH = 8.2;
+const HEADER_SUB_CHAR_WIDTH = 6.4;
+const HEADER_TEXT_LEFT = 26;
+const HEADER_SUB_GAP = 8;
+
+/** The x where the chips of a box header start: after its icon, its name and its subtitle. */
+function headerChipLeft(name: string, sub: string): number {
+  const text = (name.length + 2) * HEADER_CHAR_WIDTH + HEADER_SUB_GAP + sub.length * HEADER_SUB_CHAR_WIDTH;
+  return HEADER_TEXT_LEFT + text + 2 * CHIP_GAP;
+}
+
+/**
+ * A state with children, expanded: a frame of the color of its kind, a header with the chips of its inputs and outputs
+ * after its name, and its child level inside.
+ */
 function Box({ state, context }: { state: State; context: GraphContext }) {
   const kind = KINDS[state.kind];
   const { width, height } = stateSize(state);
   const badge = foreachBadge(state);
+  const chips = stateChips(state);
+  const sub = subtitle(state, context);
+  const chipLeft = headerChipLeft(shortName(state.name), sub);
   return (
     <g className={stateClass(badge ? 'box stacked' : 'box', state, context)} data-id={state.id} transform={translate(state)}>
       {badge && (
@@ -245,14 +367,17 @@ function Box({ state, context }: { state: State; context: GraphContext }) {
         <text className="toggle" x={10} y={22} fill="#9aa2b4" cursor="pointer" onClick={() => context.onToggle(state, true)}>
           ▾
         </text>
-        <text className="name" x={26} y={22} fill="#eef1f7" fontSize={13} fontWeight={600}>
+        <text className="name" x={HEADER_TEXT_LEFT} y={22} fill="#eef1f7" fontSize={13} fontWeight={600}>
           <tspan fill={kind.color}>{kind.icon}</tspan> {shortName(state.name)}
-          <tspan className="sub" dx={8} fill="#7d8597" fontSize={11} fontWeight={400}>
-            {subtitle(state, context)}
+          <tspan className="sub" dx={HEADER_SUB_GAP} fill="#7d8597" fontSize={11} fontWeight={400}>
+            {sub}
           </tspan>
         </text>
+        {chips.length > 0 && (
+          <Chips chips={chips} x={chipLeft} y={(BOX_HEADER - CHIP_HEIGHT) / 2} width={width - chipLeft - 10} />
+        )}
       </g>
-      {badge && <ForEachBadge badge={badge} color={kind.color} />}
+      {badge && <ForEachBadge badge={badge} color={kind.color} maxParallel={state.max_parallel} />}
       <Level states={state.children} context={context} />
     </g>
   );

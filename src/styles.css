@@ -142,6 +142,16 @@ pre.scxml .tag { color: #7aa2ff; } pre.scxml .attr { color: #e0b45a; } pre.scxml
 .box.stacked rect.frame-under { fill: #12151c; }
 text.badge.foreach { font-weight: 600; pointer-events: none; }
 
+/* Chips of the inputs (blue) and the outputs (green) of a state; a conditional input has a dashed border and a "?". */
+.chip text { font-size: 9px; font-weight: 600; }
+.chip.input rect { fill: #1f2847; stroke: #7aa2ff; stroke-width: 1; }
+.chip.input text { fill: #b9ccff; }
+.chip.input.cond rect { stroke-dasharray: 3 2; }
+.chip.output rect { fill: #173024; stroke: #6cc28b; stroke-width: 1; }
+.chip.output text { fill: #a8e2bb; }
+.chip.more rect { fill: #252b3c; stroke: #56607a; stroke-width: 1; }
+.chip.more text { fill: #d7dbe4; }
+
 /* Banners: the tool errors of the sidebar, the graph and the panel. */
 .side .banner { margin: 0 8px 8px; font-size: 12px; }
 /* Out of the scrolling graph, so that it stays in view whatever the scroll. */
