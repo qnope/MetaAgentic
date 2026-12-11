@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from conditions import ConditionError, evaluate, parse  # noqa: E402
+from conditions import ITEM, ConditionError, RunData, evaluate, parse  # noqa: E402
 
 
 class Tool:
@@ -112,6 +112,66 @@ class WrongFormTest(unittest.TestCase):
 
     def test_a_known_function_is_accepted(self):
         self.assertEqual(evaluate('tdd_progress("x") == 0', Tool(0), functions=["tdd_progress"]), (True, 0))
+
+
+class BuiltinConditionTest(unittest.TestCase):
+    T3 = {"id": "T3", "depends": ["T1"]}
+
+    def run_data(self, t1_status="done", outputs=None):
+        return RunData(outputs=outputs or {}, statuses={"tasks": {"T1": t1_status, "T3": "todo"}}, item=self.T3)
+
+    # B11
+    def test_parse_of_a_call_alone_gives_the_comparison_equal_true(self):
+        condition = parse("ready(item)")
+        self.assertEqual((condition.function, condition.args, condition.op, condition.value),
+                         ("ready", [ITEM], "==", True))
+
+    def test_a_call_alone_holds_like_the_call_equal_true(self):
+        self.assertEqual(evaluate("f()", Tool(True)), (True, True))
+        self.assertEqual(evaluate("f()", Tool(1)), (True, 1))
+        self.assertEqual(evaluate("f()", Tool(False)), (False, False))
+
+    # B8, A1
+    def test_ready_item_holds_when_the_dependency_is_done_and_calls_no_tool(self):
+        tool = Tool(0)
+        self.assertEqual(evaluate("ready(item)", tool, run=self.run_data("done")), (True, True))
+        self.assertEqual(evaluate("ready(item)", tool, run=self.run_data("running")), (False, False))
+        self.assertEqual(tool.calls, [])
+
+    def test_built_ins_are_known_even_when_the_tools_are_given(self):
+        self.assertEqual(evaluate("ready(item)", Tool(0), ["tdd_progress"], run=self.run_data()), (True, True))
+        parse('output("review.verdict") == "ok"', functions=["tdd_progress"])
+
+    # B9, A2
+    def test_output_compares_the_last_written_value(self):
+        run = self.run_data(outputs={"review.verdict": "ok"})
+        self.assertEqual(evaluate('output("review.verdict") == "ok"', Tool(0), run=run), (True, "ok"))
+        self.assertEqual(evaluate('output("review.remarks") == None', Tool(0), run=run), (True, None))
+
+    # B10, A2
+    def test_items_compares_the_number_of_items_with_the_status(self):
+        self.assertEqual(evaluate('items("tasks", "failed") > 0', Tool(0), run=self.run_data()), (False, 0))
+        self.assertEqual(evaluate('items("tasks", "failed") > 0', Tool(0), run=self.run_data("failed")), (True, 1))
+
+    def test_an_error_of_a_built_in_is_a_condition_error(self):
+        with self.assertRaises(ConditionError) as error:
+            evaluate('items("tasks", "finished") > 0', Tool(0), run=self.run_data())
+        self.assertIn("finished", str(error.exception))
+
+    def test_a_built_in_with_no_run_data_is_an_error(self):
+        with self.assertRaises(ConditionError):
+            evaluate("ready(item)", Tool(0))
+
+    def test_a_tool_condition_keeps_calling_the_tool_when_run_data_is_given(self):
+        tool = Tool(0)
+        self.assertEqual(evaluate('tdd_progress("count --not-done") == 0', tool, ["tdd_progress"],
+                                  run=self.run_data()), (True, 0))
+        self.assertEqual(tool.calls, [("tdd_progress", ["count --not-done"])])
+
+    def test_item_is_given_to_a_tool_as_the_current_item(self):
+        tool = Tool(True)
+        self.assertEqual(evaluate("f(item)", tool, run=self.run_data()), (True, True))
+        self.assertEqual(tool.calls, [("f", [self.T3])])
 
 
 if __name__ == "__main__":
