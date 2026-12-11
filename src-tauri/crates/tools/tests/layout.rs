@@ -32,11 +32,7 @@ impl Dataset {
         dataset.add("agent", "Developer", None);
         dataset.add("human", "Reviewer", None);
         dataset.add("agent", "Write test", Some("developer"));
-        dataset.add(
-            "tool",
-            "Write code with a very long name",
-            Some("developer"),
-        );
+        dataset.add("box", "Write code with a very long name", Some("developer"));
         dataset.add("agent", "Red", Some("write-test"));
         dataset.call(
             "update_transition",

@@ -214,7 +214,7 @@ fn each_tool_runs_with_the_arguments_named_as_the_ui_sends_them() {
         &call(
             &store,
             "add_state",
-            &with(json!({"kind": "tool", "name": "Code"})),
+            &with(json!({"kind": "box", "name": "Code"})),
         )
         .unwrap(),
     );
@@ -571,4 +571,14 @@ fn the_schema_of_update_state_has_no_temperature() {
     let schema = schema_of("update_state");
     assert!(schema["properties"].get("temperature").is_none());
     assert!(!schema.to_string().contains("temperature"));
+}
+
+#[test]
+fn the_model_and_effort_settings_of_a_workflow_are_described_for_agent_states_only() {
+    let properties = &schema_of("update_workflow_settings")["properties"];
+    for property in ["default_model", "default_effort"] {
+        let description = properties[property]["description"].as_str().unwrap();
+        assert!(description.contains("agent state"), "{description}");
+        assert!(!description.contains("tool"), "{description}");
+    }
 }

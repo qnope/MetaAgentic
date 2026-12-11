@@ -26,7 +26,7 @@ fn kind_label(kind: StateKind) -> &'static str {
     match kind {
         StateKind::Initial => "Initial",
         StateKind::Agent => "Agent",
-        StateKind::Tool => "Tool",
+        StateKind::Box => "Box",
         StateKind::Human => "Human validation",
         StateKind::Subworkflow => "Sub-workflow",
         StateKind::Final => "Final",
@@ -34,7 +34,7 @@ fn kind_label(kind: StateKind) -> &'static str {
 }
 
 pub(crate) fn can_contain(kind: StateKind) -> bool {
-    matches!(kind, StateKind::Agent | StateKind::Tool | StateKind::Human)
+    matches!(kind, StateKind::Agent | StateKind::Box | StateKind::Human)
 }
 
 /// The error of a state of this kind that would hold a level.

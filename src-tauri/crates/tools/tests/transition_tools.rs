@@ -468,7 +468,7 @@ fn update_transition_of_the_initial_step_of_a_box_places_it_left_of_its_new_firs
     let write_test = fixture.added(StateKind::Agent, "Write test", Some(&developer));
     fixture.added(StateKind::Agent, "Red", Some(&write_test));
     let write_code = fixture.added(StateKind::Agent, "Write code", Some(&developer));
-    fixture.added(StateKind::Tool, "Run tests", Some(&developer));
+    fixture.added(StateKind::Box, "Run tests", Some(&developer));
     let box_initial = find(&fixture.on_disk().states, &developer)
         .unwrap()
         .children[0]
