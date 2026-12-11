@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { State, StateKind, Workflow } from '../../types';
@@ -29,10 +29,11 @@ function state(id: string, kind: StateKind, extra: Partial<State> = {}): State {
 const inner = [state('in', 'initial'), state('dev', 'agent'), state('done', 'final')];
 
 const run = vi.fn<PanelTools['run']>();
+let errors: Record<string, string> = {};
 const tools: PanelTools = {
   run,
-  error: () => '',
-  invalid: () => false,
+  error: (field) => errors[field] ?? '',
+  invalid: (field) => Boolean(errors[field]),
   setError: () => {},
   clearError: () => {},
 };
@@ -63,6 +64,7 @@ const subworkflow = (extra: Partial<State> = {}) =>
   state('tasks', 'subworkflow', { subworkflow: { workspace: 'dev', workflow: 'dev-review-task' }, ...extra });
 
 beforeEach(() => {
+  errors = {};
   run.mockReset();
   run.mockResolvedValue(true);
 });
@@ -113,5 +115,76 @@ describe('StateSettings of a "for each" sub-workflow state or box (B21)', () => 
     show(state('one', kind));
 
     expect(screen.queryByLabelText('One git worktree per run')).toBeNull();
+  });
+});
+
+describe('StateSettings of inputs, outputs, max parallel and result (B29)', () => {
+  it('shows the section "Inputs and outputs" of the selected state', () => {
+    show(state('planify', 'agent', { outputs: [{ name: 'tasks', kind: 'value', type: 'list' }] }));
+
+    const section = screen.getByRole('region', { name: 'Inputs and outputs' });
+    expect(within(section).getByLabelText('Name of the output tasks')).toHaveValue('tasks');
+  });
+
+  it('A1: "Max in parallel" set to 4 calls update_state with max_parallel 4', async () => {
+    show(subworkflow({ foreach: 'input("tasks")' }));
+    const field = screen.getByLabelText('Max in parallel');
+    expect(field).toHaveValue(null);
+
+    await userEvent.type(field, '4{Enter}');
+
+    expect(run).toHaveBeenLastCalledWith('max_parallel', 'update_state', { state: 'tasks', max_parallel: 4 });
+  });
+
+  it('"Max in parallel" left empty saves null', async () => {
+    show(subworkflow({ foreach: 'input("tasks")', max_parallel: 4 }));
+    const field = screen.getByLabelText('Max in parallel');
+    expect(field).toHaveValue(4);
+
+    await userEvent.clear(field);
+    await userEvent.tab();
+
+    expect(run).toHaveBeenLastCalledWith('max_parallel', 'update_state', { state: 'tasks', max_parallel: null });
+  });
+
+  it('A2: "Max in parallel" is disabled for a state with no foreach', () => {
+    show(subworkflow());
+
+    expect(screen.getByLabelText('Max in parallel')).toBeDisabled();
+  });
+
+  it('A2: picking "failed" in "Result" of a Final step calls update_state with result failed', async () => {
+    show(state('stop', 'final'));
+    const result = screen.getByLabelText('Result');
+    expect(result).toHaveValue('done');
+
+    await userEvent.selectOptions(result, 'failed');
+
+    expect(run).toHaveBeenLastCalledWith('result', 'update_state', { state: 'stop', result: 'failed' });
+  });
+
+  it('picking "done" in "Result" of a failed Final step calls update_state with result done', async () => {
+    show(state('stop', 'final', { result: 'failed' }));
+
+    await userEvent.selectOptions(screen.getByLabelText('Result'), 'done');
+
+    expect(run).toHaveBeenLastCalledWith('result', 'update_state', { state: 'stop', result: 'done' });
+  });
+
+  it.each<StateKind>(['agent', 'tool', 'human', 'subworkflow'])('shows no "Result" for a %s state', (kind) => {
+    show(state('one', kind));
+
+    expect(screen.queryByLabelText('Result')).toBeNull();
+  });
+
+  it.each([
+    ['max_parallel', subworkflow({ foreach: 'input("tasks")' }), 'Max in parallel'],
+    ['result', state('stop', 'final'), 'Result'],
+  ] as const)('shows the error of update_state on the field %s', (field, selected, label) => {
+    errors = { [field]: `bad ${field}` };
+    show(selected);
+
+    expect(screen.getByLabelText(label)).toHaveClass('bad');
+    expect(screen.getByText(`bad ${field}`)).toBeInTheDocument();
   });
 });

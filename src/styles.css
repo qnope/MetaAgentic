@@ -180,3 +180,11 @@ input.rename:focus { outline: none; }
 .install .grid { grid-template-columns: 150px 1fr; }
 ul.installed { margin: 10px 0 0; padding-left: 18px; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: #8fd19e; }
 ul.install-warnings { margin: 8px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: #e5c07b; }
+
+/* The section "Inputs and outputs" of the settings of a state. */
+.io { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 10px; }
+.io-group { display: flex; flex-direction: column; gap: 4px; }
+.io-head { color: #8a92a5; font-size: 12px; }
+.io-row input[type=text], .io-row select { width: auto; flex: 1; min-width: 0; }
+.io-row .btn { flex: none; }
+.io-row button.x { background: none; border: 0; font: inherit; }

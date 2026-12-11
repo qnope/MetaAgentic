@@ -1,14 +1,16 @@
 // The settings of a selected state other than an Initial step: name, kind, parent, the model fields of
 // agent and tool states (with their effort and allowed tools), the "For each" call of an agent state, a sub-workflow state
 // or a box, with "One git worktree per run" for the last two, the workflow of a sub-workflow state, the outgoing
-// transitions and "Delete state".
+// transitions and "Delete state". Also its inputs and outputs, the "Max in parallel" of a "for each" and the "Result" of a
+// Final step.
 import { useState } from 'react';
 import { KINDS } from '../../kinds';
 import { parentOf, siblingsOf } from '../../tree';
-import type { Selection, State, StateKind, Workflow } from '../../types';
+import type { FinalResult, Selection, State, StateKind, Workflow } from '../../types';
 import { EffortSelect } from '../EffortSelect';
 import { ButtonError, Field, ModelInput, SavedInput } from '../ModelInput';
 import { RichText } from '../RichText';
+import { IoSettings } from './IoSettings';
 import type { PanelTools, WorkspaceChoice } from './SettingsTab';
 import { ToolChecklist } from './ToolChecklist';
 
@@ -25,6 +27,9 @@ interface StateSettingsProps {
 
 /** The kinds a state can be given: a level has exactly one Initial step, so not `initial`. */
 const KIND_CHOICES: StateKind[] = ['agent', 'tool', 'human', 'subworkflow', 'final'];
+
+/** The results a Final step can give its run. */
+const RESULTS: FinalResult[] = ['done', 'failed'];
 
 /** The kinds of state that can contain states. */
 const CONTAINER_KINDS: StateKind[] = ['agent', 'tool', 'human'];
@@ -182,6 +187,29 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
         </>
       )}
 
+      {(state.kind === 'agent' || runsChildren) && (
+        <>
+          <label htmlFor="f-max-parallel">Max in parallel</label>
+          <Field error={tools.error('max_parallel')}>
+            <SavedInput
+              id="f-max-parallel"
+              type="number"
+              min={1}
+              placeholder="no limit"
+              value={state.max_parallel == null ? '' : String(state.max_parallel)}
+              disabled={!state.foreach}
+              onSave={(text) =>
+                text === ''
+                  ? update('max_parallel', null)
+                  : saveNumber('max_parallel', text, (limit) => Number.isInteger(limit) && limit >= 1)
+              }
+              invalid={invalid('max_parallel')}
+              onRestore={() => tools.clearError('max_parallel')}
+            />
+          </Field>
+        </>
+      )}
+
       {runsChildren && (
         <>
           <label htmlFor="f-worktree">One git worktree per run</label>
@@ -211,6 +239,29 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
           </Field>
         </>
       )}
+
+      {state.kind === 'final' && (
+        <>
+          <label htmlFor="f-result">Result</label>
+          <Field error={tools.error('result')}>
+            <select
+              id="f-result"
+              className={badClass('result')}
+              value={state.result ?? 'done'}
+              onChange={(event) => update('result', event.target.value)}
+            >
+              {RESULTS.map((result) => (
+                <option key={result} value={result}>
+                  {result}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </>
+      )}
+
+      <label>Inputs and outputs</label>
+      <IoSettings workflow={workflow} state={state} tools={tools} />
 
       {state.kind !== 'final' && (
         <>
