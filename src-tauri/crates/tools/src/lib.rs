@@ -3,6 +3,7 @@
 //! or the error message shown to the user.
 
 pub mod dependencies;
+pub mod io_tools;
 mod layout;
 pub mod levels;
 pub mod position_tools;

@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::effort::Effort;
+use crate::io::{Input, Output, StepResult, WorkflowOutput};
 
 /// A folder of workflows. Its id is the name of its folder; its name is free text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,6 +25,9 @@ pub struct Workflow {
     pub states: Vec<State>,
     /// The chat with the assistant that edits this workflow.
     pub messages: Vec<Message>,
+    /// The outputs exposed to the workflows that run this one as a sub-workflow. Absent in older files.
+    #[serde(default)]
+    pub outputs: Vec<WorkflowOutput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -88,6 +92,18 @@ pub struct State {
     /// For a state with a `foreach`: each child run works in its own git worktree. Absent in older files.
     #[serde(default)]
     pub worktree: bool,
+    /// The outputs of other states that this state consumes. Absent in older files.
+    #[serde(default)]
+    pub inputs: Vec<Input>,
+    /// What this state produces. Absent in older files.
+    #[serde(default)]
+    pub outputs: Vec<Output>,
+    /// For a state with a `foreach`: the most child runs open at once; none for no limit. Absent in older files.
+    #[serde(default)]
+    pub max_parallel: Option<u32>,
+    /// For a Final step: how the run that reaches it ends; `done` in older files.
+    #[serde(default)]
+    pub result: StepResult,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

@@ -1,7 +1,7 @@
 //! The registry of the tools: one definition (name, description, JSON schema of the arguments) per tool, sent
 //! to the LLM, and the call of a tool by its name with JSON arguments, used by the agent and the Tauri app.
 
-use model::Store;
+use model::{Store, ValueType};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -16,8 +16,8 @@ use crate::transition_tools::{
     TransitionChanges, add_transition, delete_transition, update_transition,
 };
 use crate::workflow_tools::{
-    SettingsChanges, create_workflow, delete_workflow, get_workflow, rename_workflow,
-    update_workflow_settings,
+    SettingsChanges, WorkflowChanges, create_workflow, delete_workflow, get_workflow,
+    rename_workflow, update_workflow, update_workflow_settings,
 };
 use crate::workspace_tools::{
     create_workspace, delete_workspace, list_workspaces, rename_workspace,
@@ -134,6 +134,14 @@ struct SettingsArgs {
     workflow: String,
     #[serde(flatten)]
     changes: SettingsChanges,
+}
+
+#[derive(Deserialize)]
+struct WorkflowChangesArgs {
+    workspace: String,
+    workflow: String,
+    #[serde(flatten)]
+    changes: WorkflowChanges,
 }
 
 #[derive(Deserialize)]
@@ -315,6 +323,62 @@ fn update_workflow_settings_schema() -> Value {
     )
 }
 
+/// An output of another state, named `<state id>.<output name>`.
+const FROM: &str = "The output read, as <state id>.<output name>: an output of a state of the workflow, or of the sub-workflow of a sub-workflow state, such as planify.tasks.";
+
+fn update_workflow_schema() -> Value {
+    object(
+        in_workflow(json!({
+            "outputs": {
+                "type": "array",
+                "description": "The outputs that the workflow exposes to the workflows that run it as a sub-workflow; replaces them all. Each comes from an output of a state of the workflow.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": text("The name of the output, unique in the workflow."),
+                        "from": text(FROM),
+                    },
+                    "required": ["name", "from"],
+                },
+            },
+        })),
+        &["workspace", "workflow"],
+    )
+}
+
+fn inputs() -> Value {
+    json!({
+        "type": "array",
+        "description": "The outputs of other states that the state consumes; replaces them all. The state does not start while the condition of an input is false.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": text("The name of the input, unique in the state."),
+                "from": text(FROM),
+                "cond": text("The condition under which the state may start, empty for none, such as ready(item) (the dependencies of the item are done), output(\"review.verdict\") == \"ok\" or items(\"tasks\", \"failed\") > 0."),
+            },
+            "required": ["name", "from"],
+        },
+    })
+}
+
+fn outputs() -> Value {
+    json!({
+        "type": "array",
+        "description": "What the state produces; replaces them all: a value written with run_output, or a file at a path.",
+        "items": {
+            "type": "object",
+            "properties": {
+                "name": text("The name of the output, unique in the state."),
+                "kind": {"type": "string", "enum": ["value", "file"], "description": "A value written with run_output, or a file."},
+                "type": {"type": "string", "enum": ValueType::NAMES, "description": "The type of a value output; text when missing. A list holds items with an id and the ids they depend on."},
+                "path": text("The path of a file output, required for one: ~ is the home folder, {run} the run name, {item} the item id; a relative path is relative to the working folder of the run."),
+            },
+            "required": ["name", "kind"],
+        },
+    })
+}
+
 fn add_state_schema() -> Value {
     object(
         in_workflow(json!({
@@ -349,7 +413,19 @@ fn update_state_schema() -> Value {
             "prompt": text("The system prompt of the state."),
             "foreach": {
                 "type": ["string", "null"],
-                "description": "For an agent state, a sub-workflow state or a box (a state with children) only: the call function(arguments) of a Python tool of the workflow, such as tasks(\"ready\"), whose items each open a branch of an agent state, or a child run of the sub-workflow or of the level inside the box; the arguments are Python literals. null removes it, with its worktree flag.",
+                "description": "For an agent state, a sub-workflow state or a box (a state with children) only: the call function(arguments) of a Python tool of the workflow, such as tasks(\"ready\"), whose items each open a branch of an agent state, or a child run of the sub-workflow or of the level inside the box; the arguments are Python literals. For a sub-workflow state or a box, input(\"name\") instead loops over the items of its input of type list: the server opens the ready items, at most max_parallel at a time. null removes it, with its worktree flag and its max_parallel.",
+            },
+            "inputs": inputs(),
+            "outputs": outputs(),
+            "max_parallel": {
+                "type": ["integer", "null"],
+                "minimum": 1,
+                "description": "For a state with a foreach only: the most child runs open at once; null for no limit.",
+            },
+            "result": {
+                "type": "string",
+                "enum": ["done", "failed"],
+                "description": "For a Final step only: whether the run that reaches it is done or failed.",
             },
             "worktree": {
                 "type": "boolean",
@@ -533,6 +609,16 @@ const TOOLS: &[Tool] = &[
         run: |store, args| {
             let args: SettingsArgs = parse("update_workflow_settings", args)?;
             update_workflow_settings(store, &args.workspace, &args.workflow, &args.changes)
+        },
+    },
+    Tool {
+        name: "update_workflow",
+        description: "Changes the outputs of a workflow, exposed to the workflows that run it as a sub-workflow; a missing field keeps its value.",
+        schema: update_workflow_schema,
+        run: |store, args| {
+            reject_unknown_fields("update_workflow", args, &update_workflow_schema())?;
+            let args: WorkflowChangesArgs = parse("update_workflow", args)?;
+            update_workflow(store, &args.workspace, &args.workflow, &args.changes)
         },
     },
     Tool {
