@@ -34,7 +34,10 @@
       "children": [],
       "collapsed": false,
       "foreach": null,
-      "worktree": false
+      "worktree": false,
+      "inputs": [],
+      "outputs": [],
+      "max_parallel": null
     },
     {
       "id": "planify",
@@ -50,10 +53,10 @@
       "tools": [
         "Read",
         "Bash",
-        "tasks"
+        "run_output"
       ],
       "max_turns": null,
-      "prompt": "You are the planner of a feature.\n1. Read the spec of the feature that the user gives you, and the code of the project that it changes.\n2. Split the spec into small tasks, each of them one part of the code with its own tests. Give each task an id (T1, T2...), a short title, a description of what to change and the acceptance criteria that its tests must check.\n3. Record each task, a task before the tasks that depend on it: `tasks(\"create T1 --title '<title>' --description '<what to change>' --criterion '<criterion>' --criterion '<criterion>'\")`, with `--depends <id>` for each task whose code it needs. Keep the dependencies few: every ready task is developed at the same time as the others, each in its own git worktree.\n4. Check the plan with `tasks(\"list\")`.\nEnd by reporting the ids of the planned tasks, in creation order.",
+      "prompt": "You are the planner of a feature.\n1. Read the spec of the feature that the user gives you, and the code of the project that it changes.\n2. Split the spec into small tasks, each of them one part of the code with its own tests. Give each task an id (T1, T2...), a short title, a description of what to change, the acceptance criteria that its tests must check, and the ids of the tasks whose code it needs.\n3. Write the plan as your output `tasks` with `run_output(run, \"tasks\", [...])`: a list of tasks `{\"id\": \"T1\", \"title\": \"...\", \"description\": \"...\", \"criteria\": [\"...\"], \"depends\": [\"<id>\", ...]}`, a task before the tasks that depend on it. The server refuses a list with a missing or repeated id, a dependency that is not a task of the list, or a cycle: fix the plan and write it again. Keep the dependencies few: up to 4 ready tasks are developed at the same time, each in its own git worktree.\nEnd by reporting the event `planned` with the ids of the planned tasks, in list order.",
       "subworkflow": null,
       "transitions": [
         {
@@ -65,7 +68,16 @@
       "children": [],
       "collapsed": false,
       "foreach": null,
-      "worktree": false
+      "worktree": false,
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "tasks",
+          "kind": "value",
+          "type": "list"
+        }
+      ],
+      "max_parallel": null
     },
     {
       "id": "tasks",
@@ -79,12 +91,11 @@
       "temperature": null,
       "effort": null,
       "tools": [
-        "tasks",
         "run_status",
         "run_next"
       ],
       "max_turns": null,
-      "prompt": "For each ready task (`tasks(\"ready\")`), one child run of the sub-workflow dev-review-task runs at the same time as the others, named `<run>/<task id>`, in its own git worktree on the branch `<run>/<task id>`. A child run ends by itself at its Final step, once Dev merged its branch and set the task done: the tasks that depended on it then open at once. When every child run is finished, call `run_next`: the run finishes when every task is done (`tasks(\"count --not-done\") == 0`), and finishes as well, with the tasks left undone, when no task can go on (a task blocked, or a child run cancelled).",
+      "prompt": "The server runs the tasks of your input `tasks` (the output `tasks` of Planify) by itself: for each ready task (a task whose `depends` are all done), it opens one child run of the sub-workflow dev-review-task, named `<run>/<task id>`, in its own git worktree on the branch `<run>/<task id>`, at most 4 at a time, in the order of the list. Each child run reads its task with `run_input(child run, \"item\")`. A child run that reaches its Final step sets its task done, and the server then opens the tasks that depended on it; a child run cancelled sets its task failed, and the tasks behind it never open.\nFollow the progress with `run_status(run)`: its `items` give each task with its status and its child run. The output `report` of this state holds the report of each finished child run, by task id.\nWhen no child run is open and no task can open, call `run_next`: the run ends at Done when no task failed (`items(\"tasks\", \"failed\") == 0`), and at Failed otherwise.",
       "subworkflow": {
         "workspace": "examples",
         "workflow": "dev-review-task"
@@ -93,18 +104,27 @@
         {
           "event": "done",
           "target": "done",
-          "cond": "tasks(\"count --not-done\") == 0"
+          "cond": "items(\"tasks\", \"failed\") == 0"
         },
         {
-          "event": "stuck",
-          "target": "done",
-          "cond": "tasks(\"count --not-done\") > 0"
+          "event": "failed",
+          "target": "failed",
+          "cond": "items(\"tasks\", \"failed\") > 0"
         }
       ],
       "children": [],
       "collapsed": false,
-      "foreach": "tasks(\"ready\")",
-      "worktree": true
+      "foreach": "input(\"tasks\")",
+      "worktree": true,
+      "inputs": [
+        {
+          "name": "tasks",
+          "from": "planify.tasks",
+          "cond": "ready(item)"
+        }
+      ],
+      "outputs": [],
+      "max_parallel": 4
     },
     {
       "id": "done",
@@ -125,8 +145,38 @@
       "children": [],
       "collapsed": false,
       "foreach": null,
-      "worktree": false
+      "worktree": false,
+      "inputs": [],
+      "outputs": [],
+      "max_parallel": null,
+      "result": "done"
+    },
+    {
+      "id": "failed",
+      "name": "Failed",
+      "kind": "final",
+      "position": {
+        "x": 440,
+        "y": 440
+      },
+      "model": null,
+      "temperature": null,
+      "effort": null,
+      "tools": [],
+      "max_turns": null,
+      "prompt": "",
+      "subworkflow": null,
+      "transitions": [],
+      "children": [],
+      "collapsed": false,
+      "foreach": null,
+      "worktree": false,
+      "inputs": [],
+      "outputs": [],
+      "max_parallel": null,
+      "result": "failed"
     }
   ],
-  "messages": []
+  "messages": [],
+  "outputs": []
 }
