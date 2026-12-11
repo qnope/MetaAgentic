@@ -217,4 +217,30 @@ describe('autoLayout', () => {
 
     expect(positions.map((p) => p.state).sort()).toEqual(['box', 'in-initial', 'initial', 'x']);
   });
+
+  it('lays out near the top a workflow whose states are not connected, with a short Initial → End arrow (the "Rename test" of the real test)', async () => {
+    const level = [
+      state('initial', 'initial', [['', 'end']]),
+      state('end', 'final'),
+      state('writer', 'agent'),
+      state('planner', 'agent'),
+    ];
+    const view = { width: 800, height: 408 };
+
+    const laidOut = await autoLayout(level);
+
+    expect(stateRect(laidOut.find((s) => s.id === 'initial')!).y).toBeLessThanOrEqual(40);
+    for (const s of laidOut) {
+      const rect = stateRect(s);
+      expect(rect.y, s.id).toBeGreaterThanOrEqual(0);
+      expect(bottom(rect), s.id).toBeLessThanOrEqual(view.height);
+      expect(rect.x + rect.width, s.id).toBeLessThanOrEqual(view.width);
+    }
+    for (const { from, bounds } of levelEdges(laidOut)) {
+      expect(bounds.x, from).toBeGreaterThanOrEqual(0);
+      expect(bounds.y, from).toBeGreaterThanOrEqual(0);
+      expect(bounds.x + bounds.width, from).toBeLessThanOrEqual(view.width);
+      expect(bottom(bounds), from).toBeLessThanOrEqual(view.height);
+    }
+  });
 });

@@ -280,6 +280,12 @@ function isDraggedEdge(edge: Edge, { grip }: GraphContext): boolean {
   return grip?.from === edge.from && grip.idx === edge.idx;
 }
 
+/** "1 state" or "<n> states": the inner states of a collapsed box. */
+function innerLabel(state: State): string {
+  const count = innerCount(state);
+  return `${count} ${count === 1 ? 'state' : 'states'}`;
+}
+
 /** The line of an arrow, drawn under the states of its level. */
 function Arrow({ edge, context }: { edge: Edge; context: GraphContext }) {
   if (isDraggedEdge(edge, context)) return null;
@@ -378,7 +384,7 @@ function Node({ state, context }: { state: State; context: GraphContext }) {
       {collapsed && (
         <>
           <text className="badge" x={TEXT_LEFT} y={COLLAPSED_LINES.badge} fill={kind.color} fontSize={10}>
-            ▣ {innerCount(state)} states
+            ▣ {innerLabel(state)}
           </text>
           <Toggle state={state} collapses={false} x={NW - 18} context={context} />
         </>

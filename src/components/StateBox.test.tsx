@@ -120,3 +120,26 @@ describe('StateBox label of a box (B13)', () => {
     expect(container.querySelector('.node text.sub')!.textContent).toBe('Box');
   });
 });
+
+describe('StateBox badge of a collapsed box', () => {
+  const box = (names: string[]) =>
+    state({
+      kind: 'box',
+      collapsed: true,
+      children: [
+        state({ id: 'init-2', kind: 'initial' }),
+        ...names.map((name) => state({ id: name.toLowerCase(), name })),
+        state({ id: 'end-2', kind: 'final' }),
+      ],
+    });
+
+  it('says "1 state" for one inner state, in the singular', () => {
+    const { container } = draw(box(['Inner']));
+    expect(container.querySelector('.node text.badge')!.textContent).toBe('▣ 1 state');
+  });
+
+  it('says "2 states" for two inner states', () => {
+    const { container } = draw(box(['Lint', 'Test']));
+    expect(container.querySelector('.node text.badge')!.textContent).toBe('▣ 2 states');
+  });
+});

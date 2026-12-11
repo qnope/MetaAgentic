@@ -184,8 +184,9 @@ pub fn update_state(
         .transpose()?;
 
     // A box that is collapsed or expanded changes size like one whose content changes.
-    let boxes = if changes.collapsed.is_some() {
-        Some(boxes_around(&workflow, state_id))
+    let boxes = if let Some(collapsed) = changes.collapsed {
+        let boxes = boxes_around(&workflow, state_id);
+        Some(if collapsed { boxes } else { boxes.opening() })
     } else {
         parent
             .as_deref()

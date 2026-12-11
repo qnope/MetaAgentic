@@ -213,7 +213,7 @@ describe('WorkflowGraph texts inside the node (B45, B47)', () => {
     const sub = node.querySelector('text.sub')!;
     const badge = node.querySelector('text.badge')!;
     expect(sub.textContent).toBe('claude-sonnet-5-5');
-    expect(badge.textContent).toBe('▣ 1 states');
+    expect(badge.textContent).toBe('▣ 1 state');
     const line = (text: Element) => Number(text.getAttribute('y'));
     expect(line(sub) - line(name)).toBeGreaterThanOrEqual(11);
     expect(line(badge) - line(sub)).toBeGreaterThanOrEqual(11);
