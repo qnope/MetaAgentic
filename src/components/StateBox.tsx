@@ -121,7 +121,7 @@ function inputChip(input: Input): Chip {
 }
 
 function outputChip(output: Output): Chip {
-  const what = output.kind === 'file' ? `file ${output.path ?? ''}` : (output.type ?? 'value');
+  const what = output.kind === 'value' ? (output.type ?? 'value') : `${output.kind} ${output.path ?? ''}`;
   return { text: output.name, className: 'chip output', title: `output ${output.name}: ${what}` };
 }
 

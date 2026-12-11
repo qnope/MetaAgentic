@@ -59,10 +59,10 @@ export type OutputType = (typeof OUTPUT_TYPES)[number];
 export interface Output {
   /** Unique among the outputs of its state. */
   name: string;
-  kind: 'value' | 'file';
+  kind: 'value' | 'file' | 'files';
   /** The type of a value output. */
   type?: OutputType;
-  /** The path of a file output: `~`, `{run}` and `{item}` are replaced; relative to the working folder of the run. */
+  /** The path of a file output, or of a files output (which must contain `{N}`): `~`, `{run}` and `{item}` are replaced; relative to the working folder of the run. */
   path?: string;
 }
 
