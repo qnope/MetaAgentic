@@ -181,9 +181,9 @@ fn expected_files(
 }
 
 /// The number of scripts of the server, first in `COPY`.
-const SERVER_SCRIPTS: usize = 9;
+const SERVER_SCRIPTS: usize = 10;
 
-const COPY: [&str; 11] = [
+const COPY: [&str; 12] = [
     "server.py",
     "runs.py",
     "conditions.py",
@@ -193,6 +193,7 @@ const COPY: [&str; 11] = [
     "pytools.py",
     "guard.py",
     "worktrees.py",
+    "file_series.py",
     "tdd.json",
     "tdd.py",
 ];

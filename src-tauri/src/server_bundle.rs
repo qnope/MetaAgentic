@@ -14,7 +14,7 @@ macro_rules! script {
 }
 
 /// The scripts of the server.
-const SCRIPTS: [(&str, &str); 9] = [
+const SCRIPTS: [(&str, &str); 10] = [
     script!("server.py"),
     script!("runs.py"),
     script!("conditions.py"),
@@ -24,6 +24,7 @@ const SCRIPTS: [(&str, &str); 9] = [
     script!("pytools.py"),
     script!("guard.py"),
     script!("worktrees.py"),
+    script!("file_series.py"),
 ];
 
 /// Writes the scripts of the server into `folder`, created when it does not exist, over the files already

@@ -17,10 +17,12 @@ API:
   project root).
 - `missing(declared, values, run, folder, item=None, home=None)`: the names, in declaration order, of the
   outputs of `declared` that are missing: a value output not in `values`, a file output whose file does not
-  exist.
+  exist, a `files` output with no file that matches its path (see `file_series.py`).
 """
 import json
 from pathlib import Path
+
+from file_series import read_series
 
 TYPES = ("text", "json", "list")
 
@@ -82,6 +84,8 @@ def missing(declared, values, run, folder, item=None, home=None):
 
 
 def _present(output, values, run, folder, item, home):
+    if output.get("kind") == "files":
+        return bool(read_series(output["path"], run, folder, home))
     if output.get("kind") == "file":
         return Path(expand_path(output["path"], run, folder, item, home)).exists()
     return output["name"] in values
