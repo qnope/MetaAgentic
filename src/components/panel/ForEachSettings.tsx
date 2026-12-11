@@ -4,7 +4,7 @@
 import { useEffect, useState } from 'react';
 import { callTool } from '../../api';
 import { findState } from '../../tree';
-import type { State, Workflow } from '../../types';
+import type { Output, State, Workflow } from '../../types';
 import { Field, SavedInput } from '../ModelInput';
 import type { PanelTools } from './SettingsTab';
 
@@ -28,17 +28,44 @@ function parseCall(call: string): { source: string; args: string } {
   return match ? { source: match[1], args: match[2] } : { source: call, args: '' };
 }
 
-/** The inputs of `state` whose `from` is a list output of another state, as `input("<name>")`. */
+/** True for an output that can be iterated: a list, or a series of files. */
+const isIterable = (output: Output | undefined) =>
+  output?.kind === 'files' || (output?.kind === 'value' && output.type === 'list');
+
+/** The inputs of `state` whose `from` is an iterable output of another state, as `input("<name>")`. */
 function listInputSources(workflow: Workflow, state: State): string[] {
   return (state.inputs ?? [])
     .filter((input) => {
       const dot = input.from.lastIndexOf('.');
-      const output = findState(workflow.states, input.from.slice(0, dot))?.outputs?.find(
-        ({ name }) => name === input.from.slice(dot + 1),
+      return isIterable(
+        findState(workflow.states, input.from.slice(0, dot))?.outputs?.find(({ name }) => name === input.from.slice(dot + 1)),
       );
-      return output?.kind === 'value' && output.type === 'list';
     })
     .map((input) => inputSource(input.name));
+}
+
+/** The states of `states` and of their children, in order. */
+const flatten = (states: State[]): State[] => states.flatMap((state) => [state, ...flatten(state.children)]);
+
+/** `<state id>.<output name>` of the iterable outputs of the other states that `state` has no input from yet. */
+function outputSources(workflow: Workflow, state: State): string[] {
+  const excluded = new Set(flatten([state]).map(({ id }) => id));
+  const taken = new Set((state.inputs ?? []).map(({ from }) => from));
+  return flatten(workflow.states)
+    .filter(({ id }) => !excluded.has(id))
+    .flatMap((other) =>
+      (other.outputs ?? []).filter(isIterable).map(({ name }) => `${other.id}.${name}`),
+    )
+    .filter((from) => !taken.has(from));
+}
+
+/** The name of a new input for the output `from`: the output name, then with a suffix 2, 3, ... when taken. */
+function newInputName(state: State, from: string): string {
+  const base = from.slice(from.lastIndexOf('.') + 1);
+  const names = new Set((state.inputs ?? []).map(({ name }) => name));
+  let name = base;
+  for (let n = 2; names.has(name); n++) name = `${base}${n}`;
+  return name;
 }
 
 /** The names of the Python tools of the workflow; none while they load, or when they cannot be listed. */
@@ -81,7 +108,8 @@ function ForEachFields({ workspace, workflow, state, tools, runsChildren }: ForE
 
   const checked = checkedHere ?? Boolean(state.foreach);
   const source = pickedSource ?? saved.source;
-  const sources = [...listInputSources(workflow, state), ...pythonTools];
+  const newSources = outputSources(workflow, state);
+  const sources = [...listInputSources(workflow, state), ...newSources, ...pythonTools];
   if (source !== '' && !sources.includes(source)) sources.push(source);
 
   function check(on: boolean) {
@@ -94,7 +122,14 @@ function ForEachFields({ workspace, workflow, state, tools, runsChildren }: ForE
 
   function pick(picked: string) {
     setPickedSource(picked);
-    if (picked !== '') update('foreach', isInputSource(picked) ? picked : `${picked}(${saved.args})`);
+    if (newSources.includes(picked)) {
+      const name = newInputName(state, picked);
+      void tools.run('foreach', 'update_state', {
+        state: state.id,
+        inputs: [...(state.inputs ?? []), { name, from: picked, cond: '' }],
+        foreach: inputSource(name),
+      });
+    } else if (picked !== '') update('foreach', isInputSource(picked) ? picked : `${picked}(${saved.args})`);
   }
 
   return (
@@ -123,7 +158,7 @@ function ForEachFields({ workspace, workflow, state, tools, runsChildren }: ForE
             </select>
           </Field>
 
-          {source !== '' && !isInputSource(source) && (
+          {source !== '' && !isInputSource(source) && !newSources.includes(source) && (
             <>
               <label htmlFor="f-foreach-args">Arguments</label>
               <Field error="">
