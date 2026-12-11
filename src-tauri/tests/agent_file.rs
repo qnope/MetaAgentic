@@ -2,6 +2,7 @@
 //! max turns and allowed tools that the client can express, and the warnings for what it cannot.
 
 use metaagentic_lib::agent_file::{AgentFile, Client, agent_file};
+use metaagentic_lib::inherited_model::resolved_model;
 use model::{Effort, State, Workflow};
 use serde_json::{Value, json};
 
@@ -372,5 +373,159 @@ fn example_develop_for_cursor() {
         file.warnings[0].contains("tdd_progress"),
         "{}",
         file.warnings[0]
+    );
+}
+
+/// The state `id` of kind `kind` with the model `model` (none when `None`), holding `children`.
+fn nested(id: &str, kind: &str, model: Option<&str>, children: Vec<State>) -> State {
+    let mut nested = state(json!({"id": id, "name": id, "kind": kind, "model": model}));
+    nested.children = children;
+    nested
+}
+
+/// The workflow `tdd` with the default model and effort given, holding the top-level `states`.
+fn workflow_of(
+    default_model: &str,
+    default_effort: Option<Effort>,
+    states: Vec<State>,
+) -> Workflow {
+    let mut workflow = workflow(default_model, default_effort, &states[0]);
+    workflow.states = states;
+    workflow
+}
+
+/// The model resolved for the state `id` of `workflow`.
+fn resolved(workflow: &Workflow, id: &str) -> Option<String> {
+    resolved_model(workflow, find(&workflow.states, id).unwrap())
+}
+
+#[test]
+fn inherit_takes_the_model_of_its_parent() {
+    let helper = nested("helper", "agent", Some("inherit"), vec![]);
+    let workflow = workflow_of(
+        "default-model",
+        None,
+        vec![nested("lead", "agent", Some("parent-model"), vec![helper])],
+    );
+
+    assert_eq!(
+        resolved(&workflow, "helper").as_deref(),
+        Some("parent-model")
+    );
+}
+
+#[test]
+fn inherit_takes_the_nearest_real_model_among_its_ancestors() {
+    let helper = nested("helper", "agent", Some("inherit"), vec![]);
+    let parent = nested("parent", "agent", Some("inherit"), vec![helper]);
+    let workflow = workflow_of(
+        "default-model",
+        None,
+        vec![nested(
+            "grandparent",
+            "agent",
+            Some("grand-model"),
+            vec![parent],
+        )],
+    );
+
+    assert_eq!(
+        resolved(&workflow, "helper").as_deref(),
+        Some("grand-model")
+    );
+}
+
+#[test]
+fn inherit_without_an_ancestor_model_takes_the_default_model() {
+    let solo = nested("solo", "agent", Some("inherit"), vec![]);
+    let parent = nested("parent", "agent", None, vec![solo]);
+    let workflow = workflow_of(
+        "default-model",
+        None,
+        vec![parent, nested("top", "agent", Some("inherit"), vec![])],
+    );
+
+    assert_eq!(
+        resolved(&workflow, "solo").as_deref(),
+        Some("default-model")
+    );
+    assert_eq!(resolved(&workflow, "top").as_deref(), Some("default-model"));
+}
+
+#[test]
+fn inherit_everywhere_stays_inherit() {
+    let solo = nested("solo", "agent", Some("inherit"), vec![]);
+    let parent = nested("parent", "agent", Some("inherit"), vec![solo]);
+    let workflow = workflow_of("inherit", None, vec![parent]);
+
+    assert_eq!(resolved(&workflow, "solo").as_deref(), Some("inherit"));
+}
+
+#[test]
+fn a_real_model_is_kept_whatever_its_ancestors() {
+    let own = nested("own", "agent", Some("own-model"), vec![]);
+    let parent = nested("parent", "agent", Some("parent-model"), vec![own]);
+    let workflow = workflow_of("default-model", None, vec![parent]);
+
+    assert_eq!(resolved(&workflow, "own").as_deref(), Some("own-model"));
+}
+
+#[test]
+fn claude_agent_file_of_an_inherit_agent_has_the_model_of_its_parent() {
+    let helper = nested("helper", "agent", Some("inherit"), vec![]);
+    let workflow = workflow_of(
+        "default-model",
+        None,
+        vec![nested("lead", "agent", Some("parent-model"), vec![helper])],
+    );
+    let file = agent_file(
+        &workflow,
+        find(&workflow.states, "helper").unwrap(),
+        Client::Claude,
+    );
+
+    let lines = front_matter(&file);
+    assert!(lines.contains(&line("model: parent-model")), "{lines:?}");
+    assert!(!lines.contains(&line("model: inherit")), "{lines:?}");
+}
+
+#[test]
+fn inherit_everywhere_writes_model_inherit_for_both_clients() {
+    let workflow = workflow_of(
+        "inherit",
+        None,
+        vec![nested("solo", "agent", Some("inherit"), vec![])],
+    );
+    let solo = find(&workflow.states, "solo").unwrap();
+    for client in [Client::Claude, Client::Cursor] {
+        let file = agent_file(&workflow, solo, client);
+        assert!(
+            front_matter(&file).contains(&line("model: inherit")),
+            "{client:?}: {}",
+            file.text
+        );
+    }
+}
+
+#[test]
+fn cursor_inherit_everywhere_with_an_effort_does_not_warn_of_a_missing_model() {
+    let workflow = workflow_of(
+        "inherit",
+        Some(Effort::High),
+        vec![nested("solo", "agent", Some("inherit"), vec![])],
+    );
+    let file = agent_file(
+        &workflow,
+        find(&workflow.states, "solo").unwrap(),
+        Client::Cursor,
+    );
+
+    assert!(front_matter(&file).contains(&line("model: inherit")), "{}", file.text);
+    assert!(
+        file.warnings
+            .iter()
+            .all(|warning| !warning.contains("without a model")),
+        "{:?}",
+        file.warnings
     );
 }
