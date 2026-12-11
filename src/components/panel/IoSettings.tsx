@@ -144,13 +144,18 @@ interface OutputRowProps {
 /** An output of the state: each committed change saves it. */
 function OutputRow({ output, invalid, onChange, onRemove }: OutputRowProps) {
   const of = `of the output ${output.name}`;
+  /** Changes with each kind change, so that the path field drops a refused draft and shows the saved path. */
+  const [kindChanges, setKindChanges] = useState(0);
   return (
     <div className="tr io-row">
       <SavedInput aria-label={`Name ${of}`} value={output.name} onSave={(name) => onChange({ ...output, name })} />
       <KindSelect
         label={`Kind ${of}`}
         value={output.kind}
-        onChange={(kind) => onChange(outputOf(output.name, kind, undefined, undefined))}
+        onChange={(kind) => {
+          setKindChanges((count) => count + 1);
+          onChange(outputOf(output.name, kind, undefined, undefined));
+        }}
       />
       {output.kind === 'value' ? (
         <TypeSelect
@@ -160,6 +165,7 @@ function OutputRow({ output, invalid, onChange, onRemove }: OutputRowProps) {
         />
       ) : (
         <SavedInput
+          key={kindChanges}
           aria-label={`Path ${of}`}
           value={output.path ?? ''}
           invalid={invalid}

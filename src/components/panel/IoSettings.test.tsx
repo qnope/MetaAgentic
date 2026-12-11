@@ -347,4 +347,32 @@ describe('IoSettings outputs of kind files (B16, B17)', () => {
     expect(within(section).getByText('the path of a files output must contain {N}')).toBeInTheDocument();
     expect(screen.getByLabelText('Path of the output tasks')).toHaveClass('bad');
   });
+
+  it('B16: shows the saved default path in the field after a kind change that follows a refused path', async () => {
+    errors = { outputs: 'the path of a files output must contain {N}' };
+    const files = planify({ outputs: [{ name: 'tasks', kind: 'files', path: 'tasks_{N}.md' }] });
+    const workflow: Workflow = {
+      id: 'w',
+      name: 'W',
+      updated: 0,
+      settings: { default_model: 'gpt-5', max_iterations: 10, mode: 'parallel', default_effort: null },
+      states: [state('start', 'initial'), files, state('end', 'final')],
+      messages: [],
+    };
+    const view = (selected: State) => <IoSettings workflow={workflow} state={selected} tools={tools} />;
+    const { rerender } = render(view(files));
+
+    const path = screen.getByLabelText('Path of the output tasks');
+    await userEvent.clear(path);
+    await userEvent.type(path, '~/bad.md');
+    await userEvent.tab();
+    expect(screen.getByLabelText('Path of the output tasks')).toHaveValue('~/bad.md');
+
+    await userEvent.selectOptions(screen.getByLabelText('Kind of the output tasks'), 'file');
+    rerender(view(planify({ outputs: [{ name: 'tasks', kind: 'file', path: 'tasks.md' }] })));
+    await userEvent.selectOptions(screen.getByLabelText('Kind of the output tasks'), 'files');
+    rerender(view(planify({ outputs: [{ name: 'tasks', kind: 'files', path: 'tasks_{N}.md' }] })));
+
+    expect(screen.getByLabelText('Path of the output tasks')).toHaveValue('tasks_{N}.md');
+  });
 });
