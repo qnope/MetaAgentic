@@ -366,14 +366,14 @@ fn inputs() -> Value {
 fn outputs() -> Value {
     json!({
         "type": "array",
-        "description": "What the state produces; replaces them all: a value written with run_output, or a file at a path.",
+        "description": "What the state produces; replaces them all: a value written with run_output, or a file at a path, or a series of files.",
         "items": {
             "type": "object",
             "properties": {
                 "name": text("The name of the output, unique in the state."),
-                "kind": {"type": "string", "enum": ["value", "file"], "description": "A value written with run_output, or a file."},
+                "kind": {"type": "string", "enum": ["value", "file", "files"], "description": "A value written with run_output, a file, or a series of numbered files (the path contains {N})."},
                 "type": {"type": "string", "enum": ValueType::NAMES, "description": "The type of a value output; text when missing. A list holds items with an id and the ids they depend on."},
-                "path": text("The path of a file output, required for one: ~ is the home folder, {run} the run name, {item} the item id; a relative path is relative to the working folder of the run."),
+                "path": text("The path of a file output, required for one: ~ is the home folder, {run} the run name, {item} the item id; for a files output it must contain {N}, replaced by 0, 1, 2, ...; a relative path is relative to the working folder of the run."),
             },
             "required": ["name", "kind"],
         },

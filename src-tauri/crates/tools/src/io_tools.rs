@@ -36,6 +36,7 @@ pub(crate) fn checked_outputs(outputs: &[NewOutput]) -> Result<Vec<Output>, Stri
             let (value_type, path) = match output.kind {
                 OutputKind::Value => (Some(value_type(&name, output.value_type.as_deref())?), None),
                 OutputKind::File => (None, Some(file_path(&name, output.path.as_deref())?)),
+                OutputKind::Files => (None, Some(series_path(&name, output.path.as_deref())?)),
             };
             Ok(Output {
                 name,
@@ -64,6 +65,15 @@ fn file_path(output: &str, path: Option<&str>) -> Result<String, String> {
         Some(path) if !path.is_empty() => Ok(path.to_string()),
         _ => Err(format!(
             r#"outputs: the file output "{output}" needs a path."#
+        )),
+    }
+}
+
+fn series_path(output: &str, path: Option<&str>) -> Result<String, String> {
+    match path.map(str::trim) {
+        Some(path) if path.contains("{N}") => Ok(path.to_string()),
+        _ => Err(format!(
+            r#"outputs: the path of the files output "{output}" must contain {{N}}, the number of the file."#
         )),
     }
 }
@@ -163,7 +173,7 @@ pub(crate) fn foreach_input(foreach: &str) -> Option<&str> {
         .find_map(|quote| argument.strip_prefix(*quote)?.strip_suffix(*quote))
 }
 
-/// An error unless `input_name` is an input of the state whose output is a list.
+/// An error unless `input_name` is an input of the state whose output is a list or a series of files.
 pub(crate) fn check_foreach_input(
     store: &Store,
     workflow: &Workflow,
@@ -176,9 +186,12 @@ pub(crate) fn check_foreach_input(
         .find(|input| input.name == input_name)
         .ok_or_else(|| format!(r#"foreach: the state declares no input "{input_name}"."#))?;
     let output = source_output(store, workflow, state_id, &input.from);
-    if output.and_then(|output| output.value_type) != Some(ValueType::List) {
+    let iterable = output.is_some_and(|output| {
+        output.value_type == Some(ValueType::List) || output.kind == OutputKind::Files
+    });
+    if !iterable {
         return Err(format!(
-            r#"foreach: the input "{input_name}" does not come from an output of type list."#
+            r#"foreach: the input "{input_name}" does not come from a list or a series of files."#
         ));
     }
     Ok(())

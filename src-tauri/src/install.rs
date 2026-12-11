@@ -539,7 +539,8 @@ fn input_output_lines(state: &State) -> Vec<String> {
                 output.name
             )
         }
-        OutputKind::File => format!(
+        // Placeholder until task T4 gives the series its real text.
+        OutputKind::File | OutputKind::Files => format!(
             "Output `{}` (a file): write the file `{}`.",
             output.name,
             output.path.as_deref().unwrap_or_default()
