@@ -578,3 +578,94 @@ describe('WorkflowGraph parallel "for each" states (B20)', () => {
     }
   });
 });
+
+describe('WorkflowGraph expand a collapsed box (B11, B12)', () => {
+  function drawCollapsed() {
+    const view = render(<WorkflowGraph workspace="dev" workflow={workflow(developerWorkflow(true))} />);
+    const reload = (collapsed: boolean) =>
+      view.rerender(<WorkflowGraph workspace="dev" workflow={workflow(developerWorkflow(collapsed))} />);
+    return { ...view, reload };
+  }
+
+  const toggle = (container: HTMLElement) => within(element(container, 'developer') as HTMLElement).getByText('▸');
+
+  /** A real click on `target`: mouse down, a small shake of the hand, mouse up, then click. */
+  function realClick(target: Element, shake = 0) {
+    fireEvent.mouseDown(target, { clientX: 300, clientY: 60, button: 0 });
+    fireEvent.mouseMove(window, { clientX: 300 + shake, clientY: 60 + shake });
+    fireEvent.mouseUp(window, { clientX: 300 + shake, clientY: 60 + shake });
+    fireEvent.click(target, { clientX: 300 + shake, clientY: 60 + shake });
+  }
+
+  function expectExpanded(container: HTMLElement) {
+    expect(element(container, 'developer')).toHaveClass('box');
+    expect(container.querySelector('[data-id="write-test"]')).not.toBeNull();
+  }
+
+  const savedCollapsed = (collapsed: boolean) =>
+    expect(callTool).toHaveBeenCalledWith('update_state', { workspace: 'dev', workflow: 'tdd', state: 'developer', collapsed });
+
+  it('expands a collapsed box on a real click on ▸ and saves collapsed false', () => {
+    const { container } = drawCollapsed();
+    realClick(toggle(container));
+    savedCollapsed(false);
+    expectExpanded(container);
+  });
+
+  it('keeps the box expanded when the workflow is reloaded with collapsed false', () => {
+    const { container, reload } = drawCollapsed();
+    realClick(toggle(container));
+    reload(false);
+    expectExpanded(container);
+  });
+
+  it('keeps the box expanded when the workflow is reloaded before the save lands', () => {
+    const { container, reload } = drawCollapsed();
+    realClick(toggle(container));
+    reload(true);
+    expectExpanded(container);
+    reload(false);
+    expectExpanded(container);
+  });
+
+  it('follows a later collapse saved by another tool once the expand has landed', () => {
+    const { container, reload } = drawCollapsed();
+    realClick(toggle(container));
+    reload(false);
+    reload(true);
+    expect(element(container, 'developer')).toHaveClass('node');
+  });
+
+  it('draws the box collapsed again when the save fails', async () => {
+    vi.mocked(callTool).mockRejectedValue(new Error('refused'));
+    const { container } = drawCollapsed();
+    realClick(toggle(container));
+    await vi.waitFor(() => expect(element(container, 'developer')).toHaveClass('node'));
+  });
+
+  it('does not start a drag from a mouse down on ▸, even when the hand shakes, and expands', () => {
+    const { container } = drawCollapsed();
+    const before = element(container, 'developer').getAttribute('transform');
+    const target = toggle(container);
+    fireEvent.mouseDown(target, { clientX: 300, clientY: 60, button: 0 });
+    fireEvent.mouseMove(window, { clientX: 310, clientY: 70 });
+    expect(element(container, 'developer').getAttribute('transform')).toBe(before);
+    fireEvent.mouseUp(window, { clientX: 310, clientY: 70 });
+    fireEvent.click(target);
+    const tools = vi.mocked(callTool).mock.calls.map(([name, args]) => [name, Object.keys(args)]);
+    expect(tools).toEqual([['update_state', ['workspace', 'workflow', 'state', 'collapsed']]]);
+    expectExpanded(container);
+  });
+
+  it('expands a collapsed box on a double click on its node and saves collapsed false', () => {
+    const { container, reload } = drawCollapsed();
+    const node = element(container, 'developer').querySelector('rect.body')!;
+    realClick(node);
+    realClick(node);
+    fireEvent.doubleClick(node);
+    savedCollapsed(false);
+    expectExpanded(container);
+    reload(true);
+    expectExpanded(container);
+  });
+});

@@ -26,9 +26,12 @@ export interface WorkflowGraphProps {
   expanded?: string[];
 }
 
-/** The collapsed flags toggled in the graph, kept until the workflow is reloaded. */
+/**
+ * The collapsed flags toggled in the graph, by state id, for the workflow `workflow` (an id). A flag is kept across
+ * the reloads until a reload shows it saved, so that a reload that comes before the save lands does not undo it.
+ */
 interface Toggled {
-  workflow: Workflow;
+  workflow: string;
   collapsed: Record<string, boolean>;
 }
 
@@ -51,6 +54,15 @@ function withToggled(states: State[], collapsed: Record<string, boolean>, expand
     collapsed: collapsed[state.id] ?? (expanded.has(state.id) ? false : state.collapsed),
     children: withToggled(state.children, collapsed, expanded),
   }));
+}
+
+/** The flags of `toggled` that `states` do not show yet: the ones whose save has not landed. */
+function pendingFlags(toggled: Record<string, boolean>, states: State[]): Record<string, boolean> {
+  const pending = Object.entries(toggled).filter(([id, collapsed]) => {
+    const state = findState(states, id);
+    return state !== null && state.collapsed !== collapsed;
+  });
+  return Object.fromEntries(pending);
 }
 
 /** The space left right of and under the farthest states, in px. */
@@ -120,8 +132,8 @@ export function WorkflowGraph({
   onOpen = ignore,
   expanded = [],
 }: WorkflowGraphProps) {
-  const [toggled, setToggled] = useState<Toggled>({ workflow, collapsed: {} });
-  const collapsed = toggled.workflow === workflow ? toggled.collapsed : {};
+  const [toggled, setToggled] = useState<Toggled>({ workflow: workflow.id, collapsed: {} });
+  const collapsed = toggled.workflow === workflow.id ? toggled.collapsed : {};
   const states = withToggled(workflow.states, collapsed, new Set(expanded));
   const [placed, setPlaced] = useState<Placed | null>(null);
   const [banner, setBanner] = useWorkflowError(workflow);
@@ -178,12 +190,22 @@ export function WorkflowGraph({
     arrow.press();
   };
 
+  // A reload that shows a toggled flag saved drops it: a later change of the file (e.g. by the chat) is then drawn.
+  useEffect(() => {
+    setToggled((current) => {
+      if (current.workflow !== workflow.id) return { workflow: workflow.id, collapsed: {} };
+      const pending = pendingFlags(current.collapsed, workflow.states);
+      const unchanged = Object.keys(pending).length === Object.keys(current.collapsed).length;
+      return unchanged ? current : { workflow: workflow.id, collapsed: pending };
+    });
+  }, [workflow]);
+
   const setCollapsed = (id: string, value: boolean | undefined) =>
     setToggled((current) => {
-      const flags = { ...(current.workflow === workflow ? current.collapsed : {}) };
+      const flags = { ...(current.workflow === workflow.id ? current.collapsed : {}) };
       if (value === undefined) delete flags[id];
       else flags[id] = value;
-      return { workflow, collapsed: flags };
+      return { workflow: workflow.id, collapsed: flags };
     });
 
   const canvas = canvasSize(states);

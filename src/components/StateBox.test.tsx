@@ -97,3 +97,26 @@ describe('StateBox inputs and outputs (B28)', () => {
     expect(container.querySelector('.chip')).toBeNull();
   });
 });
+
+describe('StateBox label of a box (B13)', () => {
+  const inner = [state({ id: 'init-2', kind: 'initial' }), state({ id: 'lint', name: 'Lint' })];
+
+  it('shows "Box" under the name of a collapsed box, never its model', () => {
+    const { container } = draw(state({ kind: 'box', model: 'gpt-5-mini', children: inner, collapsed: true }));
+    const sub = container.querySelector('.node text.sub')!;
+    expect(sub.textContent).toBe('Box');
+    expect(container.textContent).not.toContain('gpt-5-mini');
+  });
+
+  it('shows "Box" after the name in the header of an expanded box, never its model', () => {
+    const { container } = draw(state({ kind: 'box', model: 'gpt-5-mini', children: inner }));
+    const header = container.querySelector('.box-h')!;
+    expect(header.querySelector('tspan.sub')!.textContent).toBe('Box');
+    expect(header.textContent).not.toContain('gpt-5-mini');
+  });
+
+  it('shows "Box" under the name of a box with no children', () => {
+    const { container } = draw(state({ kind: 'box', model: 'gpt-5-mini' }));
+    expect(container.querySelector('.node text.sub')!.textContent).toBe('Box');
+  });
+});
