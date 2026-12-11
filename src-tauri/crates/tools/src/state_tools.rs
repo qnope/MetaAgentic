@@ -1,10 +1,14 @@
 //! The tools on the states of a workflow, at any depth: `add_state`, `update_state`, `delete_state`.
 
-use model::{Effort, Position, State, StateKind, Store, Workflow, WorkflowRef};
+use model::{Effort, Input, Position, State, StateKind, StepResult, Store, Workflow, WorkflowRef};
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
 
 use crate::dependencies::check_cycle;
+use crate::io_tools::{
+    NewOutput, check_foreach_input, check_max_parallel, check_result, checked_inputs,
+    checked_outputs, foreach_input,
+};
 use crate::layout::{boxes_around, make_room};
 use crate::levels::{
     self, NEED_FINAL, NO_STATE, ONE_INITIAL, UNPLACED, add_to_level, can_contain, cannot_contain,
@@ -51,6 +55,15 @@ pub struct StateChanges {
     pub foreach: Option<Option<String>>,
     /// Whether each child run of the for each works in its own git worktree; for a state with a for each only.
     pub worktree: Option<bool>,
+    /// The outputs of other states that the state consumes; replaces them all.
+    pub inputs: Option<Vec<Input>>,
+    /// What the state produces; replaces them all.
+    pub outputs: Option<Vec<NewOutput>>,
+    /// The most child runs of the for each open at once; `Some(None)` for an explicit null, no limit.
+    #[serde(deserialize_with = "change_to_null")]
+    pub max_parallel: Option<Option<u32>>,
+    /// How a run that reaches the state ends; for a Final step only.
+    pub result: Option<StepResult>,
 }
 
 const FOREACH_PLACES: &str = "Only an agent state, a sub-workflow state or a box (a state with children) has a for each call.";
@@ -61,13 +74,15 @@ const WORKTREE_WITHOUT_FOREACH: &str =
 const BUILT_IN_TOOLS: [&str; 6] = ["Read", "Write", "Edit", "Bash", "WebSearch", "Git"];
 
 /// The tools of the workflow server that follow a run.
-const RUN_TOOLS: [&str; 6] = [
+const RUN_TOOLS: [&str; 8] = [
     "run_start",
     "run_event",
     "run_status",
     "run_next",
     "run_branch_done",
     "run_cancel",
+    "run_input",
+    "run_output",
 ];
 
 /// A new state in the level under its parent, with the workflow default model for an agent or a tool; returns
@@ -146,6 +161,20 @@ pub fn update_state(
     if let Some(tools) = &changes.tools {
         check_tools(store, workspace_id, workflow_id, tools)?;
     }
+    check_max_parallel(changes.max_parallel.flatten(), foreach.is_some())?;
+    let max_parallel = match changes.max_parallel {
+        Some(change) => change,
+        None => current.max_parallel,
+    }
+    .filter(|_| foreach.is_some());
+    if changes.result.is_some() {
+        check_result(kind)?;
+    }
+    let outputs = changes
+        .outputs
+        .as_deref()
+        .map(checked_outputs)
+        .transpose()?;
 
     // A box that is collapsed or expanded changes size like one whose content changes.
     let boxes = if changes.collapsed.is_some() {
@@ -164,7 +193,15 @@ pub fn update_state(
     }
     state.foreach = foreach;
     state.worktree = worktree;
+    state.max_parallel = max_parallel;
+    if kind != StateKind::Final {
+        state.result = StepResult::Done;
+    }
+    if let Some(outputs) = outputs {
+        state.outputs = outputs;
+    }
     apply_settings(state, changes);
+    check_inputs_and_foreach(store, &mut workflow, state_id, changes)?;
     if let Some(boxes) = &boxes {
         make_room(&mut workflow, boxes);
     }
@@ -239,9 +276,36 @@ fn checked_foreach(
         return Ok(None);
     };
     let call = call.trim();
+    if foreach_input(call).is_some() {
+        return Ok(Some(call.to_string()));
+    }
     let functions = python_tool_names(store, workspace_id, workflow_id)?;
     parse_call(call, Some(&functions))?;
     Ok(Some(call.to_string()))
+}
+
+/// The inputs given, checked against the workflow as changed, then the for each over an input when the inputs
+/// or the for each change.
+fn check_inputs_and_foreach(
+    store: &Store,
+    workflow: &mut Workflow,
+    state_id: &str,
+    changes: &StateChanges,
+) -> Result<(), String> {
+    if let Some(inputs) = &changes.inputs {
+        let inputs = checked_inputs(store, workflow, state_id, inputs)?;
+        levels::find_mut(&mut workflow.states, state_id)
+            .ok_or(NO_STATE)?
+            .inputs = inputs;
+    }
+    if changes.inputs.is_none() && changes.foreach.is_none() {
+        return Ok(());
+    }
+    let state = levels::find(&workflow.states, state_id).ok_or(NO_STATE)?;
+    match state.foreach.as_deref().and_then(foreach_input) {
+        Some(input) => check_foreach_input(store, workflow, state_id, &state.inputs, input),
+        None => Ok(()),
+    }
 }
 
 /// An error that names each tool that is neither built in, a run tool, nor a Python tool of the workflow.
@@ -312,6 +376,9 @@ fn apply_settings(state: &mut State, changes: &StateChanges) {
     }
     if let Some(subworkflow) = &changes.subworkflow {
         state.subworkflow = Some(subworkflow.clone());
+    }
+    if let Some(result) = changes.result {
+        state.result = result;
     }
     if let Some(collapsed) = changes.collapsed.filter(|_| !state.children.is_empty()) {
         state.collapsed = collapsed;

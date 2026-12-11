@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use model::{State, StateKind, Store, Workflow};
+use model::{Mode, OutputKind, State, StateKind, Store, ValueType, Workflow};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -18,13 +18,15 @@ use crate::agent_file::{Client, agent_file_on_server, subagent};
 const BUILT_IN_TOOLS: [&str; 6] = ["Read", "Write", "Edit", "Bash", "WebSearch", "Git"];
 
 /// The tools of the workflow server that follow a run.
-const PROGRESS_TOOLS: [&str; 6] = [
+const PROGRESS_TOOLS: [&str; 8] = [
     "run_start",
     "run_event",
     "run_status",
     "run_next",
     "run_branch_done",
     "run_cancel",
+    "run_input",
+    "run_output",
 ];
 
 /// The folder of the project that holds the copies of the installed workflows, one folder per workflow.
@@ -206,11 +208,14 @@ pub fn install_workflow(
         for state in agent_states(&level.states) {
             let agent = agent_file_on_server(level, state, target.client(), &workflow.id);
             warnings.extend(agent.warnings);
+            let reads_item = subworkflows
+                .iter()
+                .any(|sub| sub.reads_item && sub.workflow.id == level.id);
             files.push((
                 client
                     .join("agents")
                     .join(format!("{}.md", subagent(level, state))),
-                agent.text,
+                with_inputs_and_outputs(agent.text, state, &workflow.id, reads_item),
             ));
         }
     }
@@ -254,6 +259,8 @@ struct Subworkflow {
     workflow: Workflow,
     file: PathBuf,
     python_tools: Vec<String>,
+    /// A "for each" over an input runs it: each child run has the input `item`.
+    reads_item: bool,
 }
 
 /// Whether entering `state` opens one child run per item of its `foreach`: a "for each" sub-workflow state or
@@ -275,10 +282,12 @@ fn parallel_subworkflows(store: &Store, workflow: &Workflow) -> Result<Vec<Subwo
         else {
             continue;
         };
-        if subworkflows
-            .iter()
-            .any(|sub| sub.workflow.id == reference.workflow)
+        let reads_item = foreach_input(state).is_some();
+        if let Some(known) = subworkflows
+            .iter_mut()
+            .find(|sub| sub.workflow.id == reference.workflow)
         {
+            known.reads_item |= reads_item;
             continue;
         }
         let loaded = store
@@ -293,6 +302,7 @@ fn parallel_subworkflows(store: &Store, workflow: &Workflow) -> Result<Vec<Subwo
             python_tools: python_tool_names(store, &reference.workspace, &loaded.id)?,
             file: store.workflow_file(&reference.workspace, &loaded.id),
             workflow: loaded,
+            reads_item,
         });
     }
     Ok(subworkflows)
@@ -393,6 +403,10 @@ fn skill(workflow: &Workflow, python_tools: &[String], subworkflows: &[Subworkfl
             names.join(", ")
         );
     }
+    let installed = std::iter::once(workflow).chain(subworkflows.iter().map(|sub| &sub.workflow));
+    if installed.into_iter().any(has_inputs_or_outputs) {
+        text.push_str(INPUT_OUTPUT_RULES);
+    }
     text.push_str("\n## States\n\n");
     text.push_str(
         "Each state with its kind, how to run it and how to leave it. A box holds a level of its own: \
@@ -408,6 +422,13 @@ fn skill(workflow: &Workflow, python_tools: &[String], subworkflows: &[Subworkfl
              Final step, where it ends by itself. Here `run` is the run name of the child run, `<run>/<item>`.\n",
             sub.id
         );
+        if subworkflow.reads_item {
+            let _ = writeln!(
+                text,
+                "Each child run has the input `item`, its item of the list: its subagents read it with \
+                 `run_input(run, \"item\")`.\n"
+            );
+        }
         write_level(&mut text, sub, &sub.states, 0);
     }
     text
@@ -446,6 +467,145 @@ its own run name in `run_event`, `run_next` and `run_status`, and leave the stat
 reached its Final step.
 ";
 
+/// The rules of the inputs and outputs, for the workflows whose states declare some.
+const INPUT_OUTPUT_RULES: &str = "
+## Inputs and outputs
+
+Some states declare inputs and outputs, listed under their state below. Give each subagent the run name as `run`: \
+it reads its inputs with `run_input(run, name)` and writes its value outputs with `run_output(run, name, value)`; \
+a file output is a file to write at its path. The server refuses to leave a state while one of its outputs is \
+missing.
+
+When `run_status(run)` shows `waiting: true`, do not start the current step (no subagent, no call): it waits for \
+the inputs named in `waiting_for`, whose conditions are not true yet. Call `run_status(run)` again after other runs \
+have moved: the step starts once `waiting` is false.
+";
+
+/// Whether a state of `workflow` declares inputs or outputs, or the workflow declares outputs.
+fn has_inputs_or_outputs(workflow: &Workflow) -> bool {
+    !workflow.outputs.is_empty()
+        || all_states(&workflow.states)
+            .into_iter()
+            .any(|state| !state.inputs.is_empty() || !state.outputs.is_empty())
+}
+
+/// The name of the input that the "for each" of `state` loops on, `input("name")`, or none.
+fn foreach_input(state: &State) -> Option<&str> {
+    let argument = state
+        .foreach
+        .as_deref()?
+        .trim()
+        .strip_prefix("input(")?
+        .strip_suffix(')')?
+        .trim();
+    ['"', '\'']
+        .into_iter()
+        .find_map(|quote| argument.strip_prefix(quote)?.strip_suffix(quote))
+}
+
+fn type_name(value_type: Option<ValueType>) -> &'static str {
+    match value_type {
+        Some(ValueType::Text) | None => "text",
+        Some(ValueType::Json) => "json",
+        Some(ValueType::List) => "list",
+    }
+}
+
+/// One line per input and output of `state`: where an input comes from, under which condition, and how to read
+/// it; how to write a value output; the path of a file output.
+fn input_output_lines(state: &State) -> Vec<String> {
+    let inputs = state.inputs.iter().map(|input| {
+        let when = if input.cond.is_empty() {
+            String::new()
+        } else {
+            format!(", when `{}` (the step waits until it holds)", input.cond)
+        };
+        format!(
+            "Input `{}` from `{}`{when}: read it with `run_input(run, \"{}\")`.",
+            input.name, input.from, input.name
+        )
+    });
+    let outputs = state.outputs.iter().map(|output| match output.kind {
+        OutputKind::Value => {
+            let items = if output.value_type == Some(ValueType::List) {
+                ", each item with a unique `id` and maybe `depends`, the ids of the items it depends on"
+            } else {
+                ""
+            };
+            format!(
+                "Output `{}` (a {} value{items}): write it with `run_output(run, \"{}\", value)`.",
+                output.name,
+                type_name(output.value_type),
+                output.name
+            )
+        }
+        OutputKind::File => format!(
+            "Output `{}` (a file): write the file `{}`.",
+            output.name,
+            output.path.as_deref().unwrap_or_default()
+        ),
+    });
+    inputs.chain(outputs).collect()
+}
+
+/// The agent file `text` of `state` with a section on its inputs and outputs, the tools of the server `server`
+/// that it needs added to its allowed tools; `text` itself for a state with none.
+fn with_inputs_and_outputs(text: String, state: &State, server: &str, reads_item: bool) -> String {
+    let mut lines = input_output_lines(state);
+    if reads_item {
+        lines.insert(
+            0,
+            "Input `item`, your item of the list: read it with `run_input(run, \"item\")`."
+                .to_string(),
+        );
+    }
+    if lines.is_empty() {
+        return text;
+    }
+    let mut needed = Vec::new();
+    if reads_item || !state.inputs.is_empty() {
+        needed.push(format!("mcp__{server}__run_input"));
+    }
+    if state
+        .outputs
+        .iter()
+        .any(|output| output.kind == OutputKind::Value)
+    {
+        needed.push(format!("mcp__{server}__run_output"));
+    }
+    let mut in_header = false;
+    let mut result = String::new();
+    for (index, line) in text.lines().enumerate() {
+        if line == "---" {
+            in_header = index == 0;
+        }
+        match line.strip_prefix("tools: ") {
+            Some(tools) if in_header => {
+                let mut names: Vec<&str> = tools.split(", ").collect();
+                for name in &needed {
+                    if !names.contains(&name.as_str()) {
+                        names.push(name);
+                    }
+                }
+                let _ = writeln!(result, "tools: {}", names.join(", "));
+            }
+            _ => {
+                result.push_str(line);
+                result.push('\n');
+            }
+        }
+    }
+    let _ = writeln!(
+        result,
+        "\n## Inputs and outputs\n\nYou are given the run name `run`. Use it with the tools `run_input` and \
+         `run_output` of the MCP server `{server}`.\n"
+    );
+    for line in lines {
+        let _ = writeln!(result, "- {line}");
+    }
+    result
+}
+
 /// The states of a level as markdown blocks, one per state, separated by blank lines.
 fn write_level(text: &mut String, workflow: &Workflow, states: &[State], depth: usize) {
     let indent = "  ".repeat(depth);
@@ -463,6 +623,9 @@ fn write_level(text: &mut String, workflow: &Workflow, states: &[State], depth: 
                 "{indent}  - Run: the subagent `{}`.",
                 subagent(workflow, state)
             );
+        }
+        for line in input_output_lines(state) {
+            let _ = writeln!(text, "{indent}  - {line}");
         }
         if opens_child_runs(state) {
             write_child_runs(text, workflow, state, &indent);
@@ -508,13 +671,34 @@ fn write_child_runs(text: &mut String, workflow: &Workflow, state: &State, inden
         "Drive each child run with its own run name `<run>/<item>` (its `run` in `children`) in \
          `run_event`, `run_next` and `run_status`."
             .to_string(),
-        format!(
+    ];
+    match foreach_input(state) {
+        Some(input) => {
+            let limit = match (workflow.settings.mode, state.max_parallel) {
+                (Mode::Sequential, _) => " at most 1 at a time,".to_string(),
+                (_, Some(max)) => format!(" at most {max} at a time,"),
+                (_, None) => String::new(),
+            };
+            lines.push(format!(
+                "Nothing to call to open them: the server opens the child runs of the ready items of the input `{input}` in list \
+                 order,{limit} one per item whose input conditions hold; the `items` of `run_status(run)` \
+                 give the status of each item."
+            ));
+            lines.push(
+                "A child run ends by itself at its Final step: its item is then done, or failed when the Final \
+                 step has the result failed, and the server opens the items that became ready: start their \
+                 subagents too, all in one single message. Leave this state only when no child run is open \
+                 and no item can open."
+                    .to_string(),
+            );
+        }
+        None => lines.push(format!(
             "A child run ends by itself at its Final step; the server then calls `{call}` again and may open \
              new child runs: start their subagents too, all in one single message. Leave this state only \
              when every child run is finished."
-        ),
-    ];
-    if workflow.settings.mode == model::Mode::Sequential {
+        )),
+    }
+    if workflow.settings.mode == Mode::Sequential {
         lines.push(
             "The workflow is in the mode sequential: the server opens these child runs one at a time, the \
              next one when the open one ends."

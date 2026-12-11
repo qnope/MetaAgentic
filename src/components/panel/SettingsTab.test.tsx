@@ -89,7 +89,7 @@ function renderTab(selection: Selection) {
 const ids = { workspace: 'dev', workflow: 'tdd' };
 const optionTexts = (select: HTMLElement) => within(select).getAllByRole('option').map((option) => option.textContent);
 const boxNames = () => screen.getAllByRole('checkbox').map((box) => box.parentElement!.textContent);
-const ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git', 'run_start', 'run_event', 'run_status', 'run_next', 'run_branch_done', 'run_cancel', 'lint_code'];
+const ALLOWED_TOOLS = ['Read', 'Write', 'Edit', 'Bash', 'WebSearch', 'Git', 'run_start', 'run_event', 'run_status', 'run_next', 'run_branch_done', 'run_cancel', 'run_input', 'run_output', 'lint_code'];
 const EFFORT_CHOICES = ['Default', 'minimal', 'low', 'medium', 'high', 'max'];
 const indent = (depth: number) => '  '.repeat(depth);
 

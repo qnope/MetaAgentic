@@ -34,7 +34,10 @@
       "children": [],
       "collapsed": false,
       "foreach": null,
-      "worktree": false
+      "worktree": false,
+      "inputs": [],
+      "outputs": [],
+      "max_parallel": null
     },
     {
       "id": "dev",
@@ -53,10 +56,12 @@
         "Edit",
         "Bash",
         "Git",
-        "tasks"
+        "run_status",
+        "run_input",
+        "run_output"
       ],
       "max_turns": null,
-      "prompt": "You are the developer of exactly one task of the feature: the task whose id you are given, with the name of its child run `<run>/<task id>`. Other developers work on other tasks at the same time, each in their own folder.\nYou work in the git worktree of your task: the folder given by `worktree` in the `run_status` of the child run, which the client gives you. Its branch is named after the child run (`<run>/<task id>`). Make every change, test and commit there, never in the main checkout of the project.\nRead your task with `tasks(\"list\")`: its description, its criteria, its status and its remarks. Then do one of the two jobs below, according to its status.\nA. The task is todo (new, or rejected by the reviewer: each remark is a problem to fix):\n1. Set it in progress: `tasks(\"status <id> in_progress\")`.\n2. RED: write every test of the task in one pass, and no production code. Run the tests: each new test must fail because its behavior is missing.\n3. GREEN: write the code of the task. Run the tests: every test must pass, the old ones too. Fix the code, never the tests.\n4. REFACTOR: remove the duplication and the unclear names, then run the tests again.\n5. Commit in the worktree, in one commit whose message starts with the task id: `git commit -m \"<id>: <title>\"`.\n6. Set the task to review: `tasks(\"status <id> review\")`. If you cannot finish it, still commit what you did and set it to review, after adding a remark that says what is missing and why: `tasks(\"remark <id> 'Not finished: <why>'\")`.\nEnd by reporting the event `developed`.\nB. The task is approved: merging it is your job, never the server's.\n1. In the main checkout of the project (the parent folder of `.worktrees`), merge the branch of the task into the current branch: `git merge --no-ff <run>/<task id>`. Other tasks are merged at the same time: if the merge conflicts, resolve the conflicts keeping the changes of both sides, run the tests, then commit the merge.\n2. Set the task done: `tasks(\"status <id> done\")`. The tasks that depend on it become ready.\nEnd by reporting the event `merged`: the child run ends, and its worktree folder is removed (its branch is kept).",
+      "prompt": "You are the developer of exactly one task of the feature, in the child run `<run>/<task id>` that the client gives you. Other developers work on other tasks at the same time, each in their own folder.\nYou work in the git worktree of your task: the folder given by `worktree` in the `run_status` of your child run. Its branch is named after the child run (`<run>/<task id>`). Make every change, test and commit there, never in the main checkout of the project.\nRead your inputs with `run_input`: `run_input(run, \"item\")` gives your task (`id`, `title`, `description`, `criteria`, `depends`); `run_input(run, \"verdict\")` and `run_input(run, \"remarks\")` give the verdict and the remarks of the last review (both None before the first review). Then do one of the two jobs below, according to the verdict.\nA. The verdict is None (no review yet) or `rejected` (each remark is a problem to fix):\n1. RED: write every test of the task in one pass, and no production code. Run the tests: each new test must fail because its behavior is missing.\n2. GREEN: write the code of the task. Run the tests: every test must pass, the old ones too. Fix the code, never the tests.\n3. REFACTOR: remove the duplication and the unclear names, then run the tests again.\n4. Commit in the worktree, in one commit whose message starts with the task id: `git commit -m \"<id>: <title>\"`.\n5. Write your output `report` with `run_output(run, \"report\", \"<what you changed, the tests and their result>\")`. If you cannot finish the task, still commit what you did and start the report with `Not finished: <why>`.\nEnd by reporting the event `developed`.\nB. The verdict is `approved`: merging it is your job, never the server's.\n1. In the main checkout of the project (the parent folder of `.worktrees`), merge the branch of the task into the current branch: `git merge --no-ff <run>/<task id>`. Other tasks are merged at the same time: if the merge conflicts, resolve the conflicts keeping the changes of both sides, run the tests, then commit the merge.\n2. Write your output `report` again with `run_output(run, \"report\", \"<what the task changed, merged>\")`: it is the report of the task that the parent run keeps.\nEnd by reporting the event `merged`: the child run ends, its task is done and the tasks that depend on it open; its worktree folder is removed (its branch is kept).",
       "subworkflow": null,
       "transitions": [
         {
@@ -73,7 +78,27 @@
       "children": [],
       "collapsed": false,
       "foreach": null,
-      "worktree": false
+      "worktree": false,
+      "inputs": [
+        {
+          "name": "verdict",
+          "from": "review.verdict",
+          "cond": ""
+        },
+        {
+          "name": "remarks",
+          "from": "review.remarks",
+          "cond": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "report",
+          "kind": "value",
+          "type": "text"
+        }
+      ],
+      "max_parallel": null
     },
     {
       "id": "review",
@@ -90,10 +115,12 @@
         "Read",
         "Bash",
         "Git",
-        "tasks"
+        "run_status",
+        "run_input",
+        "run_output"
       ],
       "max_turns": null,
-      "prompt": "You are the reviewer of exactly one task of the feature: the task whose id you are given, whose status is review.\n1. Read the task with `tasks(\"list --status review\")`: its description, its criteria and its earlier remarks. A remark that starts with `Not finished:` is the developer's: decide whether the task can be done as asked.\n2. Work in the git worktree of the task: the folder given by `worktree` in the `run_status` of its child run, which the client gives you. Read the commits of its branch (`git log`, `git show`) and run the tests there.\n3. Check that every criterion has a test that checks its result, that every test passes, and that the code is clear and changes nothing outside the task.\n4. If the task is right, approve it: `tasks(\"status <id> approved\")`, and report the event `approved`. The developer then merges it.\n5. Otherwise reject it: add one remark per problem, each naming the wrong result or the missing test, with `tasks(\"remark <id> '<problem>'\")`, then send it back: `tasks(\"status <id> todo\")`, and report the event `rejected`.\nNever merge the branch yourself. End by reporting the task id, its new status and the event.",
+      "prompt": "You are the reviewer of exactly one task of the feature, in the child run `<run>/<task id>` that the client gives you.\n1. Read the task with `run_input(run, \"item\")`: its description and its criteria. Read the report of the developer with `run_input(run, \"report\")` (your input `report`, the output `report` of Dev): a report that starts with `Not finished:` says what is missing; decide whether the task can be done as asked.\n2. Work in the git worktree of the task: the folder given by `worktree` in the `run_status` of the child run. Read the commits of its branch (`git log`, `git show`) and run the tests there.\n3. Check that every criterion has a test that checks its result, that every test passes, and that the code is clear and changes nothing outside the task.\n4. Write your outputs with `run_output`: `run_output(run, \"verdict\", \"approved\")` or `run_output(run, \"verdict\", \"rejected\")`, then `run_output(run, \"remarks\", [\"<remark>\", ...])`, a JSON list of texts: one remark per problem, each naming the wrong result or the missing test (an empty list when you approve).\n5. Report the event that is your verdict: `approved` (the developer then merges the branch) or `rejected` (the developer fixes each remark).\nNever merge the branch yourself. End by reporting the task id, the verdict and the remarks.",
       "subworkflow": null,
       "transitions": [
         {
@@ -110,7 +137,27 @@
       "children": [],
       "collapsed": false,
       "foreach": null,
-      "worktree": false
+      "worktree": false,
+      "inputs": [
+        {
+          "name": "report",
+          "from": "dev.report",
+          "cond": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "verdict",
+          "kind": "value",
+          "type": "text"
+        },
+        {
+          "name": "remarks",
+          "kind": "value",
+          "type": "json"
+        }
+      ],
+      "max_parallel": null
     },
     {
       "id": "done",
@@ -131,8 +178,18 @@
       "children": [],
       "collapsed": false,
       "foreach": null,
-      "worktree": false
+      "worktree": false,
+      "inputs": [],
+      "outputs": [],
+      "max_parallel": null,
+      "result": "done"
     }
   ],
-  "messages": []
+  "messages": [],
+  "outputs": [
+    {
+      "name": "report",
+      "from": "dev.report"
+    }
+  ]
 }

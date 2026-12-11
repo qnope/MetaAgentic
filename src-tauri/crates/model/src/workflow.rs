@@ -1,8 +1,10 @@
 //! The data of a workspace and of a workflow, as written in their JSON files.
 
-use serde::{Deserialize, Serialize};
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::effort::Effort;
+use crate::io::{Input, Output, StepResult, WorkflowOutput};
 
 /// A folder of workflows. Its id is the name of its folder; its name is free text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,6 +26,9 @@ pub struct Workflow {
     pub states: Vec<State>,
     /// The chat with the assistant that edits this workflow.
     pub messages: Vec<Message>,
+    /// The outputs exposed to the workflows that run this one as a sub-workflow. Absent in older files.
+    #[serde(default)]
+    pub outputs: Vec<WorkflowOutput>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -56,7 +61,7 @@ pub enum StateKind {
 }
 
 /// A step of a level. A state with children is a box that holds a level of its own.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct State {
     /// Unique in the whole workflow, at every depth.
     pub id: String,
@@ -88,6 +93,51 @@ pub struct State {
     /// For a state with a `foreach`: each child run works in its own git worktree. Absent in older files.
     #[serde(default)]
     pub worktree: bool,
+    /// The outputs of other states that this state consumes. Absent in older files.
+    #[serde(default)]
+    pub inputs: Vec<Input>,
+    /// What this state produces. Absent in older files.
+    #[serde(default)]
+    pub outputs: Vec<Output>,
+    /// For a state with a `foreach`: the most child runs open at once; none for no limit. Absent in older files.
+    #[serde(default)]
+    pub max_parallel: Option<u32>,
+    /// For a Final step: how the run that reaches it ends; `done` in older files. Written for a Final step only.
+    #[serde(default)]
+    pub result: StepResult,
+}
+
+/// The fields of a state in its file, in this order; `result` only for a Final step, so that saving a state that
+/// is not Final writes it as it was.
+impl Serialize for State {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let is_final = self.kind == StateKind::Final;
+        let mut state = serializer.serialize_struct("State", if is_final { 19 } else { 18 })?;
+        state.serialize_field("id", &self.id)?;
+        state.serialize_field("name", &self.name)?;
+        state.serialize_field("kind", &self.kind)?;
+        state.serialize_field("position", &self.position)?;
+        state.serialize_field("model", &self.model)?;
+        state.serialize_field("effort", &self.effort)?;
+        state.serialize_field("tools", &self.tools)?;
+        state.serialize_field("max_turns", &self.max_turns)?;
+        state.serialize_field("prompt", &self.prompt)?;
+        state.serialize_field("subworkflow", &self.subworkflow)?;
+        state.serialize_field("transitions", &self.transitions)?;
+        state.serialize_field("children", &self.children)?;
+        state.serialize_field("collapsed", &self.collapsed)?;
+        state.serialize_field("foreach", &self.foreach)?;
+        state.serialize_field("worktree", &self.worktree)?;
+        state.serialize_field("inputs", &self.inputs)?;
+        state.serialize_field("outputs", &self.outputs)?;
+        state.serialize_field("max_parallel", &self.max_parallel)?;
+        if is_final {
+            state.serialize_field("result", &self.result)?;
+        } else {
+            state.skip_field("result")?;
+        }
+        state.end()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

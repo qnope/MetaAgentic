@@ -12,7 +12,8 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 SERVER = Path(__file__).resolve().parent / "server.py"
-PROGRESS_TOOLS = ["run_start", "run_event", "run_status", "run_next", "run_branch_done", "run_cancel"]
+PROGRESS_TOOLS = ["run_start", "run_event", "run_status", "run_next", "run_branch_done", "run_cancel", "run_output",
+                  "run_input"]
 
 
 def state(id, kind="agent", transitions=(), foreach=None, tools=()):
@@ -188,6 +189,41 @@ class ServerTest(unittest.TestCase):
             return await session.call_tool("run_event", {"run": "r1", "event": "done"})
         result = self.session(body)
         self.assertEqual(json.loads(result.content[0].text)["current"], "review")
+
+    def test_the_tools_run_output_and_run_input_are_listed_with_their_schemas(self):
+        async def body(session):
+            return {tool.name: tool.input_schema for tool in (await session.list_tools()).tools}
+        schemas = self.session(body)
+        self.assertEqual(schemas["run_output"]["required"], ["run", "name", "value"])
+        self.assertEqual(set(schemas["run_output"]["properties"]), {"run", "name", "value"})
+        self.assertEqual(schemas["run_input"]["required"], ["run", "name"])
+        self.assertEqual(set(schemas["run_input"]["properties"]), {"run", "name"})
+
+    def test_run_output_then_run_status_and_run_input_through_the_server(self):
+        self.write_workflow([
+            state("init", "initial", [("", "plan")]),
+            {**state("plan", transitions=[("done", "review")]),
+             "outputs": [{"name": "tasks", "kind": "value", "type": "list"}]},
+            {**state("review", transitions=[("ok", "final")]),
+             "inputs": [{"name": "tasks", "from": "plan.tasks", "cond": ""}]},
+            state("final", "final"),
+        ])
+        tasks = [{"id": "T1"}, {"id": "T2", "depends": ["T1"]}]
+
+        async def body(session):
+            await session.call_tool("run_start", {"run": "r1"})
+            refused = await session.call_tool("run_event", {"run": "r1", "event": "done"})
+            await session.call_tool("run_output", {"run": "r1", "name": "tasks", "value": tasks})
+            status = await session.call_tool("run_status", {"run": "r1"})
+            await session.call_tool("run_event", {"run": "r1", "event": "done"})
+            read = await session.call_tool("run_input", {"run": "r1", "name": "tasks"})
+            return refused, status, read
+        refused, status, read = self.session(body)
+        self.assertTrue(refused.is_error)
+        self.assertIn("tasks", refused.content[0].text)
+        self.assertEqual(json.loads(status.content[0].text)["outputs"], {"plan.tasks": tasks})
+        self.assertFalse(read.is_error, read.content[0].text)
+        self.assertEqual(json.loads(read.content[0].text), tasks)
 
     def test_wrong_request_is_a_tool_error_with_the_reason(self):
         async def body(session):
@@ -586,6 +622,48 @@ class ServerTest(unittest.TestCase):
             return each
         self.two_foreach_states(box(False, "a"), box(True, "b"))
         self.assertEqual(self.worktrees_of_the_two_foreach_states(), (None, str(self.worktree_folder("feat/B"))))
+
+    # B25
+    def single_child_workflows(self, worktree):
+        """init -> plan (outputs tasks) -> tasks (a sub-workflow state with no "for each" running `task`, whose
+        workflow output `report` comes from `dev.report`) -> final."""
+        tasks = state("tasks", "subworkflow", [("finished", "final")])
+        tasks.update(subworkflow={"workspace": "workspace", "workflow": "task"}, worktree=worktree)
+        plan = state("plan", transitions=[("planned", "tasks")])
+        plan["outputs"] = [{"name": "tasks", "kind": "value", "type": "list"}]
+        self.write_workflow([state("init", "initial", [("", "plan")]), plan, tasks, state("final", "final")])
+        dev = state("dev", transitions=[("done", "final")])
+        dev["outputs"] = [{"name": "report", "kind": "value", "type": "text"}]
+        (self.workspace / "task.json").write_text(json.dumps({
+            **WORKFLOW, "id": "task", "states": [state("init", "initial", [("", "dev")]), dev, state("final", "final")],
+            "outputs": [{"name": "report", "from": "dev.report"}]}), encoding="utf-8")
+
+    def run_single_child(self):
+        async def body(session):
+            async def call(tool, **arguments):
+                result = await session.call_tool(tool, arguments)
+                self.assertFalse(result.is_error, f"{tool}: {result.content[0].text}")
+                return json.loads(result.content[0].text)
+            await call("run_start", run="feat")
+            await call("run_output", run="feat", name="tasks", value=[{"id": "T1"}])
+            entered = await call("run_event", run="feat", event="planned")
+            await call("run_output", run="feat/tasks", name="report", value="the report")
+            await call("run_event", run="feat/tasks", event="done")
+            return entered, await call("run_status", run="feat")
+        return self.session(body)
+
+    def test_without_for_each_the_single_child_opens_and_its_report_is_the_output_of_the_state(self):
+        self.single_child_workflows(worktree=False)
+        entered, ended = self.run_single_child()
+        self.assertEqual([child["run"] for child in entered["children"]], ["feat/tasks"])
+        self.assertEqual(ended["outputs"]["tasks.report"], "the report")
+
+    def test_without_for_each_the_single_child_gets_a_worktree_when_its_state_asks_for_one(self):
+        self.git_project()
+        self.single_child_workflows(worktree=True)
+        entered, ended = self.run_single_child()
+        self.assertEqual(entered["children"][0]["worktree"], str(self.worktree_folder("feat/tasks")))
+        self.assertEqual(ended["outputs"]["tasks.report"], "the report")
 
 
 if __name__ == "__main__":

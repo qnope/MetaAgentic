@@ -43,6 +43,7 @@ fn definitions_give_each_tool_a_description_and_an_object_schema_with_its_requir
         ("create_workflow", vec!["workspace", "name"]),
         ("rename_workflow", vec!["workspace", "workflow", "name"]),
         ("delete_workflow", vec!["workspace", "workflow"]),
+        ("update_workflow", vec!["workspace", "workflow"]),
         ("update_workflow_settings", vec!["workspace", "workflow"]),
         ("add_state", vec!["workspace", "workflow", "kind", "name"]),
         ("update_state", vec!["workspace", "workflow", "state"]),
@@ -76,7 +77,7 @@ fn definitions_give_each_tool_a_description_and_an_object_schema_with_its_requir
         .iter()
         .map(|definition| definition.name)
         .collect();
-    assert_eq!(names.len(), 21);
+    assert_eq!(names.len(), 22);
     let mut sorted = names.clone();
     sorted.sort();
     assert_eq!(sorted, expected.keys().copied().collect::<Vec<_>>());

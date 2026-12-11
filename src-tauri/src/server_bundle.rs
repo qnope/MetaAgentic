@@ -14,10 +14,13 @@ macro_rules! script {
 }
 
 /// The scripts of the server.
-const SCRIPTS: [(&str, &str); 6] = [
+const SCRIPTS: [(&str, &str); 9] = [
     script!("server.py"),
     script!("runs.py"),
     script!("conditions.py"),
+    script!("builtins.py"),
+    script!("outputs.py"),
+    script!("schedule.py"),
     script!("pytools.py"),
     script!("guard.py"),
     script!("worktrees.py"),

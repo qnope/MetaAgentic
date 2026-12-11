@@ -142,6 +142,16 @@ pre.scxml .tag { color: #7aa2ff; } pre.scxml .attr { color: #e0b45a; } pre.scxml
 .box.stacked rect.frame-under { fill: #12151c; }
 text.badge.foreach { font-weight: 600; pointer-events: none; }
 
+/* Chips of the inputs (blue) and the outputs (green) of a state; a conditional input has a dashed border and a "?". */
+.chip text { font-size: 9px; font-weight: 600; }
+.chip.input rect { fill: #1f2847; stroke: #7aa2ff; stroke-width: 1; }
+.chip.input text { fill: #b9ccff; }
+.chip.input.cond rect { stroke-dasharray: 3 2; }
+.chip.output rect { fill: #173024; stroke: #6cc28b; stroke-width: 1; }
+.chip.output text { fill: #a8e2bb; }
+.chip.more rect { fill: #252b3c; stroke: #56607a; stroke-width: 1; }
+.chip.more text { fill: #d7dbe4; }
+
 /* Banners: the tool errors of the sidebar, the graph and the panel. */
 .side .banner { margin: 0 8px 8px; font-size: 12px; }
 /* Out of the scrolling graph, so that it stays in view whatever the scroll. */
@@ -180,3 +190,11 @@ input.rename:focus { outline: none; }
 .install .grid { grid-template-columns: 150px 1fr; }
 ul.installed { margin: 10px 0 0; padding-left: 18px; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: #8fd19e; }
 ul.install-warnings { margin: 8px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: #e5c07b; }
+
+/* The section "Inputs and outputs" of the settings of a state. */
+.io { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 10px; }
+.io-group { display: flex; flex-direction: column; gap: 4px; }
+.io-head { color: #8a92a5; font-size: 12px; }
+.io-row input[type=text], .io-row select { width: auto; flex: 1; min-width: 0; }
+.io-row .btn { flex: none; }
+.io-row button.x { background: none; border: 0; font: inherit; }

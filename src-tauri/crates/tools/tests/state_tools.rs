@@ -963,6 +963,19 @@ fn update_state_schema_of_the_registry_describes_foreach_and_lists_the_run_tools
     assert!(tools.contains("run_cancel"), "{tools}");
 }
 
+#[test]
+fn update_state_through_the_registry_accepts_the_tools_run_input_and_run_output() {
+    let fixture = Fixture::new();
+    let developer = fixture.added(StateKind::Agent, "Developer", None);
+    let tools = serde_json::json!(["Read", "Bash", "run_input", "run_output"]);
+
+    let updated = fixture
+        .update_through_registry(&developer, serde_json::json!({"tools": tools}))
+        .unwrap();
+
+    assert_eq!(updated["tools"], tools);
+}
+
 // For each on a sub-workflow state or a box, and a git worktree per child run.
 
 #[test]

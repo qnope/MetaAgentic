@@ -1,7 +1,7 @@
 //! The rules of levels: a level (the top level of a workflow, or the children of a state) holds exactly one
 //! Initial step, whose transition targets the first step of the level, and at least one Final step.
 
-use model::{Position, State, StateKind, Store, Transition, Workflow};
+use model::{Position, State, StateKind, StepResult, Store, Transition, Workflow};
 
 use crate::layout::{boxes_around, free_spot, make_room, place_initial};
 use crate::workflow_tools::{load_workflow, save};
@@ -348,5 +348,9 @@ pub(crate) fn step(id: String, name: &str, kind: StateKind, position: Position) 
         collapsed: false,
         foreach: None,
         worktree: false,
+        inputs: vec![],
+        outputs: vec![],
+        max_parallel: None,
+        result: StepResult::Done,
     }
 }

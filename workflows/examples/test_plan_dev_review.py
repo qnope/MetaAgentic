@@ -1,12 +1,10 @@
-"""Tests of the example workflow `plan-dev-review.json`, of its sub-workflow `dev-review-task.json` and of its tools
-file `plan-dev-review.py`.
+"""Tests of the example workflow `plan-dev-review.json` and of its sub-workflow `dev-review-task.json`.
 
-The tools file is loaded as the workflow server loads it, and `tasks` gets a state file in a temporary folder. The
-simulated run drives the runs of the workflow server, with the git worktrees of the child runs stubbed.
+The simulated run drives the runs of the workflow server, as the agents do with `run_output`, `run_input`,
+`run_event` and `run_next`, with the git worktrees of the child runs stubbed.
 """
-import functools
 import json
-import shutil
+import re
 import sys
 import tempfile
 import unittest
@@ -22,138 +20,33 @@ import server  # noqa: E402
 from pytools import load_tools  # noqa: E402
 
 WORKFLOW_FILE = FOLDER / "plan-dev-review.json"
-TOOLS_FILE = FOLDER / "plan-dev-review.py"
 SUBWORKFLOW_FILE = FOLDER / "dev-review-task.json"
-COMMANDS = ("create", "list", "ready", "status", "remark", "count")
-STATUSES = ("todo", "in_progress", "review", "approved", "done", "blocked")
-
-
-def load_tasks(folder, state_file):
-    """The `tasks` function of the tools file in `folder`, loaded as the workflow server loads it, with its state kept
-    in `state_file`."""
-    tools = {tool.name: tool.fn for tool in load_tools(Path(folder) / "plan-dev-review.py")}
-    return functools.partial(tools["tasks"], state_file=str(state_file))
-
-
-def ids(tasks):
-    return [task["id"] for task in tasks]
+TASK_FIELDS = ("id", "title", "description", "criteria", "depends")
 
 
 def read(file):
     return json.loads(file.read_text(encoding="utf-8"))
 
 
-class TasksToolTest(unittest.TestCase):
-    """B23 and A2: the commands of the tool `tasks` on a state file."""
+def state_of(workflow, state_id):
+    return next(state for state in workflow["states"] if state["id"] == state_id)
 
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.folder = Path(self.tmp.name)
-        shutil.copy(TOOLS_FILE, self.folder / "plan-dev-review.py")
-        self.state_file = self.folder / "runs" / "feat.tools.json"
-        self.tasks = load_tasks(self.folder, self.state_file)
 
-    def tearDown(self):
-        self.tmp.cleanup()
+def finals(workflow):
+    return {state["id"]: state.get("result", "done") for state in workflow["states"] if state["kind"] == "final"}
 
-    def test_create_gives_a_todo_task_saved_in_the_state_file(self):
-        task = self.tasks("create T1 --title Parse --description 'Parse the file' "
-                          "--criterion 'Empty file gives []' --criterion 'Bad line is an error'")
-        expected = {"id": "T1", "title": "Parse", "description": "Parse the file",
-                    "criteria": ["Empty file gives []", "Bad line is an error"],
-                    "depends": [], "status": "todo", "remarks": []}
-        self.assertEqual(task, expected)
-        self.assertEqual(read(self.state_file)["tasks"], [expected])
 
-    def test_create_with_an_unknown_dependency_or_an_existing_id_is_an_error_and_saves_nothing(self):
-        self.tasks("create T1 --title Parse")
-        before = self.state_file.read_text(encoding="utf-8")
-        for command, named in (("create T2 --title Save --depends T9", "T9"), ("create T1 --title Again", "T1")):
-            with self.assertRaises(Exception) as error:
-                self.tasks(command)
-            self.assertIn(named, str(error.exception))
-        self.assertEqual(self.state_file.read_text(encoding="utf-8"), before)
+def targets(state):
+    return {(transition["event"], transition["target"]) for transition in state["transitions"]}
 
-    def test_list_gives_every_task_in_creation_order_and_filters_on_a_status(self):
-        self.tasks("create T1 --title Parse")
-        self.tasks("create T2 --title Save --depends T1")
-        self.tasks("create T3 --title Report")
-        self.tasks("status T1 approved")
-        self.tasks("status T3 approved")
-        self.assertEqual(ids(self.tasks("list")), ["T1", "T2", "T3"])
-        self.assertEqual(ids(self.tasks("list --status approved")), ["T1", "T3"])
-        self.assertEqual(ids(self.tasks("list --status todo")), ["T2"])
 
-    def test_status_takes_each_of_the_six_statuses_approved_included(self):
-        self.tasks("create T1 --title Parse")
-        for status in STATUSES:
-            self.assertEqual(self.tasks(f"status T1 {status}")["status"], status)
-            self.assertEqual(self.tasks("list")[0]["status"], status)
-
-    def test_a_wrong_status_is_an_error_that_lists_the_six_statuses(self):
-        self.tasks("create T1 --title Parse")
-        with self.assertRaises(Exception) as error:
-            self.tasks("status T1 merged")
-        for status in STATUSES:
-            self.assertIn(status, str(error.exception))
-        self.assertEqual(self.tasks("list")[0]["status"], "todo")
-
-    def test_ready_gives_the_todo_tasks_whose_dependencies_are_done(self):
-        self.tasks("create T1 --title A")
-        self.tasks("create T2 --title B")
-        self.tasks("create T3 --title C --depends T1")
-        self.tasks("create T4 --title D --depends T2")
-        self.tasks("create T5 --title E")
-        self.tasks("status T1 done")
-        self.tasks("status T5 in_progress")
-        self.assertEqual(ids(self.tasks("ready")), ["T2", "T3"])
-
-    def test_ready_ignores_a_task_whose_dependency_is_only_approved(self):
-        self.tasks("create T1 --title Parse")
-        self.tasks("create T2 --title Save --depends T1")
-        self.tasks("status T1 approved")
-        self.assertEqual(ids(self.tasks("ready")), [])
-        self.tasks("status T1 done")
-        self.assertEqual(ids(self.tasks("ready")), ["T2"])
-
-    def test_remark_adds_after_the_earlier_remarks(self):
-        self.tasks("create T1 --title Parse")
-        self.tasks("remark T1 'Name the file'")
-        task = self.tasks("remark T1 'Test the empty file'")
-        self.assertEqual(task["remarks"], ["Name the file", "Test the empty file"])
-        self.assertEqual(self.tasks("list")[0]["remarks"], ["Name the file", "Test the empty file"])
-
-    def test_status_or_remark_of_an_unknown_task_is_an_error_that_names_it(self):
-        for command in ("status T7 done", "remark T7 'Nothing'"):
-            with self.assertRaises(Exception) as error:
-                self.tasks(command)
-            self.assertIn("T7", str(error.exception))
-
-    def test_count_not_done_counts_the_approved_tasks_as_not_done(self):
-        self.assertEqual(self.tasks("count --not-done"), 0)
-        for task in ("T1", "T2", "T3"):
-            self.tasks(f"create {task} --title {task}")
-        self.tasks("status T1 done")
-        self.tasks("status T2 approved")
-        count = self.tasks("count --not-done")
-        self.assertIs(type(count), int)
-        self.assertEqual(count, 2)
-
-    def test_a_wrong_command_is_an_error_with_the_usage_of_every_command(self):
-        for command in ("launch T1", "create T1", "status T1", ""):
-            with self.assertRaises(Exception) as error:
-                self.tasks(command)
-            for name in COMMANDS:
-                self.assertIn(name, str(error.exception))
-
-    def test_the_state_file_is_read_again_at_each_call(self):
-        self.tasks("create T1 --title Parse")
-        load_tasks(self.folder, self.state_file)("status T1 done")
-        self.assertEqual(self.tasks("list")[0]["status"], "done")
+def task(task_id, depends=()):
+    return {"id": task_id, "title": f"Title of {task_id}", "description": f"What {task_id} changes",
+            "criteria": [f"{task_id} works"], "depends": list(depends)}
 
 
 class ExampleFilesTest(unittest.TestCase):
-    """The example and its sub-workflow load, with the states and transitions of the spec."""
+    """B30: the example and its sub-workflow, with their inputs and outputs."""
 
     def setUp(self):
         self.workflow = read(WORKFLOW_FILE)
@@ -164,61 +57,70 @@ class ExampleFilesTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def state(self, workflow, kind):
-        states = [state for state in workflow["states"] if state["kind"] == kind]
-        self.assertEqual(len(states), 1, f"one {kind} state in {workflow['id']}")
-        return states[0]
+    def test_planify_outputs_the_list_of_tasks_and_the_python_tool_tasks_is_gone(self):
+        planify = state_of(self.workflow, "planify")
+        self.assertEqual(planify["outputs"], [{"name": "tasks", "kind": "value", "type": "list"}])
+        self.assertEqual(targets(state_of(self.workflow, "start")), {("", "planify")})
+        self.assertEqual(targets(planify), {("planned", "tasks")})
+        self.assertEqual(load_tools(WORKFLOW_FILE.with_suffix(".py")), [])
+        for workflow in (self.workflow, self.subworkflow):
+            for state in workflow["states"]:
+                self.assertNotIn("tasks", state["tools"], state["id"])
 
-    def targets(self, state):
-        return {(transition["event"], transition["target"]) for transition in state["transitions"]}
-
-    def test_the_sub_workflow_state_is_found_and_runs_one_child_per_ready_task_in_a_worktree(self):
-        tasks = self.state(self.workflow, "subworkflow")
-        self.assertEqual(tasks["subworkflow"], {"workspace": "examples", "workflow": "dev-review-task"})
-        self.assertEqual(tasks["foreach"], 'tasks("ready")')
+    def test_tasks_loops_on_the_ready_tasks_of_planify_four_at_a_time_each_in_a_worktree(self):
+        tasks = state_of(self.workflow, "tasks")
+        self.assertEqual(tasks["kind"], "subworkflow")
+        self.assertEqual(tasks["inputs"], [{"name": "tasks", "from": "planify.tasks", "cond": "ready(item)"}])
+        self.assertEqual(tasks["foreach"], 'input("tasks")')
+        self.assertEqual(tasks["max_parallel"], 4)
         self.assertIs(tasks["worktree"], True)
         file, subworkflow = self.runs._subworkflow(tasks)
         self.assertEqual(file.resolve(), SUBWORKFLOW_FILE)
         self.assertEqual(subworkflow["id"], "dev-review-task")
-        self.assertEqual(server.subworkflow_files(self.runs, self.workflow["states"]), [SUBWORKFLOW_FILE])
 
-    def test_the_top_level_goes_initial_planify_tasks_final(self):
-        initial = self.state(self.workflow, "initial")
-        plan = self.state(self.workflow, "agent")
-        tasks = self.state(self.workflow, "subworkflow")
-        final = self.state(self.workflow, "final")
-        self.assertEqual(plan["id"], "planify")
-        self.assertEqual(self.targets(initial), {("", plan["id"])})
-        self.assertEqual(set(plan["tools"]), {"Read", "Bash", "tasks"})
-        self.assertEqual(self.targets(plan), {("planned", tasks["id"])})
-        done = [transition for transition in tasks["transitions"] if transition["target"] == final["id"]]
-        self.assertIn('tasks("count --not-done") == 0', [transition["cond"] for transition in done])
-        for transition in tasks["transitions"]:
-            self.assertTrue(transition["cond"], "the client leaves the Tasks state with run_next")
+    def test_tasks_ends_done_when_no_task_failed_and_failed_otherwise(self):
+        tasks = state_of(self.workflow, "tasks")
+        ends = {transition["cond"]: finals(self.workflow).get(transition["target"])
+                for transition in tasks["transitions"]}
+        self.assertEqual(ends, {'items("tasks", "failed") == 0': "done", 'items("tasks", "failed") > 0': "failed"})
+
+    def test_review_writes_verdict_and_remarks_that_dev_reads_and_dev_writes_the_report(self):
+        dev = state_of(self.subworkflow, "dev")
+        review = state_of(self.subworkflow, "review")
+        self.assertEqual(review["outputs"], [{"name": "verdict", "kind": "value", "type": "text"},
+                                             {"name": "remarks", "kind": "value", "type": "json"}])
+        self.assertEqual(dev["inputs"], [{"name": "verdict", "from": "review.verdict", "cond": ""},
+                                         {"name": "remarks", "from": "review.remarks", "cond": ""}])
+        self.assertEqual(dev["outputs"], [{"name": "report", "kind": "value", "type": "text"}])
+        self.assertEqual(self.subworkflow["outputs"], [{"name": "report", "from": "dev.report"}])
+
+    def test_review_reads_the_report_of_dev_as_its_input_report(self):
+        review = state_of(self.subworkflow, "review")
+        self.assertEqual(review["inputs"], [{"name": "report", "from": "dev.report", "cond": ""}])
+
+    def test_each_run_tool_that_a_prompt_calls_on_the_run_is_a_tool_of_its_state(self):
+        for workflow in (self.workflow, self.subworkflow):
+            for state in workflow["states"]:
+                called = set(re.findall(r"`(run_\w+)(?:`|\(run\b)", state.get("prompt") or ""))
+                self.assertLessEqual(called, set(state.get("tools") or []), state["id"])
 
     def test_the_sub_workflow_goes_dev_review_and_back_to_dev_which_merges_then_ends(self):
-        initial = self.state(self.subworkflow, "initial")
-        final = self.state(self.subworkflow, "final")
-        agents = {state["id"]: state for state in self.subworkflow["states"] if state["kind"] == "agent"}
-        self.assertEqual(set(agents), {"dev", "review"})
-        self.assertEqual(self.targets(initial), {("", "dev")})
-        self.assertEqual(self.targets(agents["dev"]), {("developed", "review"), ("merged", final["id"])})
-        self.assertEqual(self.targets(agents["review"]), {("approved", "dev"), ("rejected", "dev")})
+        dev = state_of(self.subworkflow, "dev")
+        review = state_of(self.subworkflow, "review")
+        self.assertEqual(finals(self.subworkflow), {"done": "done"})
+        self.assertEqual(targets(state_of(self.subworkflow, "start")), {("", "dev")})
+        self.assertEqual(targets(dev), {("developed", "review"), ("merged", "done")})
+        self.assertEqual(targets(review), {("approved", "dev"), ("rejected", "dev")})
 
 
 class SimulatedRunTest(unittest.TestCase):
-    """B22 and A1: a run of `plan-dev-review.json` with the runs of the workflow server, worktrees stubbed."""
+    """B31 and A1: a run of `plan-dev-review.json` with the runs of the workflow server, worktrees stubbed."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(self.tmp.name)
-        state_file = base / "home" / "feat.tools.json"
-        self.tasks = load_tasks(FOLDER, state_file)
-        tools = {tool.name: tool.fn for tool in load_tools(TOOLS_FILE)}
         self.runs = server.WorktreeRuns(WORKFLOW_FILE, str(base / "project"))
         self.runs.home = base / "home"
-        self.runs.call = lambda function, args: tools[function](*args, state_file=str(state_file))
-        self.runs.functions = list(tools)
         self.removed = []
         patches = [
             mock.patch.object(server.worktrees, "add", lambda project, run: f"{project}/.worktrees/{run}"),
@@ -231,68 +133,99 @@ class SimulatedRunTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    @staticmethod
-    def open_children(status):
-        return [child["run"] for child in status["children"] if not child["finished"]]
+    def running(self):
+        return [item["id"] for item in self.runs.status("feat")["items"] if item["status"] == "running"]
 
-    def develop(self, task):
-        self.tasks(f"status {task} in_progress")
-        self.tasks(f"status {task} review")
-        return self.runs.event(f"feat/{task}", "developed")
+    def develop(self, task_id):
+        run = f"feat/{task_id}"
+        self.assertEqual(self.runs.run_input(run, "item")["id"], task_id)
+        self.runs.run_output(run, "report", f"{task_id} developed")
+        return self.runs.event(run, "developed")
 
-    def approve_and_merge(self, task):
-        self.tasks(f"status {task} approved")
-        status = self.runs.event(f"feat/{task}", "approved")
-        self.assertEqual(status["current"], "dev")
-        self.tasks(f"status {task} done")
-        return self.runs.event(f"feat/{task}", "merged")
+    def review(self, task_id, verdict, remarks=()):
+        run = f"feat/{task_id}"
+        self.assertEqual(self.runs.run_input(run, "report"), f"{task_id} developed")
+        self.runs.run_output(run, "verdict", verdict)
+        self.runs.run_output(run, "remarks", list(remarks))
+        return self.runs.event(run, verdict)
 
-    def test_t1_merged_opens_t3_t2_rejected_goes_back_to_dev_and_the_run_reaches_final(self):
-        status = self.runs.start("feat")
-        self.assertEqual(status["current"], "planify")
-        self.tasks("create T1 --title Parse")
-        self.tasks("create T2 --title Save")
-        self.tasks("create T3 --title Report --depends T1")
+    def finish(self, task_id):
+        run = f"feat/{task_id}"
+        self.develop(task_id)
+        self.assertEqual(self.review(task_id, "approved")["current"], "dev")
+        self.assertEqual(self.runs.run_input(run, "verdict"), "approved")
+        self.runs.run_output(run, "report", f"{task_id} merged")
+        status = self.runs.event(run, "merged")
+        self.assertTrue(status["finished"])
+        return status
+
+    def leave_as_installed(self, run, event):
+        """Leaves the current state of `run` the way the installed SKILL.md says: `run_next` when one of the
+        transitions of the state has a condition, `run_event` otherwise."""
+        state = state_of(read(SUBWORKFLOW_FILE), self.runs.status(run)["current"])
+        if any(transition["cond"] for transition in state["transitions"]):
+            return self.runs.next(run)
+        return self.runs.event(run, event)
+
+    def test_following_the_installed_skill_dev_goes_to_review_then_back_after_a_rejection_then_merges(self):
+        self.runs.start("feat")
+        self.runs.run_output("feat", "tasks", [task("T1")])
+        self.runs.event("feat", "planned")
+        run = "feat/T1"
+        self.runs.run_output(run, "report", "T1 developed")
+        self.assertEqual(self.leave_as_installed(run, "developed")["current"], "review")
+        self.runs.run_output(run, "verdict", "rejected")
+        self.runs.run_output(run, "remarks", ["Test the empty file"])
+        self.assertEqual(self.leave_as_installed(run, "rejected")["current"], "dev")
+        self.assertEqual(self.leave_as_installed(run, "developed")["current"], "review")
+        self.runs.run_output(run, "verdict", "approved")
+        self.runs.run_output(run, "remarks", [])
+        self.assertEqual(self.leave_as_installed(run, "approved")["current"], "dev")
+        self.runs.run_output(run, "report", "T1 merged")
+        self.assertTrue(self.leave_as_installed(run, "merged")["finished"])
+
+    def test_four_open_first_then_t6_and_t3_open_t2_goes_back_to_dev_and_the_run_ends_with_six_reports(self):
+        self.assertEqual(self.runs.start("feat")["current"], "planify")
+        plan = [task("T1"), task("T2"), task("T3", ["T1"]), task("T4"), task("T5"), task("T6")]
+        self.runs.run_output("feat", "tasks", plan)
         status = self.runs.event("feat", "planned")
-        tasks_state = status["current"]
-        self.assertEqual(self.open_children(status), ["feat/T1", "feat/T2"])
-        self.assertTrue(status["parallel"])
+        self.assertEqual(status["current"], "tasks")
+        self.assertEqual(status["max_parallel"], 4)
+        self.assertEqual([child["run"] for child in status["children"]],
+                         ["feat/T1", "feat/T2", "feat/T4", "feat/T5"])
         for child in status["children"]:
             self.assertEqual(child["current"], "dev")
             self.assertTrue(child["worktree"].endswith(f'.worktrees/{child["run"]}'))
+        self.assertEqual({field: self.runs.run_input("feat/T1", "item")[field] for field in TASK_FIELDS}, plan[0])
+        self.assertIsNone(self.runs.run_input("feat/T1", "verdict"))
+        self.assertIsNone(self.runs.run_input("feat/T1", "remarks"))
 
-        self.assertEqual(self.develop("T1")["current"], "review")
-        self.assertEqual(self.develop("T2")["current"], "review")
+        self.finish("T4")
+        self.assertEqual(self.running(), ["T1", "T2", "T5", "T6"])
 
-        status = self.approve_and_merge("T1")
-        self.assertTrue(status["finished"])
-        self.assertEqual(self.removed, [str(Path(self.tmp.name) / "project" / ".worktrees" / "feat/T1")])
-        parent = self.runs.status("feat")
-        self.assertEqual(parent["current"], tasks_state)
-        self.assertEqual(self.open_children(parent), ["feat/T2", "feat/T3"])
+        self.finish("T1")
+        self.assertEqual(self.running(), ["T2", "T3", "T5", "T6"])
 
-        self.tasks("remark T2 'Test the empty file'")
-        self.tasks("status T2 todo")
-        status = self.runs.event("feat/T2", "rejected")
+        self.develop("T2")
+        status = self.review("T2", "rejected", ["Test the empty file"])
         self.assertEqual(status["current"], "dev")
         self.assertFalse(status["finished"])
-        self.assertEqual(self.tasks("list")[1]["remarks"], ["Test the empty file"])
+        self.assertEqual(self.runs.run_input("feat/T2", "verdict"), "rejected")
+        self.assertEqual(self.runs.run_input("feat/T2", "remarks"), ["Test the empty file"])
         with self.assertRaises(server.RunError):
             self.runs.next("feat")
 
-        self.develop("T2")
-        self.develop("T3")
-        self.approve_and_merge("T2")
-        self.approve_and_merge("T3")
+        for task_id in ("T2", "T3", "T5", "T6"):
+            self.finish(task_id)
         parent = self.runs.status("feat")
-        self.assertEqual(self.open_children(parent), [])
-        self.assertEqual(len(parent["children"]), 3)
+        self.assertEqual([item["status"] for item in parent["items"]], ["done"] * 6)
+        self.assertEqual(len(self.removed), 6)
 
         status = self.runs.next("feat")
         self.assertTrue(status["finished"])
-        self.assertEqual(status["current"], next(state["id"] for state in read(WORKFLOW_FILE)["states"]
-                                                 if state["kind"] == "final"))
-        self.assertEqual(self.tasks("count --not-done"), 0)
+        self.assertEqual(finals(read(WORKFLOW_FILE)).get(status["current"]), "done")
+        self.assertEqual(status["outputs"]["tasks.report"],
+                         {task_id: f"{task_id} merged" for task_id in ("T1", "T2", "T3", "T4", "T5", "T6")})
 
 
 if __name__ == "__main__":

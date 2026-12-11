@@ -1,16 +1,20 @@
 //! The tools on whole workflows: `get_workflow`, `create_workflow`, `rename_workflow`, `delete_workflow`,
-//! `update_workflow_settings`.
+//! `update_workflow`, `update_workflow_settings`.
 
 use std::fs;
 
-use model::{Effort, Mode, Position, State, StateKind, Store, Transition, Workflow, WorkflowSettings};
+use model::{
+    Effort, Mode, Position, State, StateKind, Store, Transition, Workflow, WorkflowOutput,
+    WorkflowSettings,
+};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::dependencies::{check_unused, workflow_ref};
+use crate::io_tools::checked_workflow_outputs;
 use crate::layout::place_initial;
-use crate::state_tools::change_to_null;
 use crate::levels::{UNPLACED, step};
+use crate::state_tools::change_to_null;
 use crate::workspace_tools::load_workspace;
 use crate::{ToolResult, file_error, now, required_name, same_name, to_json, unique_slug};
 
@@ -28,6 +32,14 @@ pub struct SettingsChanges {
     /// `Some(None)` for an explicit null: the workflow then has no default effort.
     #[serde(default, deserialize_with = "change_to_null")]
     pub default_effort: Option<Option<Effort>>,
+}
+
+/// The fields of a workflow that `update_workflow` changes; a missing one keeps its value.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct WorkflowChanges {
+    /// The outputs exposed to the workflows that run this one as a sub-workflow; replaces them all.
+    #[serde(default)]
+    pub outputs: Option<Vec<WorkflowOutput>>,
 }
 
 pub fn get_workflow(store: &Store, workspace_id: &str, workflow_id: &str) -> ToolResult {
@@ -52,6 +64,7 @@ pub fn create_workflow(store: &Store, workspace_id: &str, name: &str) -> ToolRes
         },
         states: first_level(),
         messages: vec![],
+        outputs: vec![],
     };
     save(store, workspace_id, workflow)
 }
@@ -76,6 +89,20 @@ pub fn delete_workflow(store: &Store, workspace_id: &str, workflow_id: &str) -> 
     let file = store.workflow_file(workspace_id, workflow_id);
     fs::remove_file(&file).map_err(|error| file_error(&file, error))?;
     Ok(json!({"deleted": workflow_id}))
+}
+
+/// The workflow with the changes given; an output that comes from no output of a state is refused.
+pub fn update_workflow(
+    store: &Store,
+    workspace_id: &str,
+    workflow_id: &str,
+    changes: &WorkflowChanges,
+) -> ToolResult {
+    let mut workflow = load_workflow(store, workspace_id, workflow_id)?;
+    if let Some(outputs) = &changes.outputs {
+        workflow.outputs = checked_workflow_outputs(store, &workflow, outputs)?;
+    }
+    save(store, workspace_id, workflow)
 }
 
 pub fn update_workflow_settings(

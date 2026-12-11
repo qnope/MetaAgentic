@@ -325,7 +325,7 @@ async fn the_request_holds_every_tool_definition() {
             )
         })
         .collect();
-    assert_eq!(sent.len(), 21);
+    assert_eq!(sent.len(), 22);
     assert_eq!(sent, expected);
 }
 

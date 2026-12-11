@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use model::{
-    LoadedWorkspace, Message, Mode, Position, Role, State, StateKind, Store, Transition, Workflow,
-    WorkflowRef, WorkflowSettings, Workspace, root_folder,
+    LoadedWorkspace, Message, Mode, Position, Role, State, StateKind, StepResult, Store,
+    Transition, Workflow, WorkflowRef, WorkflowSettings, Workspace, root_folder,
 };
 use serde_json::Value;
 
@@ -31,6 +31,10 @@ fn step(id: &str, name: &str, kind: StateKind, x: f64, y: f64) -> State {
         collapsed: false,
         foreach: None,
         worktree: false,
+        inputs: vec![],
+        outputs: vec![],
+        max_parallel: None,
+        result: StepResult::Done,
     }
 }
 
@@ -156,6 +160,7 @@ fn tdd_development() -> Workflow {
                 text: "network down".into(),
             },
         ],
+        outputs: vec![],
     }
 }
 

@@ -6,10 +6,13 @@ use metaagentic_lib::server_bundle;
 use model::Store;
 use tools::workspace_tools;
 
-const SCRIPTS: [&str; 6] = [
+const SCRIPTS: [&str; 9] = [
     "server.py",
     "runs.py",
     "conditions.py",
+    "builtins.py",
+    "outputs.py",
+    "schedule.py",
     "pytools.py",
     "guard.py",
     "worktrees.py",
@@ -71,4 +74,27 @@ fn writing_the_server_into_the_store_leaves_the_store_loading_cleanly() {
         .map(|loaded| loaded.workspace.id.as_str())
         .collect();
     assert_eq!(ids, ["dev"]);
+}
+
+#[test]
+fn the_written_server_imports_every_module_it_needs_from_its_own_folder() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("server");
+    server_bundle::write_server(&folder).unwrap();
+
+    // `-I` keeps the repository and the current folder out of the module path: only the written folder is there.
+    let output = std::process::Command::new("python3")
+        .arg("-I")
+        .arg("-c")
+        .arg("import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import server")
+        .arg(&folder)
+        .current_dir(root.path())
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }

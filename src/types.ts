@@ -44,6 +44,39 @@ export interface WorkflowRef {
   workflow: string;
 }
 
+/** The types of a value output. */
+export const OUTPUT_TYPES = ['text', 'json', 'list'] as const;
+
+export type OutputType = (typeof OUTPUT_TYPES)[number];
+
+/** An output a state produces: a value written with `run_output`, or a file at a path. */
+export interface Output {
+  /** Unique among the outputs of its state. */
+  name: string;
+  kind: 'value' | 'file';
+  /** The type of a value output. */
+  type?: OutputType;
+  /** The path of a file output: `~`, `{run}` and `{item}` are replaced; relative to the working folder of the run. */
+  path?: string;
+}
+
+/** An input a state consumes: an output of another state, as `state.output`, maybe under a condition. */
+export interface Input {
+  name: string;
+  from: string;
+  /** The condition the state waits for, empty when there is none. */
+  cond: string;
+}
+
+/** The result a run gets when it reaches a Final step. */
+export type FinalResult = 'done' | 'failed';
+
+/** An output of a workflow, exposed to the parent of a sub-workflow: an output of one of its states. */
+export interface WorkflowOutput {
+  name: string;
+  from: string;
+}
+
 /** A step of a level. A state with children is a box that holds a level of its own. */
 export interface State {
   /** Unique in the whole workflow, at every depth. */
@@ -67,6 +100,14 @@ export interface State {
   foreach?: string | null;
   /** True when each child run of the "for each" call works in its own git worktree; absent means false. */
   worktree?: boolean;
+  /** The inputs the state consumes; absent in older files. */
+  inputs?: Input[];
+  /** The outputs the state produces; absent in older files. */
+  outputs?: Output[];
+  /** The most child runs of the "for each" open at the same time; absent or null for no limit. */
+  max_parallel?: number | null;
+  /** The result of a Final step; absent means `done`. */
+  result?: FinalResult;
   /** The outgoing transitions, each to a sibling. */
   transitions: Transition[];
   /** The level inside this state: its Initial step, its other states and its Final steps. */
@@ -91,6 +132,8 @@ export interface Workflow {
   settings: WorkflowSettings;
   /** The states of the top level. */
   states: State[];
+  /** The outputs exposed to a parent workflow; absent in older files. */
+  outputs?: WorkflowOutput[];
   messages: Message[];
 }
 

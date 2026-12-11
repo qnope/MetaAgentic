@@ -180,10 +180,16 @@ fn expected_files(
     sorted(files)
 }
 
-const COPY: [&str; 8] = [
+/// The number of scripts of the server, first in `COPY`.
+const SERVER_SCRIPTS: usize = 9;
+
+const COPY: [&str; 11] = [
     "server.py",
     "runs.py",
     "conditions.py",
+    "builtins.py",
+    "outputs.py",
+    "schedule.py",
     "pytools.py",
     "guard.py",
     "worktrees.py",
@@ -869,7 +875,7 @@ fn a_workflow_with_no_tools_file_has_no_tools_copy() {
             ".claude",
             ".mcp.json",
             ".claude/settings.json",
-            &COPY[..7]
+            &COPY[..=SERVER_SCRIPTS]
         )
     );
 }
@@ -1029,7 +1035,7 @@ fn plan_dev_review_files(
             .map(|name| base.join(client).join("agents").join(name)),
     );
     files.extend(
-        COPY[..6]
+        COPY[..SERVER_SCRIPTS]
             .iter()
             .chain(copy)
             .map(|name| base.join(".metaagentic").join("plan-dev-review").join(name)),
