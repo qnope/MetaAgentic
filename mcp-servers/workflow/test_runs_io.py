@@ -338,6 +338,21 @@ class ScheduledChildRunsTest(RunsCase):
         status = self.runs.status("feat")
         self.assertEqual(status["outputs"]["tasks.report"], {"T1": "report of T1", "T2": "report of T2"})
 
+    # B14
+    def test_a_file_output_of_a_child_run_expands_run_as_the_root_run_and_item_as_its_item_id(self):
+        task = task_workflow()
+        task["states"][1]["outputs"].append(file("notes", "~/work/{run}/tasks/{item}.md"))
+        (self.workspace / "task.json").write_text(json.dumps(task))
+        self.runs = self.runs_of(tasks_workflow())
+        self.runs.start("feat")
+        self.runs.run_output("feat", "tasks", T1_T2_T3)
+        self.runs.event("feat", "planned")
+        self.runs.run_output("feat/T1", "report", "report of T1")
+        notes = self.home / "work" / "feat" / "tasks" / "T1.md"
+        notes.parent.mkdir(parents=True)
+        notes.write_text("notes")
+        self.assertEqual(self.runs.event("feat/T1", "developed")["current"], "review")
+
     def start_single(self, subworkflow_outputs=True):
         """Initial -> Tasks (a sub-workflow state with no "for each" running `task`) -> Final."""
         task = task_workflow()

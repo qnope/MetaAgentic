@@ -56,6 +56,7 @@
         "Edit",
         "Bash",
         "Git",
+        "run_status",
         "run_input",
         "run_output"
       ],
@@ -114,11 +115,12 @@
         "Read",
         "Bash",
         "Git",
+        "run_status",
         "run_input",
         "run_output"
       ],
       "max_turns": null,
-      "prompt": "You are the reviewer of exactly one task of the feature, in the child run `<run>/<task id>` that the client gives you.\n1. Read the task with `run_input(run, \"item\")`: its description and its criteria. The `report` of the developer is in the `outputs` of `run_status(run)` (`dev.report`): a report that starts with `Not finished:` says what is missing; decide whether the task can be done as asked.\n2. Work in the git worktree of the task: the folder given by `worktree` in the `run_status` of the child run. Read the commits of its branch (`git log`, `git show`) and run the tests there.\n3. Check that every criterion has a test that checks its result, that every test passes, and that the code is clear and changes nothing outside the task.\n4. Write your outputs with `run_output`: `run_output(run, \"verdict\", \"approved\")` or `run_output(run, \"verdict\", \"rejected\")`, then `run_output(run, \"remarks\", [\"<remark>\", ...])`, a JSON list of texts: one remark per problem, each naming the wrong result or the missing test (an empty list when you approve).\n5. Report the event that is your verdict: `approved` (the developer then merges the branch) or `rejected` (the developer fixes each remark).\nNever merge the branch yourself. End by reporting the task id, the verdict and the remarks.",
+      "prompt": "You are the reviewer of exactly one task of the feature, in the child run `<run>/<task id>` that the client gives you.\n1. Read the task with `run_input(run, \"item\")`: its description and its criteria. Read the report of the developer with `run_input(run, \"report\")` (your input `report`, the output `report` of Dev): a report that starts with `Not finished:` says what is missing; decide whether the task can be done as asked.\n2. Work in the git worktree of the task: the folder given by `worktree` in the `run_status` of the child run. Read the commits of its branch (`git log`, `git show`) and run the tests there.\n3. Check that every criterion has a test that checks its result, that every test passes, and that the code is clear and changes nothing outside the task.\n4. Write your outputs with `run_output`: `run_output(run, \"verdict\", \"approved\")` or `run_output(run, \"verdict\", \"rejected\")`, then `run_output(run, \"remarks\", [\"<remark>\", ...])`, a JSON list of texts: one remark per problem, each naming the wrong result or the missing test (an empty list when you approve).\n5. Report the event that is your verdict: `approved` (the developer then merges the branch) or `rejected` (the developer fixes each remark).\nNever merge the branch yourself. End by reporting the task id, the verdict and the remarks.",
       "subworkflow": null,
       "transitions": [
         {
@@ -136,7 +138,13 @@
       "collapsed": false,
       "foreach": null,
       "worktree": false,
-      "inputs": [],
+      "inputs": [
+        {
+          "name": "report",
+          "from": "dev.report",
+          "cond": ""
+        }
+      ],
       "outputs": [
         {
           "name": "verdict",

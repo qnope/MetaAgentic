@@ -4,6 +4,7 @@ The simulated run drives the runs of the workflow server, as the agents do with 
 `run_event` and `run_next`, with the git worktrees of the child runs stubbed.
 """
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -93,6 +94,16 @@ class ExampleFilesTest(unittest.TestCase):
         self.assertEqual(dev["outputs"], [{"name": "report", "kind": "value", "type": "text"}])
         self.assertEqual(self.subworkflow["outputs"], [{"name": "report", "from": "dev.report"}])
 
+    def test_review_reads_the_report_of_dev_as_its_input_report(self):
+        review = state_of(self.subworkflow, "review")
+        self.assertEqual(review["inputs"], [{"name": "report", "from": "dev.report", "cond": ""}])
+
+    def test_each_run_tool_that_a_prompt_calls_on_the_run_is_a_tool_of_its_state(self):
+        for workflow in (self.workflow, self.subworkflow):
+            for state in workflow["states"]:
+                called = set(re.findall(r"`(run_\w+)(?:`|\(run\b)", state.get("prompt") or ""))
+                self.assertLessEqual(called, set(state.get("tools") or []), state["id"])
+
     def test_the_sub_workflow_goes_dev_review_and_back_to_dev_which_merges_then_ends(self):
         dev = state_of(self.subworkflow, "dev")
         review = state_of(self.subworkflow, "review")
@@ -133,6 +144,7 @@ class SimulatedRunTest(unittest.TestCase):
 
     def review(self, task_id, verdict, remarks=()):
         run = f"feat/{task_id}"
+        self.assertEqual(self.runs.run_input(run, "report"), f"{task_id} developed")
         self.runs.run_output(run, "verdict", verdict)
         self.runs.run_output(run, "remarks", list(remarks))
         return self.runs.event(run, verdict)

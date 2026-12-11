@@ -123,6 +123,10 @@ class ExpandPathTest(unittest.TestCase):
         path = expand_path("~/work/{run}/tasks/{item}.md", "feat", "/project", item="T1", home="/home/me")
         self.assertEqual(path, str(Path("/home/me/work/feat/tasks/T1.md")))
 
+    def test_run_in_a_child_run_is_the_name_of_the_root_run(self):
+        path = expand_path("~/work/{run}/tasks/{item}.md", "feat/T1", "/project", item="T1", home="/home/me")
+        self.assertEqual(path, str(Path("/home/me/work/feat/tasks/T1.md")))
+
     def test_dollar_home_is_the_home_folder(self):
         path = expand_path("$HOME/work/{run}.md", "feat", "/project", home="/home/me")
         self.assertEqual(path, str(Path("/home/me/work/feat.md")))

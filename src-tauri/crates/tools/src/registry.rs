@@ -403,7 +403,7 @@ fn update_state_schema() -> Value {
             "tools": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "The names of the tools the agent may use: the built-in tools Read, Write, Edit, Bash, WebSearch, Git, the run tools run_start, run_event, run_status, run_next, run_branch_done, run_cancel, and the Python tools of the workflow (list_python_tools).",
+                "description": "The names of the tools the agent may use: the built-in tools Read, Write, Edit, Bash, WebSearch, Git, the run tools run_start, run_event, run_status, run_next, run_branch_done, run_cancel, run_input, run_output, and the Python tools of the workflow (list_python_tools).",
             },
             "max_turns": {
                 "type": "integer",

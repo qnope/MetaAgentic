@@ -623,6 +623,48 @@ class ServerTest(unittest.TestCase):
         self.two_foreach_states(box(False, "a"), box(True, "b"))
         self.assertEqual(self.worktrees_of_the_two_foreach_states(), (None, str(self.worktree_folder("feat/B"))))
 
+    # B25
+    def single_child_workflows(self, worktree):
+        """init -> plan (outputs tasks) -> tasks (a sub-workflow state with no "for each" running `task`, whose
+        workflow output `report` comes from `dev.report`) -> final."""
+        tasks = state("tasks", "subworkflow", [("finished", "final")])
+        tasks.update(subworkflow={"workspace": "workspace", "workflow": "task"}, worktree=worktree)
+        plan = state("plan", transitions=[("planned", "tasks")])
+        plan["outputs"] = [{"name": "tasks", "kind": "value", "type": "list"}]
+        self.write_workflow([state("init", "initial", [("", "plan")]), plan, tasks, state("final", "final")])
+        dev = state("dev", transitions=[("done", "final")])
+        dev["outputs"] = [{"name": "report", "kind": "value", "type": "text"}]
+        (self.workspace / "task.json").write_text(json.dumps({
+            **WORKFLOW, "id": "task", "states": [state("init", "initial", [("", "dev")]), dev, state("final", "final")],
+            "outputs": [{"name": "report", "from": "dev.report"}]}), encoding="utf-8")
+
+    def run_single_child(self):
+        async def body(session):
+            async def call(tool, **arguments):
+                result = await session.call_tool(tool, arguments)
+                self.assertFalse(result.is_error, f"{tool}: {result.content[0].text}")
+                return json.loads(result.content[0].text)
+            await call("run_start", run="feat")
+            await call("run_output", run="feat", name="tasks", value=[{"id": "T1"}])
+            entered = await call("run_event", run="feat", event="planned")
+            await call("run_output", run="feat/tasks", name="report", value="the report")
+            await call("run_event", run="feat/tasks", event="done")
+            return entered, await call("run_status", run="feat")
+        return self.session(body)
+
+    def test_without_for_each_the_single_child_opens_and_its_report_is_the_output_of_the_state(self):
+        self.single_child_workflows(worktree=False)
+        entered, ended = self.run_single_child()
+        self.assertEqual([child["run"] for child in entered["children"]], ["feat/tasks"])
+        self.assertEqual(ended["outputs"]["tasks.report"], "the report")
+
+    def test_without_for_each_the_single_child_gets_a_worktree_when_its_state_asks_for_one(self):
+        self.git_project()
+        self.single_child_workflows(worktree=True)
+        entered, ended = self.run_single_child()
+        self.assertEqual(entered["children"][0]["worktree"], str(self.worktree_folder("feat/tasks")))
+        self.assertEqual(ended["outputs"]["tasks.report"], "the report")
+
 
 if __name__ == "__main__":
     unittest.main()

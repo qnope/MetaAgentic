@@ -74,13 +74,15 @@ const WORKTREE_WITHOUT_FOREACH: &str =
 const BUILT_IN_TOOLS: [&str; 6] = ["Read", "Write", "Edit", "Bash", "WebSearch", "Git"];
 
 /// The tools of the workflow server that follow a run.
-const RUN_TOOLS: [&str; 6] = [
+const RUN_TOOLS: [&str; 8] = [
     "run_start",
     "run_event",
     "run_status",
     "run_next",
     "run_branch_done",
     "run_cancel",
+    "run_input",
+    "run_output",
 ];
 
 /// A new state in the level under its parent, with the workflow default model for an agent or a tool; returns

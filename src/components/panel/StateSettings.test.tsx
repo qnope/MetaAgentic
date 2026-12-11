@@ -136,6 +136,17 @@ describe('StateSettings of inputs, outputs, max parallel and result (B29)', () =
     expect(run).toHaveBeenLastCalledWith('max_parallel', 'update_state', { state: 'tasks', max_parallel: 4 });
   });
 
+  it('"Max in parallel" set to 0 calls update_state with max_parallel 0, so that its error shows on the field', async () => {
+    show(subworkflow({ foreach: 'input("tasks")', max_parallel: 4 }));
+    const field = screen.getByLabelText('Max in parallel');
+
+    await userEvent.clear(field);
+    await userEvent.type(field, '0');
+    await userEvent.tab();
+
+    expect(run).toHaveBeenLastCalledWith('max_parallel', 'update_state', { state: 'tasks', max_parallel: 0 });
+  });
+
   it('"Max in parallel" left empty saves null', async () => {
     show(subworkflow({ foreach: 'input("tasks")', max_parallel: 4 }));
     const field = screen.getByLabelText('Max in parallel');

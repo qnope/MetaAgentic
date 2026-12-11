@@ -146,11 +146,19 @@ class WorktreeRuns(Runs):
         self._opening = None  # The "for each" state whose child runs are being opened, and their worktrees.
 
     def _open_new_children(self, workflow, data, state):
+        self._open_all_or_nothing(data, state, super()._open_new_children, workflow, data, state)
+
+    def _open_single_child(self, data, state, file, subworkflow):
+        self._open_all_or_nothing(data, state, super()._open_single_child, data, state, file, subworkflow)
+
+    def _open_all_or_nothing(self, data, state, open_children, *arguments):
+        """Calls `open_children(*arguments)`, which opens child runs of `state` in `data`; on an error, removes the
+        child runs and the worktrees it opened."""
         outer = self._opening
         self._opening = {"state": state, "worktrees": []}
         known = len(data["children"])
         try:
-            super()._open_new_children(workflow, data, state)
+            open_children(*arguments)
         except Exception:
             self._undo_opening(data["children"][known:], self._opening["worktrees"])
             raise

@@ -199,9 +199,10 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
               value={state.max_parallel == null ? '' : String(state.max_parallel)}
               disabled={!state.foreach}
               onSave={(text) =>
+                // update_state checks the limit: a limit under 1 gets its error on the field.
                 text === ''
                   ? update('max_parallel', null)
-                  : saveNumber('max_parallel', text, (limit) => Number.isInteger(limit) && limit >= 1)
+                  : saveNumber('max_parallel', text, Number.isInteger)
               }
               invalid={invalid('max_parallel')}
               onRestore={() => tools.clearError('max_parallel')}

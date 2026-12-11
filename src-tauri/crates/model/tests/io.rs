@@ -49,6 +49,19 @@ fn an_old_workflow_loads_with_no_inputs_outputs_max_parallel_nor_workflow_output
 }
 
 #[test]
+fn saving_an_old_workflow_writes_no_result_for_the_states_that_are_not_final() {
+    let workflow: Workflow = serde_json::from_value(old_workflow_json()).unwrap();
+
+    let written = serde_json::to_value(&workflow).unwrap();
+
+    for (index, id) in [(0, "initial"), (1, "dev")] {
+        let state = written["states"][index].as_object().unwrap();
+        assert!(!state.contains_key("result"), "{id}: {state:?}");
+    }
+    assert_eq!(written["states"][3]["result"], json!("done"));
+}
+
+#[test]
 fn an_old_workflow_saved_and_read_back_keeps_its_states_with_finals_done() {
     let workflow: Workflow = serde_json::from_value(old_workflow_json()).unwrap();
 

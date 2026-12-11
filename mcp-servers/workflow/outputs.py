@@ -12,7 +12,7 @@ API:
   `{id, depends: [ids], ...}` with unique ids, known `depends` and no cycle. The error names the items.
 - `check_items(items)`: raises `OutputError` when the items of a list output are not valid, as above.
 - `expand_path(path, run, folder, item=None, home=None)`: the path of a file output, with `~` and `$HOME` as
-  `home` (default: the home folder of the user), `{run}` as the run name and `{item}` as the item id; a relative
+  `home` (default: the home folder of the user), `{run}` as the name of the root run and `{item}` as the item id; a relative
   path is under `folder`, the working folder of the run (its worktree for a child run with one, else the
   project root).
 - `missing(declared, values, run, folder, item=None, home=None)`: the names, in declaration order, of the
@@ -63,13 +63,14 @@ def check_items(items):
 
 
 def expand_path(path, run, folder, item=None, home=None):
-    """The path of a file output, expanded for the run `run` and the item `item` and made absolute."""
+    """The path of a file output, expanded for the run `run` and the item `item` and made absolute: `{run}` is the
+    name of the root run, also in a child run `<root run>/<item id>`."""
     home = str(home if home is not None else Path.home())
     if path == "~" or path.startswith("~/"):
         path = home + path[1:]
     elif path == "$HOME" or path.startswith("$HOME/"):
         path = home + path[len("$HOME"):]
-    path = path.replace("{run}", run)
+    path = path.replace("{run}", run.split("/")[0])
     if item is not None:
         path = path.replace("{item}", str(item))
     return str(Path(folder) / path)

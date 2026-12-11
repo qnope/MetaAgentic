@@ -351,7 +351,11 @@ class Runs:
             single = self._single_child_workflow(state)
             if single is not None:
                 data["children"] = []
-                self._open_child(data, state, *single, state["id"], None)
+                self._open_single_child(data, state, *single)
+
+    def _open_single_child(self, data, state, file, subworkflow):
+        """Opens the one child run `<run>/<state id>` of the sub-workflow state `state` with no `foreach`."""
+        self._open_child(data, state, file, subworkflow, state["id"], None)
 
     def _single_child_workflow(self, state):
         """The file and the sub-workflow of `state` when entering it opens its one child run: a sub-workflow state
