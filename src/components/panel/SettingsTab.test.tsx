@@ -175,7 +175,7 @@ describe('SettingsTab with a selected agent', () => {
     expect(screen.getByLabelText('Name')).toHaveValue('Reviewer');
     const kind = screen.getByLabelText('Kind');
     expect(kind).toHaveValue('agent');
-    expect(optionTexts(kind)).toEqual(['◆ Agent', '▢ Box', '☺ Human validation', '↪ Sub-workflow', '■ Final']);
+    expect(optionTexts(kind)).toEqual(['◆ Agent', '▢ Box', '☺ Human validation', '↪ Sub-workflow', '❯ Script', '■ Final']);
     expect(screen.getByLabelText('Parent')).toHaveValue('dev');
     expect(screen.getByLabelText('Model')).toHaveValue('claude-sonnet-5-5');
     await screen.findByRole('checkbox', { name: 'lint_code' });

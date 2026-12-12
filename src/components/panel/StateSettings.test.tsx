@@ -253,3 +253,40 @@ describe('StateSettings model inherit (B20)', () => {
     expect(run).toHaveBeenLastCalledWith('model', 'update_state', { state: 'dev', model: 'inherit' });
   });
 });
+
+describe('StateSettings of the kind Script (B7, B8, B12)', () => {
+  it('offers "Script" in the Kind select and picking it saves the kind', async () => {
+    show(state('dev', 'agent'));
+    const kind = screen.getByLabelText('Kind');
+    const option = within(kind).getAllByRole('option').find((o) => o.textContent!.endsWith(' Script'))!;
+
+    await userEvent.selectOptions(kind, option);
+
+    expect(run).toHaveBeenLastCalledWith('kind', 'update_state', { state: 'dev', kind: 'script' });
+  });
+
+  it('shows the Language and the Code of a script step, and no Model', () => {
+    show(state('sh', 'script', { language: 'bash', script: 'exit 0' }));
+
+    expect(screen.getByLabelText('Language')).toBeInTheDocument();
+    expect(screen.getByLabelText('Code')).toHaveValue('exit 0');
+    expect(screen.queryByLabelText('Model')).toBeNull();
+  });
+
+  it('shows no Language for an agent step', () => {
+    show(state('dev', 'agent'));
+
+    expect(screen.queryByLabelText('Language')).toBeNull();
+  });
+
+  it('adds the transitions of a script step with the events 0, then 1', async () => {
+    const { unmount } = show(state('sh', 'script'));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a transition' }));
+    expect(run).toHaveBeenLastCalledWith('transitions', 'add_transition', { state: 'sh', event: '0', target: 'end' });
+    unmount();
+
+    show(state('sh', 'script', { transitions: [{ event: '0', target: 'end', cond: '' }] }));
+    await userEvent.click(screen.getByRole('button', { name: 'Add a transition' }));
+    expect(run).toHaveBeenLastCalledWith('transitions', 'add_transition', { state: 'sh', event: '1', target: 'end' });
+  });
+});

@@ -116,7 +116,7 @@ describe('InfoTab with no selection', () => {
     renderTab(null);
 
     expect(field('States')).toHaveTextContent(
-      '9 (2 initial, 1 agent, 1 box, 1 human validation, 1 sub-workflow, 3 final)',
+      '9 (2 initial, 1 agent, 1 box, 1 human validation, 1 sub-workflow, 0 script, 3 final)',
     );
     expect(field('Transitions')).toHaveTextContent('7');
     expect(chips(field('First step'))).toEqual(['classify']);

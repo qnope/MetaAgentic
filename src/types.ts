@@ -28,7 +28,9 @@ export const INHERIT = 'inherit';
 /** The model suggestions of a model field: `inherit` first, then the other models. */
 export const modelSuggestions = (models: string[]): string[] => [INHERIT, ...models.filter((model) => model !== INHERIT)];
 
-export type StateKind = 'initial' | 'agent' | 'box' | 'human' | 'subworkflow' | 'final';
+export type ScriptLanguage = 'bash' | 'powershell' | 'python';
+
+export type StateKind = 'initial' | 'agent' | 'box' | 'human' | 'subworkflow' | 'script' | 'final';
 
 export interface Position {
   x: number;
@@ -106,6 +108,10 @@ export interface State {
   foreach?: string | null;
   /** True when each child run of the "for each" call works in its own git worktree; absent means false. */
   worktree?: boolean;
+  /** The language of a script step; absent for the other kinds and in older files. */
+  language?: ScriptLanguage;
+  /** The code of a script step; absent in older files. */
+  script?: string;
   /** The inputs the state consumes; absent in older files. */
   inputs?: Input[];
   /** The outputs the state produces; absent in older files. */
