@@ -70,14 +70,12 @@ fn install_workflow(
     store: State<'_, Store>,
     workspace: String,
     workflow: String,
-    target: String,
     folder: String,
 ) -> Result<install::Installed, String> {
     commands::install_workflow(
         &store,
         &workspace,
         &workflow,
-        &target,
         std::path::Path::new(&folder),
     )
 }

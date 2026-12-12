@@ -107,14 +107,12 @@ pub fn mcp_config(
     crate::mcp_config::mcp_config(store, server, workspace, workflow)
 }
 
-/// The workflow installed into `folder` for the client `target`, with a copy of its server in the project; the
-/// absolute paths of the written files and the warnings about the settings that the client does not apply.
+/// The workflow installed into `folder` as a copy of the runner; the absolute paths of the written files.
 pub fn install_workflow(
     store: &Store,
     workspace: &str,
     workflow: &str,
-    target: &str,
     folder: &Path,
 ) -> Result<crate::install::Installed, String> {
-    crate::install::install_workflow(store, workspace, workflow, target, folder)
+    crate::install::install_workflow(store, workspace, workflow, folder)
 }

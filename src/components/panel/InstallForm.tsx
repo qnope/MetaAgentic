@@ -1,6 +1,5 @@
-// The "Install" form of the MCP tab: writes the open workflow into a project folder as a Claude Code or Cursor
-// skill, its agents and its MCP server, with the command `install_workflow`, then lists the written files and
-// the warnings of the settings that the client cannot apply.
+// The "Install" form of the MCP tab: copies the Python runner and the open workflow into a project folder with
+// the command `install_workflow`, then lists the written files and the command that runs the workflow.
 import { useState } from 'react';
 import { installWorkflow, type InstallResult } from '../../api';
 
@@ -11,25 +10,23 @@ interface InstallFormProps {
   workflow: string;
 }
 
-type Target = 'claude' | 'cursor';
-
-const TARGETS: { value: Target; label: string }[] = [
-  { value: 'claude', label: 'Claude Code' },
-  { value: 'cursor', label: 'Cursor' },
-];
-
 /** The files and warnings of the last install, or its error. */
 type Outcome = InstallResult | { error: string } | null;
 
+/** The command that runs the installed workflow, from the project folder. */
+function runCommand(workflow: string): string {
+  const copy = `.metaagentic/${workflow}`;
+  return `python3 ${copy}/execute_workflow.py ${copy}/${workflow}.json --client claude`;
+}
+
 export function InstallForm({ workspace, workflow }: InstallFormProps) {
-  const [target, setTarget] = useState<Target>('claude');
   const [folder, setFolder] = useState('');
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [installing, setInstalling] = useState(false);
 
   function install() {
     setInstalling(true);
-    installWorkflow(workspace, workflow, target, folder.trim())
+    installWorkflow(workspace, workflow, folder.trim())
       .then(setOutcome, (error: Error) => setOutcome({ error: error.message }))
       .finally(() => setInstalling(false));
   }
@@ -37,14 +34,6 @@ export function InstallForm({ workspace, workflow }: InstallFormProps) {
   return (
     <div className="install">
       <div className="grid">
-        <label htmlFor="install-target">Client</label>
-        <select id="install-target" value={target} onChange={(event) => setTarget(event.target.value as Target)}>
-          {TARGETS.map(({ value, label }) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
         <label htmlFor="install-folder">Project folder</label>
         <input id="install-folder" type="text" value={folder} onChange={(event) => setFolder(event.target.value)} />
       </div>
@@ -61,13 +50,7 @@ export function InstallForm({ workspace, workflow }: InstallFormProps) {
           ))}
         </ul>
       )}
-      {outcome && 'warnings' in outcome && outcome.warnings.length > 0 && (
-        <ul className="install-warnings">
-          {outcome.warnings.map((warning) => (
-            <li key={warning}>{warning}</li>
-          ))}
-        </ul>
-      )}
+      {outcome && 'files' in outcome && <pre className="install-command">{runCommand(workflow)}</pre>}
     </div>
   );
 }
