@@ -1,0 +1,1 @@
+agentic-project @ git+https://github.com/qnope/AgenticProject
