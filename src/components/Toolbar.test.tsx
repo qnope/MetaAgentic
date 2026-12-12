@@ -36,6 +36,7 @@ describe('Toolbar', () => {
     ['+ Agent', 'agent', 'New agent'],
     ['+ Box', 'box', 'New box'],
     ['+ Human', 'human', 'Validation'],
+    ['+ Script', 'script', 'New script'],
     ['+ Sub-workflow', 'subworkflow', 'Sub-workflow'],
     ['+ Final', 'final', 'End'],
   ])('"%s" adds a %s state named "%s" at the top level, then reports its id', async (button, kind, name) => {
@@ -51,10 +52,10 @@ describe('Toolbar', () => {
     expect(onAdded).toHaveBeenCalledWith('new-state');
   });
 
-  it('has no "+ Initial" button and no "Run" button: the five add buttons and "Arrange"', () => {
+  it('has no "+ Initial" button and no "Run" button: the six add buttons and "Arrange"', () => {
     render(<Toolbar workspace="dev" workflow="tdd" states={[]} onAdded={vi.fn()} />);
 
-    expect(screen.getAllByRole('button')).toHaveLength(6);
+    expect(screen.getAllByRole('button')).toHaveLength(7);
     expect(screen.queryByRole('button', { name: /initial/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /run/i })).toBeNull();
   });

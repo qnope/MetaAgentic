@@ -8,6 +8,7 @@ const ADDABLE: { kind: StateKind; label: string; name: string }[] = [
   { kind: 'agent', label: '+ Agent', name: 'New agent' },
   { kind: 'box', label: '+ Box', name: 'New box' },
   { kind: 'human', label: '+ Human', name: 'Validation' },
+  { kind: 'script', label: '+ Script', name: 'New script' },
   { kind: 'subworkflow', label: '+ Sub-workflow', name: 'Sub-workflow' },
   { kind: 'final', label: '+ Final', name: 'End' },
 ];
