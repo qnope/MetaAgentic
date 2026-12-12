@@ -259,7 +259,7 @@ fn effort(description: &str) -> Value {
     })
 }
 
-const NEW_KINDS: [&str; 5] = ["agent", "box", "human", "subworkflow", "final"];
+const NEW_KINDS: [&str; 6] = ["agent", "box", "human", "subworkflow", "script", "final"];
 
 fn no_arguments() -> Value {
     object(json!({}), &[])
@@ -428,6 +428,12 @@ fn update_state_schema() -> Value {
                 "enum": ["done", "failed"],
                 "description": "For a Final step only: whether the run that reaches it is done or failed.",
             },
+            "language": {
+                "type": "string",
+                "enum": ["bash", "powershell", "python"],
+                "description": "For a script step only: the language of its script.",
+            },
+            "script": text("For a script step only: its script; its exit code chooses the transition whose event is that code."),
             "worktree": {
                 "type": "boolean",
                 "description": "For a state with a foreach only: whether each child run works in its own git worktree.",

@@ -1,6 +1,6 @@
 mod common;
 
-use model::{Position, State, StateKind, Store, Transition, Workflow};
+use model::{Position, ScriptLanguage, State, StateKind, Store, Transition, Workflow};
 use tempfile::TempDir;
 use tools::ToolResult;
 use tools::state_tools::{NewState, StateChanges, add_state, delete_state, update_state};
@@ -1187,4 +1187,67 @@ fn update_state_on_a_box_with_children_saves_its_foreach_worktree_and_max_parall
         (tasks.foreach.as_deref(), tasks.worktree, tasks.max_parallel),
         (Some(READY_TASKS), true, Some(2))
     );
+}
+
+#[test]
+fn add_state_with_the_kind_script_saves_a_bash_step_with_an_empty_script() {
+    let fixture = Fixture::new();
+    let id = fixture.added(StateKind::Script, "Build", None);
+    let state = fixture.state(&id);
+    assert_eq!(state.kind, StateKind::Script);
+    assert_eq!(state.language, Some(ScriptLanguage::Bash));
+    assert_eq!(state.script, "");
+}
+
+#[test]
+fn update_state_saves_the_language_and_the_script_of_a_script_step() {
+    let fixture = Fixture::new();
+    let id = fixture.added(StateKind::Script, "Build", None);
+    let changes = StateChanges {
+        language: Some("python".to_string()),
+        script: Some("print(1)".to_string()),
+        ..StateChanges::default()
+    };
+    fixture.update(&id, changes).unwrap();
+    let state = fixture.state(&id);
+    assert_eq!(state.language, Some(ScriptLanguage::Python));
+    assert_eq!(state.script, "print(1)");
+}
+
+#[test]
+fn update_state_refuses_a_language_that_is_not_bash_powershell_or_python() {
+    let fixture = Fixture::new();
+    let id = fixture.added(StateKind::Script, "Build", None);
+    let before = fixture.file_text();
+    let changes = StateChanges {
+        language: Some("ruby".to_string()),
+        script: Some("puts 1".to_string()),
+        ..StateChanges::default()
+    };
+    let error = fixture.update(&id, changes).unwrap_err();
+    for language in ["bash", "powershell", "python"] {
+        assert!(error.contains(language), "{error}");
+    }
+    assert_eq!(fixture.file_text(), before);
+}
+
+#[test]
+fn update_state_refuses_a_script_on_a_state_that_is_not_a_script_step() {
+    let fixture = Fixture::new();
+    let id = fixture.added(StateKind::Agent, "Developer", None);
+    let before = fixture.file_text();
+    for changes in [
+        StateChanges {
+            script: Some("echo".to_string()),
+            ..StateChanges::default()
+        },
+        StateChanges {
+            language: Some("bash".to_string()),
+            ..StateChanges::default()
+        },
+    ] {
+        let error = fixture.update(&id, changes).unwrap_err();
+        assert!(error.contains("Only a script step has a script"), "{error}");
+        assert_eq!(fixture.file_text(), before);
+    }
 }
