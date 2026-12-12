@@ -6,6 +6,7 @@ import unittest
 
 from script_step import ScriptError, run_script
 
+EXPECTED_RUNNER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "execute_workflow.py")
 HAS_PWSH = shutil.which("pwsh") is not None
 
 
@@ -96,6 +97,32 @@ class ScriptStepTest(unittest.TestCase):
         outputs = self.text(["answer"]) + [{"name": "n", "kind": "value", "type": "json"}]
         result = self.run_step(self.step(script, outputs=outputs))
         self.assertEqual(result.outputs, {"answer": "yes", "n": [1]})
+
+    def test_bash_runner_variable_is_execute_workflow_path(self):
+        script = 'python3 -c \'import json,sys; json.dump({"p": sys.argv[1]}, open(sys.argv[2], "w"))\' "$METAAGENTIC_RUNNER" "$MA_OUTPUTS"'
+        result = self.run_step(self.step(script, outputs=self.text(["p"])))
+        self.assertEqual(result.outputs["p"], EXPECTED_RUNNER)
+        self.assertTrue(os.path.isabs(EXPECTED_RUNNER) and os.path.isfile(EXPECTED_RUNNER))
+
+    def test_python_runner_variable_is_execute_workflow_path(self):
+        script = 'import os\noutputs["p"] = os.environ["METAAGENTIC_RUNNER"]'
+        result = self.run_step(self.step(script, language="python", outputs=self.text(["p"])))
+        self.assertEqual(result.outputs["p"], EXPECTED_RUNNER)
+
+    def test_bash_runs_project_command_through_runner_variable(self):
+        projects = tempfile.TemporaryDirectory()
+        self.addCleanup(projects.cleanup)
+        previous = os.environ.get("AGENTIC_PROJECTS_PATH")
+        os.environ["AGENTIC_PROJECTS_PATH"] = projects.name
+        self.addCleanup(lambda: os.environ.pop("AGENTIC_PROJECTS_PATH") if previous is None
+                        else os.environ.__setitem__("AGENTIC_PROJECTS_PATH", previous))
+        script = 'python3 "$METAAGENTIC_RUNNER" project tasks demo > "$MA_OUTPUTS.raw" && '\
+                 'python3 -c \'import json,sys; json.dump({"t": json.load(open(sys.argv[1]))}, open(sys.argv[2], "w"))\' '\
+                 '"$MA_OUTPUTS.raw" "$MA_OUTPUTS"'
+        outputs = [{"name": "t", "kind": "value", "type": "json"}]
+        result = self.run_step(self.step(script, outputs=outputs))
+        self.assertEqual(result.event, "0")
+        self.assertEqual(result.outputs["t"], [])
 
     def test_missing_value_output_fails(self):
         with self.assertRaises(ScriptError) as error:

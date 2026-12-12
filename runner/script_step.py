@@ -22,6 +22,8 @@ if _SERVER.is_dir() and str(_SERVER) not in sys.path:
 
 import outputs as output_rules  # noqa: E402
 
+_RUNNER = str(Path(__file__).resolve().parent / "execute_workflow.py")
+
 ScriptResult = namedtuple("ScriptResult", "event outputs")
 
 _MARKER = re.compile(r"\{\{\s*([^{}\s]+)\s*\}\}")
@@ -46,7 +48,7 @@ def run_script(step, inputs, run, folder, item=None, output_fn=print, home=None)
     with tempfile.TemporaryDirectory() as temp:
         out_file = os.path.join(temp, "outputs.json")
         command = _command(step, values, temp, out_file)
-        env = {**os.environ, "MA_OUTPUTS": out_file}
+        env = {**os.environ, "MA_OUTPUTS": out_file, "METAAGENTIC_RUNNER": _RUNNER}
         code = _execute(command, folder, env, step["id"], output_fn)
         written = _read_outputs(step, out_file)
     event = str(code)
