@@ -35,6 +35,8 @@ fn step(id: &str, name: &str, kind: StateKind, x: f64, y: f64) -> State {
         outputs: vec![],
         max_parallel: None,
         result: StepResult::Done,
+        language: None,
+        script: String::new(),
     }
 }
 

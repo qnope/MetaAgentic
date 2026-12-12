@@ -29,6 +29,7 @@ fn kind_label(kind: StateKind) -> &'static str {
         StateKind::Box => "Box",
         StateKind::Human => "Human validation",
         StateKind::Subworkflow => "Sub-workflow",
+        StateKind::Script => "Script",
         StateKind::Final => "Final",
     }
 }
@@ -352,5 +353,7 @@ pub(crate) fn step(id: String, name: &str, kind: StateKind, position: Position) 
         outputs: vec![],
         max_parallel: None,
         result: StepResult::Done,
+        language: None,
+        script: String::new(),
     }
 }

@@ -757,6 +757,7 @@ fn kind_label(kind: StateKind) -> &'static str {
         StateKind::Box => "box",
         StateKind::Human => "human",
         StateKind::Subworkflow => "sub-workflow",
+        StateKind::Script => "script",
         StateKind::Final => "final step",
     }
 }
