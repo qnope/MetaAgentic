@@ -99,3 +99,46 @@ fn the_written_server_imports_every_module_it_needs_from_its_own_folder() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn writing_the_runner_writes_the_runner_modules_and_the_reused_engine_modules_flat() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("copy");
+    let runner = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("runner");
+
+    server_bundle::write_runner(&folder).unwrap();
+
+    for name in [
+        "execute_workflow.py",
+        "driver.py",
+        "script_step.py",
+        "agent_step.py",
+        "human_step.py",
+        "clients.py",
+        "project_functions.py",
+        "requirements.txt",
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(folder.join(name)).unwrap(),
+            std::fs::read_to_string(runner.join(name)).unwrap()
+        );
+    }
+    for name in [
+        "runs.py",
+        "conditions.py",
+        "builtins.py",
+        "outputs.py",
+        "schedule.py",
+        "pytools.py",
+        "worktrees.py",
+        "file_series.py",
+    ] {
+        assert_eq!(
+            std::fs::read_to_string(folder.join(name)).unwrap(),
+            repository_script(name),
+            "{name}"
+        );
+    }
+}

@@ -1,6 +1,9 @@
 //! The tools on the states of a workflow, at any depth: `add_state`, `update_state`, `delete_state`.
 
-use model::{Effort, Input, Position, State, StateKind, StepResult, Store, Workflow, WorkflowRef};
+use model::{
+    Effort, Input, Position, ScriptLanguage, State, StateKind, StepResult, Store, Workflow,
+    WorkflowRef,
+};
 use serde::de::{Error, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
@@ -67,7 +70,14 @@ pub struct StateChanges {
     pub max_parallel: Option<Option<u32>>,
     /// How a run that reaches the state ends; for a Final step only.
     pub result: Option<StepResult>,
+    /// The language of a script step: `bash`, `powershell` or `python`.
+    pub language: Option<String>,
+    /// The script of a script step.
+    pub script: Option<String>,
 }
+
+const SCRIPT_PLACES: &str = "Only a script step has a script and a language.";
+const LANGUAGES: &str = "A script language is bash, powershell or python.";
 
 const FOREACH_PLACES: &str = "Only an agent state, a sub-workflow state or a box (a state with children) has a for each call.";
 const WORKTREE_WITHOUT_FOREACH: &str =
@@ -90,7 +100,15 @@ const RUN_TOOLS: [&str; 8] = [
 
 /// The kinds of state that the tools accept, by name; the kind `tool` of older files is read as `box` by the
 /// store only.
-pub const KIND_NAMES: [&str; 6] = ["initial", "agent", "box", "human", "subworkflow", "final"];
+pub const KIND_NAMES: [&str; 7] = [
+    "initial",
+    "agent",
+    "box",
+    "human",
+    "subworkflow",
+    "script",
+    "final",
+];
 
 /// A new state in the level under its parent, with the workflow default model for an agent; returns
 /// it as saved, at the place it got.
@@ -114,8 +132,10 @@ pub fn add_state(
     let name = free_state_name(&workflow, &new_state.name, new_state.kind, parent, None)?;
     let model =
         (new_state.kind == StateKind::Agent).then(|| workflow.settings.default_model.clone());
+    let language = (new_state.kind == StateKind::Script).then_some(ScriptLanguage::Bash);
     let state = State {
         model,
+        language,
         ..levels::step(
             free_id(&workflow, name, &[]),
             name,
@@ -177,6 +197,7 @@ pub fn update_state(
     if changes.result.is_some() {
         check_result(kind)?;
     }
+    let language = checked_language(kind, changes)?;
     let outputs = changes
         .outputs
         .as_deref()
@@ -209,6 +230,12 @@ pub fn update_state(
         state.outputs = outputs;
     }
     apply_settings(state, changes);
+    if kind == StateKind::Script {
+        state.language = language.or(state.language).or(Some(ScriptLanguage::Bash));
+    } else {
+        state.language = None;
+        state.script.clear();
+    }
     if kind == StateKind::Box {
         state.model = None;
     }
@@ -347,6 +374,29 @@ fn check_tools(
     ))
 }
 
+/// The language given, when the state is a script step and the language is one of the three.
+fn checked_language(
+    kind: StateKind,
+    changes: &StateChanges,
+) -> Result<Option<ScriptLanguage>, String> {
+    if kind != StateKind::Script {
+        if changes.language.is_some() || changes.script.is_some() {
+            return Err(SCRIPT_PLACES.to_string());
+        }
+        return Ok(None);
+    }
+    changes
+        .language
+        .as_deref()
+        .map(|name| match name {
+            "bash" => Ok(ScriptLanguage::Bash),
+            "powershell" => Ok(ScriptLanguage::Powershell),
+            "python" => Ok(ScriptLanguage::Python),
+            _ => Err(format!("Unknown language \"{name}\". {LANGUAGES}")),
+        })
+        .transpose()
+}
+
 fn check_kind_change(
     workflow: &Workflow,
     current: &State,
@@ -390,6 +440,9 @@ fn apply_settings(state: &mut State, changes: &StateChanges) {
     }
     if let Some(result) = changes.result {
         state.result = result;
+    }
+    if let Some(script) = &changes.script {
+        state.script = script.clone();
     }
     if let Some(collapsed) = changes.collapsed.filter(|_| !state.children.is_empty()) {
         state.collapsed = collapsed;

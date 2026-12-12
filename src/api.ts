@@ -43,12 +43,11 @@ export interface InstallResult {
   warnings: string[];
 }
 
-/** Installs a workflow into a project folder as a skill of the client `target` (`claude` or `cursor`). */
+/** Installs a workflow into a project folder as a copy of the Python runner. */
 export function installWorkflow(
   workspace: string,
   workflow: string,
-  target: string,
   folder: string,
 ): Promise<InstallResult> {
-  return command<InstallResult>('install_workflow', { workspace, workflow, target, folder });
+  return command<InstallResult>('install_workflow', { workspace, workflow, folder });
 }

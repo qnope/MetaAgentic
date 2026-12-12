@@ -35,9 +35,17 @@ export interface LiveArrow {
 
 const NEW_EVENT = 'new.event';
 
-/** The first event "new.event", "new.event2", ... not used by the transitions of `state`. */
+/**
+ * The first event not used by the transitions of `state`: "new.event", "new.event2", ...; for a script step, whose
+ * events are exit codes, "0", "1", "2", ...
+ */
 export function freeEvent(state: State): string {
   const used = new Set(state.transitions.map((transition) => transition.event));
+  if (state.kind === 'script') {
+    let code = 0;
+    while (used.has(String(code))) code++;
+    return String(code);
+  }
   let event = NEW_EVENT;
   for (let n = 2; used.has(event); n++) event = `${NEW_EVENT}${n}`;
   return event;

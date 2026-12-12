@@ -13,5 +13,6 @@ export const KINDS: Record<StateKind, KindStyle> = {
   box: { label: 'Box', icon: '▢', color: '#e0b45a' },
   human: { label: 'Human validation', icon: '☺', color: '#d98ad9' },
   subworkflow: { label: 'Sub-workflow', icon: '↪', color: '#5ec4c4' },
+  script: { label: 'Script', icon: '❯', color: '#e08a6a' },
   final: { label: 'Final', icon: '■', color: '#6cc28b' },
 };

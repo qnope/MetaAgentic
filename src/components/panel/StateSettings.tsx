@@ -13,6 +13,7 @@ import { RichText } from '../RichText';
 import { freeEvent } from '../useArrowDrag';
 import { ForEachSettings } from './ForEachSettings';
 import { IoSettings } from './IoSettings';
+import { ScriptSettings } from './ScriptSettings';
 import type { PanelTools, WorkspaceChoice } from './SettingsTab';
 import { ToolChecklist } from './ToolChecklist';
 
@@ -28,7 +29,7 @@ interface StateSettingsProps {
 }
 
 /** The kinds a state can be given: a level has exactly one Initial step, so not `initial`. */
-const KIND_CHOICES: StateKind[] = ['agent', 'box', 'human', 'subworkflow', 'final'];
+const KIND_CHOICES: StateKind[] = ['agent', 'box', 'human', 'subworkflow', 'script', 'final'];
 
 /** The results a Final step can give its run. */
 const RESULTS: FinalResult[] = ['done', 'failed'];
@@ -176,6 +177,8 @@ export function StateSettings({ workspace, workflow, state, onSelect, workspaces
           </Field>
         </>
       )}
+
+      {state.kind === 'script' && <ScriptSettings state={state} tools={tools} />}
 
       {state.kind === 'final' && (
         <>

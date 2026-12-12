@@ -582,3 +582,16 @@ fn the_model_and_effort_settings_of_a_workflow_are_described_for_agent_states_on
         assert!(!description.contains("tool"), "{description}");
     }
 }
+
+#[test]
+fn the_schemas_of_add_state_and_update_state_offer_the_script_step() {
+    let add = schema_of("add_state");
+    assert!(add["properties"]["kind"]["enum"].as_array().unwrap().contains(&json!("script")));
+    let update = schema_of("update_state");
+    assert!(update["properties"]["kind"]["enum"].as_array().unwrap().contains(&json!("script")));
+    assert_eq!(
+        update["properties"]["language"]["enum"],
+        json!(["bash", "powershell", "python"])
+    );
+    assert_eq!(update["properties"]["script"]["type"], "string");
+}

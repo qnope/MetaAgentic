@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize, Serializer};
 
 use crate::effort::Effort;
 use crate::io::{Input, Output, StepResult, WorkflowOutput};
+use crate::script::ScriptLanguage;
 
 /// A folder of workflows. Its id is the name of its folder; its name is free text.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -59,6 +60,8 @@ pub enum StateKind {
     Box,
     Human,
     Subworkflow,
+    /// Runs a script; its exit code chooses the next transition.
+    Script,
     Final,
 }
 
@@ -107,14 +110,22 @@ pub struct State {
     /// For a Final step: how the run that reaches it ends; `done` in older files. Written for a Final step only.
     #[serde(default)]
     pub result: StepResult,
+    /// For a script step: its language. Absent in older files.
+    #[serde(default)]
+    pub language: Option<ScriptLanguage>,
+    /// For a script step: its script. Absent in older files.
+    #[serde(default)]
+    pub script: String,
 }
 
 /// The fields of a state in its file, in this order; `result` only for a Final step, so that saving a state that
-/// is not Final writes it as it was.
+/// is not Final writes it as it was; likewise `language` and `script` for a script step only.
 impl Serialize for State {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let is_final = self.kind == StateKind::Final;
-        let mut state = serializer.serialize_struct("State", if is_final { 19 } else { 18 })?;
+        let is_script = self.kind == StateKind::Script;
+        let length = 18 + usize::from(is_final) + 2 * usize::from(is_script);
+        let mut state = serializer.serialize_struct("State", length)?;
         state.serialize_field("id", &self.id)?;
         state.serialize_field("name", &self.name)?;
         state.serialize_field("kind", &self.kind)?;
@@ -137,6 +148,13 @@ impl Serialize for State {
             state.serialize_field("result", &self.result)?;
         } else {
             state.skip_field("result")?;
+        }
+        if is_script {
+            state.serialize_field("language", &self.language)?;
+            state.serialize_field("script", &self.script)?;
+        } else {
+            state.skip_field("language")?;
+            state.skip_field("script")?;
         }
         state.end()
     }
