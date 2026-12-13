@@ -90,3 +90,7 @@ python -m venv .venv && .venv/bin/pip install -e .   # install (Windows: .venv\S
 .venv/bin/python -m unittest discover -s tests -t .  # run tests
 python execute_workflow.py <workflow.json> [--input JSON]  # run a workflow
 ```
+
+## AI tools
+
+`ai-tools/` holds scripts that let an agent edit workflows (add/update/remove steps and transitions). They must be updated whenever a feature is added or changed in `Workflow` or the steps (new operation, new step kind or field, ...), so they always expose the full editing surface.
