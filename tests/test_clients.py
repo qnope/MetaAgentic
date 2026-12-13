@@ -1,0 +1,122 @@
+import subprocess
+import unittest
+
+from metaagentic.clients import (ClaudeClient, Client, ClientError, CursorClient,
+                                 available_clients, create_client, register_client)
+
+
+class FakeRunner:
+    def __init__(self, stdout="  answer\n", returncode=0, stderr="", exc=None):
+        self.result = subprocess.CompletedProcess([], returncode, stdout, stderr)
+        self.exc = exc
+        self.calls = []
+
+    def __call__(self, argv, input=None, timeout=None):
+        self.calls.append((argv, input, timeout))
+        if self.exc:
+            raise self.exc
+        return self.result
+
+
+class ClaudeClientTest(unittest.TestCase):
+    def test_run(self):
+        r = FakeRunner()
+        out = ClaudeClient(model="opus", runner=r).run("hi", "be brief")
+        self.assertEqual(out, "answer")
+        argv, stdin, _ = r.calls[0]
+        self.assertEqual(argv, ["claude", "-p", "--model", "opus",
+                                "--append-system-prompt", "be brief"])
+        self.assertEqual(stdin, "hi")
+
+    def test_effort(self):
+        r = FakeRunner()
+        ClaudeClient(model="opus", effort="high", runner=r).run("hi", "sys")
+        self.assertEqual(r.calls[0][0], ["claude", "-p", "--model", "opus",
+                                         "--effort", "high",
+                                         "--append-system-prompt", "sys"])
+
+    def test_per_call_overrides_defaults(self):
+        r = FakeRunner()
+        ClaudeClient(model="opus", effort="low", runner=r).run(
+            "hi", model="sonnet", effort="max")
+        self.assertEqual(r.calls[0][0],
+                         ["claude", "-p", "--model", "sonnet", "--effort", "max"])
+
+    def test_invalid_per_call_effort(self):
+        with self.assertRaisesRegex(ValueError, "invalid effort"):
+            ClaudeClient(runner=FakeRunner()).run("hi", effort="turbo")
+
+    def test_invalid_effort(self):
+        with self.assertRaisesRegex(ValueError, "invalid effort"):
+            ClaudeClient(effort="turbo")
+
+    def test_no_system_prompt(self):
+        r = FakeRunner()
+        ClaudeClient(runner=r).run("hi")
+        self.assertEqual(r.calls[0][0], ["claude", "-p"])
+
+    def test_failure(self):
+        with self.assertRaisesRegex(ClientError, "exit code 2: boom"):
+            ClaudeClient(runner=FakeRunner(returncode=2, stderr="boom")).run("x")
+
+    def test_missing_executable(self):
+        with self.assertRaisesRegex(ClientError, "not found"):
+            ClaudeClient(runner=FakeRunner(exc=FileNotFoundError())).run("x")
+
+    def test_timeout(self):
+        exc = subprocess.TimeoutExpired("claude", 1)
+        with self.assertRaisesRegex(ClientError, "timed out"):
+            ClaudeClient(timeout=1, runner=FakeRunner(exc=exc)).run("x")
+
+
+class CursorClientTest(unittest.TestCase):
+    def test_system_prompt_prepended(self):
+        r = FakeRunner()
+        CursorClient(runner=r).run("hi", "sys")
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p"])
+        self.assertEqual(r.calls[0][1], "sys\n\nhi")
+
+
+class CursorEffortTest(unittest.TestCase):
+    def test_effort_in_model_name(self):
+        r = FakeRunner()
+        CursorClient(model="gpt-5", effort="high", runner=r).run("hi")
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--model", "gpt-5[high]"])
+
+    def test_per_call_override(self):
+        r = FakeRunner()
+        CursorClient(model="gpt-5", runner=r).run("hi", effort="low")
+        self.assertEqual(r.calls[0][0][-1], "gpt-5[low]")
+
+    def test_effort_requires_model(self):
+        with self.assertRaisesRegex(ValueError, "requires a `model`"):
+            CursorClient(effort="high", runner=FakeRunner()).run("hi")
+
+
+class RegistryTest(unittest.TestCase):
+    def test_builtins(self):
+        self.assertIn("claude", available_clients())
+        self.assertIsInstance(create_client("cursor"), CursorClient)
+
+    def test_unknown(self):
+        with self.assertRaisesRegex(ValueError, "unknown client"):
+            create_client("nope")
+
+    def test_plugin_registration(self):
+        @register_client
+        class Echo(Client):
+            name = "echo-test"
+            def complete(self, prompt, system_prompt=None, model=None, effort=None, json_schema=None):
+                return prompt
+        self.assertEqual(create_client("echo-test").run("a"), "a")
+
+    def test_nameless_rejected(self):
+        class Bad(Client):
+            def complete(self, prompt, system_prompt=None, model=None, effort=None, json_schema=None):
+                return ""
+        with self.assertRaises(ValueError):
+            register_client(Bad)
+
+
+if __name__ == "__main__":
+    unittest.main()
