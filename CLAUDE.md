@@ -9,7 +9,21 @@ The core idea: successively call `claude -p` (or an equivalent harness), feeding
 
 ## Status
 
-Early stage: the repository only contains this file and one initial commit. Update the sections below (layout, commands) as code is added.
+Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, and `Agent`. Not yet implemented: steps, transitions, workflows, the loader, `execute_workflow`, the designer.
+
+### Layout
+
+- `metaagentic/clients/`: `Client` (base, retry/validation loop in `run`), `CliClient` (CLI harnesses), `ClaudeClient`, `CursorClient`, `registry.py` (plugin extension point).
+- `metaagentic/agent.py`: `Agent` (name, system prompt, client, optional model, effort, json_schema).
+- `metaagentic/schema.py`: `extract_json` and `validate` (built on `jsonschema`).
+- `tests/`: unit tests (`unittest`), harnesses are faked through an injectable runner.
+- `.github/workflows/ci.yml`: tests on Linux, Windows and macOS (Python 3.10 and 3.13).
+
+### Client contract
+
+- Implementations provide `complete(...)`, a single harness call. `Client.run(...)` wraps it: it validates the output (`json_schema` and/or a `validator` function returning a list of errors) and retries, feeding errors back, up to `max_attempts`.
+- `model` and `effort` can be set on the client (defaults) and overridden per call (e.g. by an `Agent`).
+- Harness specifics: Claude uses `--effort` and the native `--json-schema` (schema not added to the prompt); Cursor encodes effort as `--model model[effort]` and gets the schema appended to the prompt.
 
 ## Core concepts
 
@@ -57,7 +71,7 @@ Plugin rules:
 
 ## Conventions
 
-- Language: Python 3. Keep the executor dependency-light (stdlib first).
+- Language: Python 3.10+. Keep the executor dependency-light (stdlib first); the only runtime dependency so far is `jsonschema`, declared in `pyproject.toml`. Do not hand-write what a well-known library already does.
 - Adding a step kind: define it as a class implementing the common Step interface, register it with the JSON loader, and document it in the table above.
 - The workflow JSON schema is defined in a single place (JSON Schema or Python classes) and shared by the designer and the executor; never duplicate it.
 - Workflow JSON should be validated on load, with clear errors (unknown step kind, missing transition, no initial/final step).
@@ -66,8 +80,8 @@ Plugin rules:
 
 ## Commands
 
-To fill in once the code exists (run a workflow, run tests, lint), e.g.:
-
 ```bash
-python execute_workflow.py <workflow.json>
+python -m venv .venv && .venv/bin/pip install -e .   # install (Windows: .venv\Scripts\pip)
+.venv/bin/python -m unittest discover -s tests -t .  # run tests
+python execute_workflow.py <workflow.json>           # planned, not implemented yet
 ```
