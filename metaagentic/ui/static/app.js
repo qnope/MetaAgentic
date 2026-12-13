@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import htm from "htm";
-import { arrange, NODE_W, NODE_H } from "./layout.js";
+import { arrangeAll, fillMissing, stepSize, NODE_W, NODE_H, PAD, HEADER } from "./layout.js";
 
 const html = htm.bind(React.createElement);
 
@@ -83,28 +83,34 @@ function Chat({ state, onUpdate, setError }) {
   </div>`;
 }
 
-function Graph({ state, positions, setPositions, savePositions, path, setPath, selected, setSelected, edgeSel, setEdgeSel, run, setError }) {
+const pathOf = (prefix) => prefix.split("/").filter(Boolean);
+const levelOf = (wf, prefix) => { let w = wf; for (const id of pathOf(prefix)) { const st = w?.steps.find((x) => x.id === id); if (st?.kind !== "box") return null; w = st.workflow; } return w; };
+const splitKey = (key) => { const i = key.lastIndexOf("/"); return { prefix: key.slice(0, i + 1), id: key.slice(i + 1) }; };
+
+function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, setError }) {
   const [mode, setMode] = useState("graph");
   const [kind, setKind] = useState("agentic");
   const [meta, setMeta] = useState({ steps: [] });
   const drag = useRef(null);
   const [link, setLink] = useState(null);
+  const [ghost, setGhost] = useState(null);
+  const [rt, setRt] = useState(null);
   const [view, setViewBox] = useState({ x: 0, y: 0, w: 900, h: 900 });
   const pan = useRef(null);
   const svg = useRef();
   useEffect(() => { api("GET", "/meta").then(setMeta).catch(() => {}); }, []);
   const wf = state.workflow;
-  const pos = (id) => positions[id] || { x: 40, y: 40 };
+  const pos = (key) => positions[key] || { x: 40, y: 40 };
 
-  const persist = savePositions;
   const fit = (p = positions) => {
-    const pts = wf.steps.map((s) => p[s.id]).filter(Boolean); if (!pts.length) return;
-    const x0 = Math.min(...pts.map((q) => q.x)) - 40, y0 = Math.min(...pts.map((q) => q.y)) - 40;
-    const w = Math.max(...pts.map((q) => q.x)) + NODE_W + 100 - x0, h = Math.max(...pts.map((q) => q.y)) + NODE_H + 60 - y0;
+    if (!svg.current) return;
+    const items = wf.steps.map((s) => ({ p: p[s.id], z: stepSize(s, "", p) })).filter((i) => i.p); if (!items.length) return;
+    const x0 = Math.min(...items.map((i) => i.p.x)) - 40, y0 = Math.min(...items.map((i) => i.p.y)) - 40;
+    const w = Math.max(...items.map((i) => i.p.x + i.z.w)) + 100 - x0, h = Math.max(...items.map((i) => i.p.y + i.z.h)) + 60 - y0;
     const r = svg.current.getBoundingClientRect(), k = Math.max(w / r.width, h / r.height, 0.2);
     setViewBox({ x: x0 - (r.width * k - w) / 2, y: y0, w: r.width * k, h: r.height * k });
   };
-  const doArrange = () => { const p = arrange(wf); setPositions(p); persist(p); fit(p); };
+  const doArrange = () => { const p = arrangeAll(wf); setPositions(p); savePositions(p); fit(p); };
   const zoom = (f, cx, cy) => setViewBox((v) => ({ x: cx - (cx - v.x) * f, y: cy - (cy - v.y) * f, w: v.w * f, h: v.h * f }));
   useEffect(() => {
     const el = svg.current; if (!el) return;
@@ -112,12 +118,12 @@ function Graph({ state, positions, setPositions, savePositions, path, setPath, s
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   }, [mode]);
-  useEffect(() => { if (svg.current) fit(); }, [state.name, mode]);
+  useEffect(() => { fit(); }, [state.name, mode]);
   useEffect(() => {
     const key = (e) => {
       if (!["Delete", "Backspace"].includes(e.key) || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
-      if (edgeSel) { e.preventDefault(); run({ op: "remove_transition", step: edgeSel.src, label: edgeSel.label }).then(() => setEdgeSel(null)); }
-      else if (selected) { e.preventDefault(); run({ op: "remove_step", step: selected }).then(() => setSelected(null)); }
+      if (edgeSel) { e.preventDefault(); run({ op: "remove_transition", step: edgeSel.src, label: edgeSel.label }, pathOf(edgeSel.prefix)).then(() => setEdgeSel(null)); }
+      else if (selected) { e.preventDefault(); const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -128,52 +134,143 @@ function Graph({ state, positions, setPositions, savePositions, path, setPath, s
     if (pan.current) { const k = 1 / svg.current.getScreenCTM().a, p = pan.current;
       setViewBox({ ...p.view, x: p.view.x - (e.clientX - p.x) * k, y: p.view.y - (e.clientY - p.y) * k }); return; }
     if (link) setLink({ ...link, to: toPoint(e) });
-    if (!drag.current) return; const p = toPoint(e);
-    setPositions((ps) => ({ ...ps, [drag.current.id]: { x: p.x - drag.current.dx, y: p.y - drag.current.dy } })); };
-  const connect = (dst) => {
-    const src = link.src; setLink(null);
-    const used = wf.transitions[src] || {}; let label = "next", n = 2;
-    while (label in used) label = `t${n++}`;
-    run({ op: "add_transition", step: src, label, target: dst }).then(() => { setSelected(null); setEdgeSel({ src, label }); });
+    if (rt) setRt({ ...rt, to: toPoint(e) });
+    const d = drag.current; if (!d) return; const p = toPoint(e);
+    if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) < 4) return;
+    d.moved = true;
+    setGhost({ x: p.x - d.offX, y: p.y - d.offY, w: d.w, h: d.h, target: findTarget(p, d.key) });
   };
-  const onUp = () => { pan.current = null; if (link) setLink(null); if (drag.current) { drag.current = null; setPositions((ps) => { persist(ps); return ps; }); } };
+  // Deepest box under the point (excluding the dragged step and its content); root if none.
+  const findTarget = (pt, dragKey) => {
+    let best = { prefix: "", org: { x: 0, y: 0 }, rect: null };
+    const walk = (lv, prefix, org) => {
+      for (const s of lv.steps) {
+        const key = prefix + s.id; if (s.kind !== "box" || key === dragKey) continue;
+        const p = pos(key), z = stepSize(s, prefix, positions), x = org.x + p.x, y = org.y + p.y;
+        if (pt.x >= x && pt.x <= x + z.w && pt.y >= y && pt.y <= y + z.h) {
+          best = { prefix: key + "/", org: { x: x + PAD, y: y + HEADER }, rect: { x, y, w: z.w, h: z.h } };
+          walk(s.workflow, key + "/", best.org);
+        }
+      }
+    };
+    walk(wf, "", { x: 0, y: 0 });
+    return best;
+  };
+  const drop = (e) => {
+    const d = drag.current; drag.current = null; setGhost(null);
+    if (!d || !d.moved) return;
+    const p = toPoint(e), t = findTarget(p, d.key);
+    const np = { x: Math.max(0, p.x - d.offX - t.org.x), y: Math.max(0, p.y - d.offY - t.org.y) };
+    if (t.prefix === d.prefix) { const ps = { ...positions, [d.key]: np }; setPositions(ps); savePositions(ps); return; }
+    if (d.kind === "initial" || d.kind === "final") return;
+    const dest = levelOf(wf, t.prefix); let id = d.id, n = 2;
+    while (dest.steps.some((s) => s.id === id)) id = `${d.id}_${n++}`;
+    const ps = {};
+    for (const [k, v] of Object.entries(positions)) {
+      if (k === d.key) continue;
+      if (k.startsWith(d.key + "/")) ps[t.prefix + id + k.slice(d.key.length)] = v; else ps[k] = v;
+    }
+    ps[t.prefix + id] = np;
+    setPositions(ps);
+    run({ op: "move_step", step: d.id, new_id: id, dest: pathOf(t.prefix) }, pathOf(d.prefix))
+      .then(() => { savePositions(ps); setSelected(t.prefix + id); setEdgeSel(null); });
+  };
+  const connect = (prefix, dst) => {
+    const src = link.src; setLink(null);
+    const used = levelOf(wf, prefix).transitions[src] || {}; let label = "next", n = 2;
+    while (label in used) label = `t${n++}`;
+    run({ op: "add_transition", step: src, label, target: dst }, pathOf(prefix)).then(() => { setSelected(null); setEdgeSel({ prefix, src, label }); });
+  };
+  const onUp = (e) => { pan.current = null; if (link) setLink(null); if (rt) setRt(null); drop(e); };
 
+  // Steps are added inside the selected box, else next to the selection, else at the root.
+  const targetPrefix = () => {
+    if (!selected) return "";
+    const { prefix, id } = splitKey(selected);
+    return levelOf(wf, prefix)?.steps.find((s) => s.id === id)?.kind === "box" ? selected + "/" : prefix;
+  };
   const addStep = () => {
-    const ids = new Set(wf.steps.map((s) => s.id));
+    const prefix = targetPrefix(), lv = levelOf(wf, prefix);
+    const ids = new Set(lv.steps.map((s) => s.id));
     let i = 1; while (ids.has(`${kind}${i}`)) i++;
     const id = `${kind}${i}`;
-    const final = wf.steps.find((s) => s.kind === "final");
+    const final = lv.steps.find((s) => s.kind === "final");
     const step = { kind, id, ...defaults(kind, id) };
-    const wiring = kind === "final" ? {} : { next: final ? final.id : wf.steps[0].id };
-    setPositions((ps) => ({ ...ps, [id]: { x: 60 + 30 * (i % 5), y: 60 + 30 * (i % 5) } }));
-    run({ op: "add_step", step, wiring }).then(() => setSelected(id));
+    const wiring = kind === "final" ? {} : { next: final ? final.id : lv.steps[0].id };
+    setPositions((ps) => ({ ...ps, [prefix + id]: { x: 20 + 30 * (i % 5), y: 20 + 30 * (i % 5) },
+      ...(kind === "box" ? { [prefix + id + "/start"]: { x: 0, y: 0 }, [prefix + id + "/end"]: { x: 0, y: NODE_H + 70 } } : {}) }));
+    run({ op: "add_step", step, wiring }, pathOf(prefix)).then(() => setSelected(prefix + id));
   };
 
-  const edges = [];
-  for (const [src, labels] of Object.entries(wf.transitions))
-    for (const [label, dst] of Object.entries(labels)) edges.push({ src, dst, label });
-
-  const edgePath = (e) => {
-    const a = pos(e.src), b = pos(e.dst), cx = NODE_W / 2;
-    if (e.src === e.dst) return { d: `M${a.x + NODE_W},${a.y + 14} c50,-10 50,34 0,24`, lx: a.x + NODE_W + 34, ly: a.y + NODE_H / 2 };
-    if (b.y > a.y + NODE_H / 2) {
-      const x1 = a.x + cx, y1 = a.y + NODE_H, x2 = b.x + cx, y2 = b.y, k = Math.max(30, (y2 - y1) / 2);
-      return { d: `M${x1},${y1} C${x1},${y1 + k} ${x2},${y2 - k} ${x2},${y2}`, lx: (x1 + x2) / 2 + 4, ly: (y1 + y2) / 2 };
+  // Edge geometry. Detours around sibling steps/boxes lying on the way (obstacles).
+  const edgePath = (e, prefix, sz, lv) => {
+    const a = pos(prefix + e.src), b = pos(prefix + e.dst), za = sz[e.src], zb = sz[e.dst];
+    if (e.src === e.dst) return { d: `M${a.x + za.w},${a.y + 14} c50,-10 50,34 0,24`, lx: a.x + za.w + 34, ly: a.y + za.h / 2, ex: a.x + za.w, ey: a.y + 38 };
+    const obs = lv.steps.filter((s) => s.id !== e.src && s.id !== e.dst).map((s) => { const p = pos(prefix + s.id), z = sz[s.id]; return { x: p.x - 12, y: p.y - 8, r: p.x + z.w + 12, b: p.y + z.h + 8 }; });
+    const hits = (x1, y1, x2, y2) => obs.filter((o) => { for (let t = 0; t <= 1; t += 0.05) {
+      const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t; if (px >= o.x && px <= o.r && py >= o.y && py <= o.b) return true; } return false; });
+    if (b.y > a.y + za.h / 2) {
+      const x1 = a.x + za.w / 2, y1 = a.y + za.h, x2 = b.x + zb.w / 2, y2 = b.y, k = Math.max(30, (y2 - y1) / 2);
+      const hs = hits(x1, y1, x2, y2);
+      if (hs.length) {
+        const left = Math.min(...hs.map((o) => o.x)) - 14, right = Math.max(...hs.map((o) => o.r)) + 14, mid = (x1 + x2) / 2;
+        const wx = Math.abs(mid - left) < Math.abs(mid - right) ? left : right, ym = (y1 + y2) / 2, j = 14;
+        return { d: `M${x1},${y1} L${x1},${y1 + j} L${wx},${y1 + j} L${wx},${y2 - j} L${x2},${y2 - j} L${x2},${y2}`, lx: wx + (wx === right ? 6 : -6), ly: ym, anchor: wx === right ? "start" : "end", ex: x2, ey: y2 };
+      }
+      return { d: `M${x1},${y1} C${x1},${y1 + k} ${x2},${y2 - k} ${x2},${y2}`, lx: (x1 + x2) / 2 + 4, ly: (y1 + y2) / 2, ex: x2, ey: y2 };
     }
-    const x1 = a.x + NODE_W, y1 = a.y + NODE_H / 2, x2 = b.x + NODE_W, y2 = b.y + NODE_H / 2, o = 60 + Math.abs(x1 - x2) / 4;
-    return { d: `M${x1},${y1} C${x1 + o},${y1} ${x2 + o},${y2} ${x2},${y2}`, lx: Math.max(x1, x2) + o * 0.75 + 6, ly: (y1 + y2) / 2 };
+    const x1 = a.x + za.w, y1 = a.y + za.h / 2, x2 = b.x + zb.w, y2 = b.y + zb.h / 2;
+    let o = 60 + Math.abs(x1 - x2) / 4;
+    const ys = [Math.min(y1, y2), Math.max(y1, y2)], far = Math.max(x1, x2) + o;
+    for (const ob of obs) if (ob.b >= ys[0] && ob.y <= ys[1] && ob.r + 14 > far - o) o = Math.max(o, ob.r + 14 - Math.max(x1, x2));
+    return { d: `M${x1},${y1} C${x1 + o},${y1} ${x2 + o},${y2} ${x2},${y2}`, lx: Math.max(x1, x2) + o * 0.75 + 6, ly: (y1 + y2) / 2, ex: x2, ey: y2 };
+  };
+
+  // Renders one level (edges + nodes); boxes recursively render their own level inside.
+  // `org` is the absolute origin of this level's coordinate space.
+  const renderLevel = (lv, prefix, org) => {
+    const sz = Object.fromEntries(lv.steps.map((s) => [s.id, stepSize(s, prefix, positions)]));
+    const edges = [];
+    for (const [src, labels] of Object.entries(lv.transitions))
+      for (const [label, dst] of Object.entries(labels)) if (sz[src] && sz[dst]) edges.push({ src, dst, label });
+    return html`<g>
+      ${edges.map((e) => { const p = edgePath(e, prefix, sz, lv); const on = edgeSel && edgeSel.prefix === prefix && edgeSel.src === e.src && edgeSel.label === e.label;
+        const pick = (ev) => { ev.stopPropagation(); setSelected(null); setEdgeSel({ prefix, src: e.src, label: e.label }); };
+        return html`<g key=${e.src + ">" + e.label}>
+        <path class=${"edge" + (on ? " sel" : "")} d=${p.d} marker-end="url(#arrow)" />
+        <path class="hit" d=${p.d} onMouseDown=${pick} />
+        <text class=${"edge-label" + (on ? " sel" : "")} x=${p.lx} y=${p.ly} text-anchor=${p.anchor || "middle"} onMouseDown=${pick}>${e.label}</text>
+        ${on && html`<circle class="handle" cx=${p.ex} cy=${p.ey} r="8" title="glisser vers une autre étape pour changer la cible"
+          onMouseDown=${(ev) => { ev.stopPropagation(); setRt({ prefix, src: e.src, label: e.label, from: { x: org.x + p.ex, y: org.y + p.ey }, to: toPoint(ev) }); }} />`}</g>`; })}
+      ${lv.steps.map((s) => { const key = prefix + s.id, p = pos(key), { w, h } = sz[s.id], isBox = s.kind === "box";
+        const inner = { x: org.x + p.x + PAD, y: org.y + p.y + HEADER };
+        return html`
+        <g key=${s.id} class=${`node ${s.kind} ${selected === key ? "sel" : ""}`} transform=${`translate(${p.x},${p.y})`}
+           onMouseDown=${(ev) => { const pt = toPoint(ev); drag.current = { key, prefix, id: s.id, kind: s.kind, w, h, start: pt, offX: pt.x - org.x - p.x, offY: pt.y - org.y - p.y }; setSelected(key); setEdgeSel(null); ev.stopPropagation(); }}
+           onMouseUp=${(ev) => { if (link && link.prefix === prefix && s.kind !== "initial") { ev.stopPropagation(); connect(prefix, s.id); }
+             else if (rt && rt.prefix === prefix && s.kind !== "initial") { ev.stopPropagation(); const r = rt; setRt(null); run({ op: "retarget_transition", step: r.src, label: r.label, target: s.id }, pathOf(prefix)); } }}>
+          <rect class="box" width=${w} height=${h} />
+          ${s.kind === "initial" ? html`<circle class="marker" cx=${w / 2} cy=${h - 18} r="18" />
+            <text x=${w / 2 + 28} y=${h - 12}>${s.id}</text>`
+          : s.kind === "final" ? html`<circle class="marker-out" cx=${w / 2} cy="20" r="19" /><circle class="marker" cx=${w / 2} cy="20" r="11" />
+            <text x=${w / 2 + 30} y="26">${s.id}</text>`
+          : isBox ? html`<text class="k" x="12" y="22">box · ${s.id}</text>`
+          : html`<text class="k" x=${w / 2} y="22" text-anchor="middle">${s.kind}</text>
+            <text x=${w / 2} y="45" text-anchor="middle">${s.id}</text>`}
+          ${isBox && html`<g transform=${`translate(${PAD},${HEADER})`}>${renderLevel(s.workflow, key + "/", inner)}</g>`}
+          ${s.kind !== "final" && html`<circle class="handle" cx=${w / 2} cy=${h} r="7" title="glisser vers une étape pour créer une transition"
+            onMouseDown=${(ev) => { ev.stopPropagation(); setSelected(key); setEdgeSel(null);
+              setLink({ src: s.id, prefix, from: { x: org.x + p.x + w / 2, y: org.y + p.y + h }, to: toPoint(ev) }); }} />`}
+          </g>`; })}
+    </g>`;
   };
 
   return html`<div class="graph">
-    <div class="row crumbs">
-      <a onClick=${() => setPath([])}>${state.name}</a>
-      ${path.map((id, i) => html`<span key=${id}> › <a onClick=${() => setPath(path.slice(0, i + 1))}>${id}</a></span>`)}
-    </div>
     <div class="row">
       <select style=${{ width: 110 }} value=${kind} onChange=${(e) => setKind(e.target.value)}>
         ${meta.steps.map((k) => html`<option key=${k}>${k}</option>`)}</select>
-      <button onClick=${addStep}>+ Étape</button>
-      <button disabled=${!selected} onClick=${() => run({ op: "remove_step", step: selected }).then(() => setSelected(null))}>Supprimer</button>
+      <button onClick=${addStep} title="Ajoute dans la box sélectionnée, sinon au niveau de la sélection">+ Étape</button>
+      <button disabled=${!selected} onClick=${() => { const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }}>Supprimer</button>
       <button class="primary" onClick=${doArrange}>Arrange</button>
       <button title="Ajuster" onClick=${() => fit()}>⤢</button><button onClick=${() => { const v = view; zoom(0.8, v.x + v.w / 2, v.y + v.h / 2); }}>+</button><button onClick=${() => { const v = view; zoom(1.25, v.x + v.w / 2, v.y + v.h / 2); }}>−</button>
       <span class="grow"></span>
@@ -184,28 +281,11 @@ function Graph({ state, positions, setPositions, savePositions, path, setPath, s
          onMouseDown=${(e) => { if (e.target === svg.current) { setSelected(null); setEdgeSel(null); pan.current = { x: e.clientX, y: e.clientY, view }; } }}>
       <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
         <path d="M0,0 L10,5 L0,10 z" fill="#5b6574" /></marker></defs>
-      ${edges.map((e) => { const p = edgePath(e); const on = edgeSel && edgeSel.src === e.src && edgeSel.label === e.label;
-        const pick = (ev) => { ev.stopPropagation(); setSelected(null); setEdgeSel({ src: e.src, label: e.label }); };
-        return html`<g key=${e.src + e.label}>
-        <path class=${"edge" + (on ? " sel" : "")} d=${p.d} marker-end="url(#arrow)" />
-        <path class="hit" d=${p.d} onMouseDown=${pick} />
-        <text class=${"edge-label" + (on ? " sel" : "")} x=${p.lx} y=${p.ly} text-anchor="middle" onMouseDown=${pick}>${e.label}</text></g>`; })}
-      ${link && html`<line class="ghost" x1=${pos(link.src).x + NODE_W / 2} y1=${pos(link.src).y + NODE_H} x2=${link.to.x} y2=${link.to.y} />`}
-      ${wf.steps.map((s) => { const p = pos(s.id); return html`
-        <g key=${s.id} class=${`node ${s.kind} ${selected === s.id ? "sel" : ""}`} transform=${`translate(${p.x},${p.y})`}
-           onMouseDown=${(ev) => { const pt = toPoint(ev); drag.current = { id: s.id, dx: pt.x - p.x, dy: pt.y - p.y }; setSelected(s.id); setEdgeSel(null); ev.stopPropagation(); }}
-           onMouseUp=${() => { if (link && s.kind !== "initial") connect(s.id); }}
-           onDoubleClick=${() => { if (s.kind === "box") setPath([...path, s.id]); }}>
-          <rect class="box" width=${NODE_W} height=${NODE_H} />
-          ${s.kind === "initial" ? html`<circle class="marker" cx=${NODE_W / 2} cy=${NODE_H - 18} r="18" />
-            <text x=${NODE_W / 2 + 28} y=${NODE_H - 12}>${s.id}</text>`
-          : s.kind === "final" ? html`<circle class="marker-out" cx=${NODE_W / 2} cy="20" r="19" /><circle class="marker" cx=${NODE_W / 2} cy="20" r="11" />
-            <text x=${NODE_W / 2 + 30} y="26">${s.id}</text>`
-          : html`<text class="k" x=${NODE_W / 2} y="22" text-anchor="middle">${s.kind === "box" ? `box · ${s.workflow.steps.length} étapes ⤵` : s.kind}</text>
-            <text x=${NODE_W / 2} y="45" text-anchor="middle">${s.id}</text>`}
-          ${s.kind !== "final" && html`<circle class="handle" cx=${NODE_W / 2} cy=${NODE_H} r="7" title="glisser vers une étape pour créer une transition"
-            onMouseDown=${(ev) => { ev.stopPropagation(); setSelected(s.id); setEdgeSel(null); setLink({ src: s.id, to: toPoint(ev) }); }} />`}
-          </g>`; })}
+      ${renderLevel(wf, "", { x: 0, y: 0 })}
+      ${ghost && ghost.target.rect && html`<rect class="drop" x=${ghost.target.rect.x} y=${ghost.target.rect.y} width=${ghost.target.rect.w} height=${ghost.target.rect.h} />`}
+      ${ghost && html`<rect class="ghostbox" x=${ghost.x} y=${ghost.y} width=${ghost.w} height=${ghost.h} />`}
+      ${rt && html`<line class="ghost" x1=${rt.from.x} y1=${rt.from.y} x2=${rt.to.x} y2=${rt.to.y} />`}
+      ${link && html`<line class="ghost" x1=${link.from.x} y1=${link.from.y} x2=${link.to.x} y2=${link.to.y} />`}
     </svg>`}
   </div>`;
 }
@@ -242,7 +322,7 @@ function EdgeSettings({ wf, edge, run, setEdgeSel }) {
   </div>`;
 }
 
-function Settings({ state, selected, setSelected, openBox, run, setError, kinds, edgeSel, setEdgeSel }) {
+function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel }) {
   const wf = state.workflow;
   if (edgeSel) return html`<${EdgeSettings} wf=${wf} edge=${edgeSel} run=${run} setEdgeSel=${setEdgeSel} />`;
   const step = wf.steps.find((s) => s.id === selected);
@@ -256,7 +336,6 @@ function Settings({ state, selected, setSelected, openBox, run, setError, kinds,
   return html`<div class="settings">
     <${Field} key=${"id" + step.id} label="id" value=${step.id}
       onCommit=${(v) => { v = v.trim(); if (v) run({ op: "rename_step", step: step.id, new_id: v }).then(() => setSelected(v)); }} />
-    ${step.kind === "box" && html`<button class="primary" onClick=${() => openBox(step.id)}>Ouvrir la box (double-clic)</button>`}
     <div><label>kind</label><select value=${step.kind}
       onChange=${(e) => run({ op: "change_step_kind", step: step.id, kind: e.target.value, fields: defaults(e.target.value, step.id) })}>
       ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select></div>
@@ -283,50 +362,36 @@ function App() {
   const [edgeSel, setEdgeSel] = useState(null);
   const [error, setError] = useState("");
   const [kinds, setKinds] = useState([]);
-  const [path, setPathRaw] = useState([]);
   const posRef = useRef({});
   posRef.current = positions;
-  const setPath = (p) => { setPathRaw(p); setSelected(null); setEdgeSel(null); };
-  const prefix = path.map((p) => p + "/").join("");
-  let sub = state?.workflow, valid = !!state;
-  for (const id of path) { const st = sub?.steps.find((s) => s.id === id); if (st?.kind === "box") sub = st.workflow; else { valid = false; break; } }
-  useEffect(() => { if (state && !valid) setPathRaw([]); }, [state, valid]);
-  const view = valid ? sub : state?.workflow;
-  const local = {};
-  for (const [k, v] of Object.entries(positions)) if (prefix === "" ? !k.includes("/") : k.startsWith(prefix)) local[k.slice(prefix.length)] = v;
-  const merge = (full, loc) => { const out = {}; for (const [k, v] of Object.entries(full)) if (!(prefix === "" ? !k.includes("/") : k.startsWith(prefix))) out[k] = v;
-    for (const [k, v] of Object.entries(loc)) out[prefix + k] = v; return out; };
-  const setLocal = (u) => setPositions((full) => { const cur = {}; for (const [k, v] of Object.entries(full)) if (prefix === "" ? !k.includes("/") : k.startsWith(prefix)) cur[k.slice(prefix.length)] = v;
-    return merge(full, typeof u === "function" ? u(cur) : u); });
-  const savePositions = (loc) => api("PUT", `/workflows/${state.name}/positions`, { positions: merge(posRef.current, loc) }).catch(() => {});
-  useEffect(() => { // nested levels have no layout yet
-    if (!valid || !view || path.length === 0) return;
-    if (view.steps.some((s) => !(s.id in local))) setLocal((cur) => ({ ...arrange(view), ...cur }));
-  });
+  const savePositions = (p) => api("PUT", `/workflows/${state.name}/positions`, { positions: p }).catch(() => {});
+
+  // Level the settings pane works on: the selected edge's, else the selected step's.
+  const wf = state?.workflow;
+  const selLevel = edgeSel ? edgeSel.prefix : selected ? splitKey(selected).prefix : "";
+  const lvWf = wf && levelOf(wf, selLevel);
+  useEffect(() => { if (wf && !lvWf) { setSelected(null); setEdgeSel(null); } }, [wf, lvWf]);
 
   const apply = useCallback((s) => {
     setState(s);
-    setPositions((old) => {
-      const missing = s.workflow.steps.some((st) => !(st.id in s.positions) && !(st.id in old));
-      if (Object.keys(s.positions).length === 0 && missing && Object.keys(old).length === 0) return arrange(s.workflow);
-      const merged = { ...s.positions, ...old };
-      return missing ? { ...arrange(s.workflow), ...merged } : merged;
-    });
+    setPositions((old) => fillMissing(s.workflow, { ...s.positions, ...old }));
   }, []);
   const refresh = () => api("GET", "/workflows").then((r) => setNames(r.workflows));
   useEffect(() => { refresh(); api("GET", "/meta").then((m) => setKinds(m.steps)); }, []);
 
   const select = async (n) => {
-    setPathRaw([]); setError(""); setSelected(null); setEdgeSel(null); setPositions({});
+    setError(""); setSelected(null); setEdgeSel(null); setPositions({});
     try { apply(await api("GET", `/workflows/${n}`)); } catch (e) { setError(e.message); }
   };
   const create = async (name) => { try { setPositions({}); apply(await api("POST", "/workflows", { name })); refresh(); } catch (e) { setError(e.message); } };
   const del = async (n) => { if (!confirm(`Supprimer ${n} ?`)) return;
     await api("DELETE", `/workflows/${n}`); if (state?.name === n) setState(null); refresh(); };
-  const run = async (op) => { setError(""); try { const s = await api("POST", `/workflows/${state.name}/ops`, { ...op, path }); apply(s); refresh(); }
+  const run = async (op, path = []) => { setError(""); try { const s = await api("POST", `/workflows/${state.name}/ops`, { ...op, path }); apply(s); refresh(); }
     catch (e) { setError(e.message); throw e; } };
   const onChat = (s) => { apply(s); refresh(); };
+  const quiet = (op, path) => run(op, path).catch(() => {});
 
+  const selId = selected && !edgeSel ? splitKey(selected).id : null;
   return html`<div class="app">
     <${WorkflowList} names=${names} current=${state?.name} onSelect=${select} onCreate=${create} onDelete=${del} />
     <div class="pane" style=${{ minHeight: 0 }}>
@@ -335,9 +400,12 @@ function App() {
     </div>
     <div class="pane right">
       ${state ? html`
-        <${Graph} state=${{ ...state, workflow: view }} positions=${local} setPositions=${setLocal} savePositions=${savePositions} path=${path} setPath=${setPath} selected=${selected}
-          setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${(op) => run(op).catch(() => {})} setError=${setError} />
-        <${Settings} state=${{ ...state, workflow: view }} openBox=${(id) => setPath([...path, id])} selected=${selected} setSelected=${setSelected} run=${(op) => run(op).catch(() => {})} setError=${setError} kinds=${kinds} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} />`
+        <${Graph} state=${state} positions=${positions} setPositions=${setPositions} savePositions=${savePositions} selected=${selected}
+          setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${quiet} setError=${setError} />
+        ${lvWf && html`<${Settings} state=${{ ...state, workflow: lvWf }} selected=${selId}
+          setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
+          run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}
+          edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} />`}`
       : html`<div class="settings">Choisis ou crée un workflow.</div>`}
     </div>
   </div>`;

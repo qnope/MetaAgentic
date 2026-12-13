@@ -89,6 +89,24 @@ class UiTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/workflows/w/ops", {
             "path": ["start"], "op": "remove_step", "step": "x"})[0], 400)
 
+    def test_move_step_between_levels(self):
+        self.call("POST", "/api/workflows", {"name": "w"})
+        self.call("POST", "/api/workflows/w/ops", {"op": "add_step", "step": {"kind": "box", "id": "b",
+            "workflow": {"steps": [{"kind": "initial", "id": "bs", "transitions": ["next"]},
+                                   {"kind": "final", "id": "be"}], "transitions": {"bs": {"next": "be"}}}},
+            "wiring": {"next": "end"}})
+        self.call("POST", "/api/workflows/w/ops", {"op": "add_step",
+            "step": {"kind": "human", "id": "ask", "prompt": "?"}, "wiring": {"next": "end"}})
+        status, state = self.call("POST", "/api/workflows/w/ops", {"op": "move_step", "step": "ask", "dest": ["b"]})
+        self.assertEqual(status, 200, state)
+        ids = [s["id"] for s in state["workflow"]["steps"]]
+        self.assertNotIn("ask", ids)
+        box = [s for s in state["workflow"]["steps"] if s["id"] == "b"][0]
+        self.assertIn("ask", [s["id"] for s in box["workflow"]["steps"]])
+        status, state = self.call("POST", "/api/workflows/w/ops", {"op": "move_step", "step": "ask", "path": ["b"], "dest": []})
+        self.assertEqual(status, 200, state)
+        self.assertEqual(self.call("POST", "/api/workflows/w/ops", {"op": "move_step", "step": "b", "dest": ["b"]})[0], 400)
+
     def test_scxml_final_state(self):
         wf = Workflow.load(Path(__file__).parent.parent / "workflow.json")
         self.assertIn("final", to_scxml(wf))

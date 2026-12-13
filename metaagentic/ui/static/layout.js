@@ -2,8 +2,37 @@
 // layers are ordered by barycenter to reduce crossings.
 export const NODE_W = 170, NODE_H = 64;
 const GAP_X = 50, GAP_Y = 70, MARGIN = 40;
+export const PAD = 20, HEADER = 34;
 
-export function arrange(wf) {
+// Size of a step: boxes grow to contain their children (positions are relative to the box's content area).
+export function stepSize(step, prefix, positions) {
+  if (step.kind !== "box") return { w: NODE_W, h: NODE_H };
+  const pfx = prefix + step.id + "/";
+  let w = 0, h = 0;
+  for (const c of step.workflow.steps) {
+    const p = positions[pfx + c.id] || { x: 0, y: 0 }, z = stepSize(c, pfx, positions);
+    w = Math.max(w, p.x + z.w); h = Math.max(h, p.y + z.h);
+  }
+  return { w: Math.max(NODE_W, w + 2 * PAD), h: Math.max(NODE_H, h + HEADER + PAD) };
+}
+
+// Positions for a whole workflow tree (keys "box/child"), inner levels first so boxes can be sized.
+export function arrangeAll(wf, prefix = "", margin = MARGIN) {
+  const pos = {};
+  for (const s of wf.steps)
+    if (s.kind === "box") Object.assign(pos, arrangeAll(s.workflow, prefix + s.id + "/", 0));
+  const local = arrange(wf, (s) => stepSize(s, prefix, { ...pos }), margin);
+  for (const [k, v] of Object.entries(local)) pos[prefix + k] = v;
+  return pos;
+}
+
+// Fills in the positions missing from `positions` at every level (keeps existing ones).
+export function fillMissing(wf, positions) {
+  const all = arrangeAll(wf);
+  return { ...all, ...positions };
+}
+
+export function arrange(wf, sizeOf = () => ({ w: NODE_W, h: NODE_H }), margin = MARGIN) {
   const ids = wf.steps.map((s) => s.id);
   const out = Object.fromEntries(ids.map((i) => [i, []]));
   for (const [src, labels] of Object.entries(wf.transitions))
@@ -39,8 +68,18 @@ export function arrange(wf) {
   const layers = Array.from({ length: depth + 1 }, () => []);
   ids.forEach((i) => layers[layer[i]].push(i));
 
+  // Long edges get one dummy node per skipped layer: it reserves a free lane so the edge
+  // does not have to cross the steps (or boxes) of the layers in between.
   const preds = Object.fromEntries(ids.map((i) => [i, []]));
-  ids.forEach((i) => fwd[i].forEach((v) => preds[v].push(i)));
+  const dummies = new Set();
+  ids.forEach((u) => fwd[u].forEach((v) => {
+    let prev = u;
+    for (let l = layer[u] + 1; l < layer[v]; l++) {
+      const d = `~${u}>${v}~${l}`;
+      dummies.add(d); preds[d] = [prev]; layers[l].push(d); prev = d;
+    }
+    preds[v].push(prev);
+  }));
   const rank = {};
   layers.forEach((l) => l.forEach((i, k) => (rank[i] = k)));
   for (let pass = 0; pass < 4; pass++) {
@@ -50,14 +89,16 @@ export function arrange(wf) {
       layers[d].forEach((i, k) => (rank[i] = k));
     }
   }
-  const tallest = Math.max(...layers.map((l) => l.length));
-  const rowW = tallest * (NODE_W + GAP_X) - GAP_X;
+  const size = Object.fromEntries(wf.steps.map((s) => [s.id, sizeOf(s)]));
+  dummies.forEach((d) => (size[d] = { w: 40, h: 0 }));
+  const rowWidth = (l) => l.reduce((a, i) => a + size[i].w, 0) + Math.max(0, l.length - 1) * GAP_X;
+  const rowW = Math.max(...layers.map(rowWidth));
   const pos = {};
-  layers.forEach((l, d) => {
-    const w = l.length * (NODE_W + GAP_X) - GAP_X;
-    l.forEach((i, k) => {
-      pos[i] = { x: MARGIN + (rowW - w) / 2 + k * (NODE_W + GAP_X), y: MARGIN + d * (NODE_H + GAP_Y) };
-    });
+  let y = margin;
+  layers.forEach((l) => {
+    let x = margin + (rowW - rowWidth(l)) / 2;
+    l.forEach((i) => { if (!dummies.has(i)) pos[i] = { x, y }; x += size[i].w + GAP_X; });
+    y += Math.max(NODE_H, ...l.map((i) => size[i].h)) + GAP_Y;
   });
   return pos;
 }

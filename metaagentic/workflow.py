@@ -297,3 +297,42 @@ class Workflow:
     @classmethod
     def from_json(cls, text: str) -> "Workflow":
         return cls.from_dict(json.loads(text))
+
+
+def descend(wf: Workflow, path: list) -> Workflow:
+    """The workflow nested in the chain of box steps `path` (empty: `wf` itself)."""
+    for step_id in path:
+        step = wf.steps.get(step_id)
+        if step is None or step.kind != "box":
+            raise WorkflowError(f"{step_id!r} is not a box step")
+        wf = step.workflow
+    return wf
+
+
+def move_step(wf: Workflow, src_path: list, dest_path: list, step_id: str, new_id: str | None = None) -> None:
+    """Moves a step to another level (re-parenting). Its transitions are dropped (they
+    pointed into the old level) and its predecessors are rewired to its successor; in the new level it is wired to the final step."""
+    src, dst = descend(wf, src_path), descend(wf, dest_path)
+    step = src.steps.get(step_id)
+    if step is None:
+        raise WorkflowError(f"unknown step {step_id!r}")
+    if step.kind in ("initial", "final"):
+        raise WorkflowError("initial and final steps cannot be moved to another level")
+    if dest_path[:len(src_path) + 1] == src_path + [step_id]:
+        raise WorkflowError("a box cannot be moved into itself")
+    new_id = new_id or step_id
+    if new_id in dst.steps:
+        raise WorkflowError(f"duplicate step id {new_id!r}")
+    # Predecessors are bypassed: they now point to the step's successor.
+    successor = next((t for t in src.wiring.get(step_id, {}).values() if t != step_id), None)
+    if successor is not None:
+        for sid, labels in list(src.wiring.items()):
+            for label, target in list(labels.items()):
+                if target == step_id and sid != step_id:
+                    src.retarget_transition(sid, label, successor)
+    src.remove_step(step_id)
+    step.id = new_id
+    labels = list(step.transitions) or ["next"]
+    final = next(s for s in dst.steps.values() if s.kind == "final")
+    step.transitions = []
+    dst.add_step(step, {label: final.id for label in labels})

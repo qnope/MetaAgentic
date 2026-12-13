@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from ..clients import available_clients
 from ..steps import StepError, available_steps, create_step
-from ..workflow import Workflow, WorkflowError
+from ..workflow import Workflow, WorkflowError, descend, move_step
 from .chat import chat
 from .scxml import to_scxml
 
@@ -109,16 +109,6 @@ def apply_op(wf: Workflow, op: dict) -> None:
         raise ApiError(f"unknown operation {kind!r}")
 
 
-def descend(wf: Workflow, path: list) -> Workflow:
-    """The workflow nested in the chain of box steps `path` (empty: `wf` itself)."""
-    for step_id in path:
-        step = wf.steps.get(step_id)
-        if step is None or step.kind != "box":
-            raise ApiError(f"{step_id!r} is not a box step")
-        wf = step.workflow
-    return wf
-
-
 class App:
     def __init__(self, store: Store, chat_fn: Callable = chat):
         self.store, self.chat_fn = store, chat_fn
@@ -158,6 +148,11 @@ class App:
                     s.delete(name)
                     return {"ok": True}
                 return self.state(name)
+            if rest == ["ops"] and method == "POST" and body.get("op") == "move_step":
+                wf = s.load(name)
+                move_step(wf, body.get("path") or [], body.get("dest") or [], body["step"], body.get("new_id"))
+                s.save(name, wf)
+                return self.state(name, wf)
             if rest == ["ops"] and method == "POST":
                 wf = s.load(name)
                 side = s.side(name)
@@ -202,6 +197,7 @@ def make_handler(app: App):
         def _send(self, status: int, payload: bytes, ctype: str) -> None:
             self.send_response(status)
             self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)

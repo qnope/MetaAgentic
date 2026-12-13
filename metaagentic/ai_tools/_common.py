@@ -14,7 +14,7 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from metaagentic.steps import StepError  # noqa: E402
-from metaagentic.workflow import Workflow, WorkflowError  # noqa: E402
+from metaagentic.workflow import Workflow, WorkflowError, descend  # noqa: E402
 
 
 def json_object(text: str) -> dict:
@@ -27,14 +27,22 @@ def json_object(text: str) -> dict:
     return value
 
 
+def add_path_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--path", "-p", default="", metavar="BOX/BOX",
+                        help="edit the workflow nested in this chain of box ids (default: the top level)")
+
+
 def run_tool(parser: argparse.ArgumentParser,
              edit: Callable[[Workflow, argparse.Namespace], str]) -> None:
     """`parser` must define a positional `workflow` (path). `edit` mutates the workflow and
     returns a confirmation message; the file is saved only if the workflow stays valid."""
+    if not any(a.dest == "path" for a in parser._actions) and not getattr(parser, "no_path", False):
+        add_path_option(parser)
     args = parser.parse_args()
     try:
         workflow = Workflow.load(args.workflow)
-        message = edit(workflow, args)
+        target = descend(workflow, [p for p in args.path.split("/") if p]) if getattr(args, "path", "") and not getattr(parser, "no_path", False) else workflow
+        message = edit(target, args)
         workflow.save(args.workflow)
     except (WorkflowError, StepError) as e:
         sys.exit(f"error: {e}")
