@@ -9,13 +9,14 @@ The core idea: successively call `claude -p` (or an equivalent harness), feeding
 
 ## Status
 
-Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, and `Agent`. Not yet implemented: steps, transitions, workflows, the loader, `execute_workflow`, the designer.
+Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. Not yet implemented: `WorkflowStep`/`BoxStep`, transitions, workflows, the loader, `execute_workflow`, the designer.
 
 ### Layout
 
 - `metaagentic/clients/`: `Client` (base, retry/validation loop in `run`), `CliClient` (CLI harnesses), `ClaudeClient`, `CursorClient`, `registry.py` (plugin extension point).
 - `metaagentic/agent.py`: `Agent` (name, system prompt, client, optional model, effort, json_schema).
 - `metaagentic/schema.py`: `extract_json` and `validate` (built on `jsonschema`).
+- `metaagentic/steps/`: `Step` (base, `run(input) -> output`, `from_dict`), `registry.py` (`register_step`/`create_step`, plugin extension point), one file per built-in kind (`initial.py`, `final.py`, `agentic.py`, `script.py`, `human.py`, `natural.py`).
 - `tests/`: unit tests (`unittest`), harnesses are faked through an injectable runner.
 - `.github/workflows/ci.yml`: tests on Linux, Windows and macOS (Python 3.10 and 3.13).
 

@@ -1,0 +1,33 @@
+"""Extension point: plugins register new step kinds here by `kind`."""
+from __future__ import annotations
+
+from .base import Step, StepError
+
+_REGISTRY: dict[str, type[Step]] = {}
+
+
+def register_step(cls: type[Step]) -> type[Step]:
+    if not cls.kind:
+        raise ValueError(f"{cls.__name__} must define a non-empty `kind`")
+    if cls.kind in _REGISTRY and _REGISTRY[cls.kind] is not cls:
+        raise ValueError(f"step kind {cls.kind!r} already registered")
+    _REGISTRY[cls.kind] = cls
+    return cls
+
+
+def create_step(data: dict) -> Step:
+    """Build a step from its JSON object, e.g. {"kind": "script", "id": "s1", ...}."""
+    if "kind" not in data:
+        raise StepError(f"step {data.get('id')!r} has no `kind`")
+    options = dict(data)
+    kind = options.pop("kind")
+    try:
+        cls = _REGISTRY[kind]
+    except KeyError:
+        raise StepError(
+            f"unknown step kind {kind!r} (known: {', '.join(sorted(_REGISTRY))})") from None
+    return cls.from_dict(options)
+
+
+def available_steps() -> list[str]:
+    return sorted(_REGISTRY)
