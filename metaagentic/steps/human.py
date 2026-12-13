@@ -1,16 +1,17 @@
 """Step requesting input from a human."""
 from __future__ import annotations
 
+import json
 from typing import Callable
 
-from .base import Step
+from .base import OUTPUT_KEY, Data, Step
 from .registry import register_step
 
 
 
 @register_step
 class HumanStep(Step):
-    """Shows `prompt` and the input to a human, returns their answer."""
+    """Shows `prompt` and the input (as JSON) to a human; the answer is `{"output": answer}`."""
     kind = "human"
 
     def __init__(self, id: str, prompt: str = "", ask: Callable[[str], str] | None = None):
@@ -18,6 +19,7 @@ class HumanStep(Step):
         self.prompt = prompt
         self._ask = ask or input
 
-    def run(self, input: str) -> str:
-        message = "\n\n".join(p for p in (self.prompt, input) if p)
-        return self._ask(f"{message}\n> " if message else "> ")
+    def run(self, input: Data) -> Data:
+        shown = json.dumps(input, indent=2, ensure_ascii=False) if input else ""
+        message = "\n\n".join(p for p in (self.prompt, shown) if p)
+        return {OUTPUT_KEY: self._ask(f"{message}\n> " if message else "> ")}

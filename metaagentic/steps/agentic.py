@@ -1,16 +1,24 @@
 """Step running an Agent."""
 from __future__ import annotations
 
+import json
+
 from ..agent import Agent
 from ..clients import create_client
-from .base import Step, StepError
+from ..schema import extract_json
+from .base import OUTPUT_KEY, Data, Step, StepError
 from .registry import register_step
 
 
 
 @register_step
 class AgenticStep(Step):
-    """Runs an Agent. `prompt` may contain `{input}`; otherwise the input is appended."""
+    """Runs an Agent. `prompt` may contain `{key}` placeholders filled from the input dict
+    (non-string values are JSON-encoded); without any, the input is appended as JSON.
+
+    The output is the agent's JSON object when it returns one (e.g. with `json_schema`),
+    otherwise `{"output": <text>}`.
+    """
     kind = "agentic"
 
     def __init__(self, id: str, agent: Agent, prompt: str = ""):
@@ -18,12 +26,26 @@ class AgenticStep(Step):
         self.agent = agent
         self.prompt = prompt
 
-    def run(self, input: str) -> str:
-        if "{input}" in self.prompt:
-            prompt = self.prompt.replace("{input}", input)
-        else:
-            prompt = f"{self.prompt}\n\n{input}" if self.prompt else input
-        return self.agent.run(prompt)
+    def run(self, input: Data) -> Data:
+        prompt, used = self.prompt, False
+        for key, value in input.items():
+            placeholder = "{" + key + "}"
+            if placeholder in prompt:
+                used = True
+                prompt = prompt.replace(
+                    placeholder, value if isinstance(value, str) else json.dumps(value))
+        if not used:
+            payload = json.dumps(input, indent=2, ensure_ascii=False)
+            prompt = f"{prompt}\n\n{payload}" if prompt else payload
+        answer = self.agent.run(prompt)
+        if self.agent.json_schema is not None:
+            try:
+                parsed = extract_json(answer)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                return parsed
+        return {OUTPUT_KEY: answer}
 
     @classmethod
     def from_dict(cls, data: dict) -> "AgenticStep":

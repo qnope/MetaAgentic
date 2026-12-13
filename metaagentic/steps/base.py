@@ -2,6 +2,13 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Any
+
+#: Data flowing between steps: a JSON-serializable dictionary.
+Data = dict[str, Any]
+
+#: Key under which plain-text results are stored (agent answer, script stdout, human reply).
+OUTPUT_KEY = "output"
 
 
 class StepError(RuntimeError):
@@ -9,7 +16,7 @@ class StepError(RuntimeError):
 
 
 class Step(ABC):
-    """Takes the previous step's output as `input`, returns its own output.
+    """Takes the previous step's output (a dict) as `input`, returns its own output (a dict).
 
     Steps hold no shared state: data flows through transitions only.
     """
@@ -23,7 +30,7 @@ class Step(ABC):
         self.id = id
 
     @abstractmethod
-    def run(self, input: str) -> str: ...
+    def run(self, input: Data) -> Data: ...
 
     @classmethod
     def from_dict(cls, data: dict) -> "Step":

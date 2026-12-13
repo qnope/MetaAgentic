@@ -47,6 +47,8 @@ A single node of a workflow. Kinds:
 | `WorkflowStep` | Runs another workflow (reusable across workflows) |
 | `BoxStep` | Like a workflow, but defined inline in the parent; a container of Steps (including its own initial and final) |
 
+Step I/O: `run(input: dict) -> dict` (`Data` in `steps/base.py`). Plain-text results live under the `"output"` key (`OUTPUT_KEY`): agent answer without JSON, script stdout that is not a JSON object, human reply. `AgenticStep` prompts use `{key}` placeholders (else the input is appended as JSON); with a `json_schema` the agent's JSON object becomes the output. `ScriptStep` gets the input as JSON on stdin and a JSON-object stdout is used as is. `NaturalStep` functions are `dict -> dict`.
+
 ### Transition
 
 Transitions must be explicitly defined to move from one step to another. Each step's output is passed to the next step as input.

@@ -1,11 +1,12 @@
 """Step running a script."""
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from typing import Callable
 
-from .base import Step, StepError
+from .base import OUTPUT_KEY, Data, Step, StepError
 from .registry import register_step
 
 
@@ -21,7 +22,8 @@ def _interpreters() -> dict[str, list[str]]:
 
 @register_step
 class ScriptStep(Step):
-    """Runs inline script code; the input goes to stdin, stdout is the output."""
+    """Runs inline script code. Stdin receives the input as JSON; stdout is the output:
+    a JSON object is used as is, anything else becomes `{"output": <text>}`."""
     kind = "script"
 
     def __init__(self, id: str, script: str, language: str = "python",
@@ -33,10 +35,10 @@ class ScriptStep(Step):
         self.script, self.language, self.timeout = script, language, timeout
         self._runner = runner or subprocess.run
 
-    def run(self, input: str) -> str:
+    def run(self, input: Data) -> Data:
         argv = _interpreters()[self.language] + [self.script]
         try:
-            proc = self._runner(argv, input=input, capture_output=True, text=True,
+            proc = self._runner(argv, input=json.dumps(input), capture_output=True, text=True,
                                 timeout=self.timeout)
         except FileNotFoundError as e:
             raise StepError(f"script step {self.id!r}: interpreter not found: {argv[0]}") from e
@@ -45,4 +47,9 @@ class ScriptStep(Step):
         if proc.returncode != 0:
             raise StepError(f"script step {self.id!r}: exit code {proc.returncode}: "
                             f"{proc.stderr.strip()}")
-        return proc.stdout.strip()
+        text = proc.stdout.strip()
+        try:
+            parsed = json.loads(text)
+        except json.JSONDecodeError:
+            parsed = None
+        return parsed if isinstance(parsed, dict) else {OUTPUT_KEY: text}

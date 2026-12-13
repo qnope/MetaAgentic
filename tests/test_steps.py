@@ -19,22 +19,31 @@ class Echo(Client):
         return "answer"
 
 
-def upper(s):
-    return s.upper()
+def upper(d):
+    return {k: v.upper() for k, v in d.items()}
 
 
 class StepsTest(unittest.TestCase):
     def test_initial_final_passthrough(self):
-        self.assertEqual(InitialStep("i").run("x"), "x")
-        self.assertEqual(FinalStep("f").run("x"), "x")
+        self.assertEqual(InitialStep("i").run({"a": 1}), {"a": 1})
+        self.assertEqual(FinalStep("f").run({"a": 1}), {"a": 1})
 
     def test_agentic_placeholder_and_append(self):
         c = Echo()
         a = Agent("a", "sys", c)
-        self.assertEqual(AgenticStep("s", a, "Review: {input}!").run("code"), "answer")
-        AgenticStep("s", a, "Review").run("code")
-        AgenticStep("s", a).run("code")
-        self.assertEqual(c.prompts, ["Review: code!", "Review\n\ncode", "code"])
+        inp = {"code": "x=1", "n": 2}
+        self.assertEqual(AgenticStep("s", a, "Review {code} ({n})!").run(inp),
+                         {"output": "answer"})
+        AgenticStep("s", a, "Review").run({"code": "x"})
+        AgenticStep("s", a).run({"code": "x"})
+        js = '{\n  "code": "x"\n}'
+        self.assertEqual(c.prompts, ["Review x=1 (2)!", "Review\n\n" + js, js])
+
+    def test_agentic_json_output(self):
+        c = Echo()
+        c.complete = lambda *a, **k: '```json\n{"score": 3}\n```'
+        a = Agent("a", "sys", c, json_schema={"type": "object"})
+        self.assertEqual(AgenticStep("s", a).run({}), {"score": 3})
 
     def test_agentic_from_json(self):
         step = create_step({"kind": "agentic", "id": "s", "client": "claude",
@@ -47,8 +56,10 @@ class StepsTest(unittest.TestCase):
 
     def test_script_real_python(self):
         step = create_step({"kind": "script", "id": "s",
-                            "script": "import sys; print(sys.stdin.read().upper())"})
-        self.assertEqual(step.run("abc"), "ABC")
+                            "script": "import sys, json; d = json.load(sys.stdin); print(json.dumps({k: v.upper() for k, v in d.items()}))"})
+        self.assertEqual(step.run({"a": "b"}), {"a": "B"})
+        text = create_step({"kind": "script", "id": "t", "script": "print('hi')"})
+        self.assertEqual(text.run({}), {"output": "hi"})
 
     def test_script_failure_and_runner(self):
         calls = []
@@ -58,8 +69,8 @@ class StepsTest(unittest.TestCase):
             return subprocess.CompletedProcess(argv, 2, "", "boom")
         step = ScriptStep("s", "echo hi", "bash", runner=runner)
         with self.assertRaisesRegex(StepError, "exit code 2: boom"):
-            step.run("in")
-        self.assertEqual(calls, [(["bash", "-c", "echo hi"], "in")])
+            step.run({"k": "in"})
+        self.assertEqual(calls, [(["bash", "-c", "echo hi"], '{"k": "in"}')])
 
     def test_script_unknown_language(self):
         with self.assertRaises(StepError):
@@ -68,12 +79,14 @@ class StepsTest(unittest.TestCase):
     def test_human(self):
         asked = []
         step = HumanStep("h", "Approve?", ask=lambda m: asked.append(m) or "yes")
-        self.assertEqual(step.run("plan"), "yes")
-        self.assertEqual(asked, ["Approve?\n\nplan\n> "])
+        self.assertEqual(step.run({"plan": "p"}), {"output": "yes"})
+        self.assertEqual(asked, ['Approve?\n\n{\n  "plan": "p"\n}\n> '])
 
     def test_natural_callable_and_reference(self):
-        self.assertEqual(NaturalStep("n", upper).run("a"), "A")
-        self.assertEqual(NaturalStep("n", "tests.test_steps:upper").run("a"), "A")
+        self.assertEqual(NaturalStep("n", upper).run({"k": "a"}), {"k": "A"})
+        self.assertEqual(NaturalStep("n", "tests.test_steps:upper").run({"k": "a"}), {"k": "A"})
+        with self.assertRaises(StepError):
+            NaturalStep("n", lambda d: "not a dict").run({})
         with self.assertRaises(StepError):
             NaturalStep("n", "nomodule")
         with self.assertRaises(StepError):
@@ -93,8 +106,9 @@ class StepsTest(unittest.TestCase):
             kind = "reverse"
 
             def run(self, input):
-                return input[::-1]
-        self.assertEqual(create_step({"kind": "reverse", "id": "r"}).run("ab"), "ba")
+                return {"v": input["v"][::-1]}
+        self.assertEqual(create_step({"kind": "reverse", "id": "r"}).run({"v": "ab"}),
+                         {"v": "ba"})
         with self.assertRaises(ValueError):
             register_step(type("Other", (Step,), {"kind": "reverse", "run": lambda s, i: i}))
         with self.assertRaises(StepError):
