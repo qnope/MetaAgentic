@@ -1,4 +1,4 @@
-"""Shared helpers for the ai-tools scripts: load a workflow file, edit it, save it back.
+"""Shared helpers for the ai_tools scripts: load a workflow file, edit it, save it back.
 
 Each tool is a small CLI an agent can call. Success: prints a confirmation, exit 0.
 Failure (invalid edit): prints the error on stderr, exit 1, and the file is left untouched.
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from metaagentic.steps import StepError  # noqa: E402
 from metaagentic.workflow import Workflow, WorkflowError  # noqa: E402

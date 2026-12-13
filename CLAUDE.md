@@ -16,6 +16,7 @@ Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and 
 - `metaagentic/clients/`: `Client` (base, retry/validation loop in `run`), `CliClient` (CLI harnesses), `ClaudeClient`, `CursorClient`, `registry.py` (plugin extension point).
 - `metaagentic/agent.py`: `Agent` (name, system prompt, client, optional model, effort, json_schema).
 - `metaagentic/schema.py`: `extract_json` and `validate` (built on `jsonschema`).
+- `metaagentic/ai_tools/`: scripts to edit workflows (add/update/remove steps and transitions).
 - `metaagentic/steps/`: `Step` (base, `run(input) -> output`, `from_dict`), `registry.py` (`register_step`/`create_step`, plugin extension point), one file per built-in kind (`initial.py`, `final.py`, `agentic.py`, `script.py`, `human.py`, `natural.py`).
 - `metaagentic/workflow.py`: `Workflow` (`from_dict`/`from_json`, validation, `run`).
 - `tests/`: unit tests (`unittest`), harnesses are faked through an injectable runner.
@@ -93,4 +94,4 @@ python execute_workflow.py <workflow.json> [--input JSON]  # run a workflow
 
 ## AI tools
 
-`ai-tools/` holds scripts that let an agent edit workflows (add/update/remove steps and transitions). They must be updated whenever a feature is added or changed in `Workflow` or the steps (new operation, new step kind or field, ...), so they always expose the full editing surface.
+`metaagentic/ai_tools/` holds scripts that let an agent edit workflows (add/update/remove steps and transitions). They must be updated whenever a feature is added or changed in `Workflow` or the steps (new operation, new step kind or field, ...), so they always expose the full editing surface.
