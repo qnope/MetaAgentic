@@ -9,7 +9,7 @@ The core idea: successively call `claude -p` (or an equivalent harness), feeding
 
 ## Status
 
-Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. `Workflow` (validation, execution) with transition labels declared by steps and wired by the workflow. Workflow save/load (`Workflow.save`/`load`, `Step.to_dict`) and `execute_workflow.py`. Not yet implemented: `WorkflowStep`/`BoxStep`, the designer.
+Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. `Workflow` (validation, execution) with transition labels declared by steps and wired by the workflow. Workflow save/load (`Workflow.save`/`load`, `Step.to_dict`) and `execute_workflow.py`. The designer web UI (`metaagentic/ui/`, first version). `WorkflowStep` and `BoxStep` (`steps/box.py`).
 
 ### Layout
 
@@ -17,8 +17,9 @@ Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and 
 - `metaagentic/agent.py`: `Agent` (name, system prompt, client, optional model, effort, json_schema).
 - `metaagentic/schema.py`: `extract_json` and `validate` (built on `jsonschema`).
 - `metaagentic/ai_tools/`: scripts to edit workflows (add/update/remove steps and transitions).
-- `metaagentic/steps/`: `Step` (base, `run(input) -> output`, `from_dict`), `registry.py` (`register_step`/`create_step`, plugin extension point), one file per built-in kind (`initial.py`, `final.py`, `agentic.py`, `script.py`, `human.py`, `natural.py`).
+- `metaagentic/steps/`: `Step` (base, `run(input) -> output`, `from_dict`), `registry.py` (`register_step`/`create_step`, plugin extension point), one file per built-in kind (`initial.py`, `final.py`, `agentic.py`, `script.py`, `human.py`, `natural.py`, `box.py`).
 - `metaagentic/workflow.py`: `Workflow` (`from_dict`/`from_json`, validation, `run`).
+- `metaagentic/ui/`: designer web UI. `server.py` (stdlib HTTP server + JSON API over a workflows directory; sidecar `.ui/<name>.json` holds node positions and chat), `chat.py` (AI chat that returns the full updated workflow, validated with retry), `scxml.py` (workflow -> SCXML), `static/` (React via esm.sh import map + htm, no build step; `layout.js` = "arrange"). Three panes: workflow list, chat, graph (+ step settings). Run: `python -m metaagentic.ui [dir] [--port N]`. Needs internet for the React CDN. Any new `Workflow` operation must be added to `apply_op` in `server.py`. Box steps are edited in place: ops take a `path` (chain of box ids), the graph is navigated by double-clicking a box (breadcrumb), and SCXML renders boxes as compound states.
 - `tests/`: unit tests (`unittest`), harnesses are faked through an injectable runner.
 - `.github/workflows/ci.yml`: tests on Linux, Windows and macOS (Python 3.10 and 3.13).
 
@@ -47,8 +48,8 @@ A single node of a workflow. Kinds:
 | `ScriptStep` | Runs a script (python, bash, powershell, ...) |
 | `HumanStep` | Requests input from a human |
 | `NaturalStep` | Takes a Python function and executes it directly |
-| `WorkflowStep` | Runs another workflow (reusable across workflows) |
-| `BoxStep` | Like a workflow, but defined inline in the parent; a container of Steps (including its own initial and final) |
+| `WorkflowStep` | Runs another workflow loaded from a JSON file (`path`, relative to the cwd; reference cycles are an error) |
+| `BoxStep` | Like a workflow, but defined inline in the parent (`workflow`: a workflow object with its own initial and final steps) |
 
 Step I/O: `run(input: dict) -> dict` (`Data` in `steps/base.py`). Plain-text results live under the `"output"` key (`OUTPUT_KEY`): agent answer without JSON, script stdout that is not a JSON object, human reply. `AgenticStep` prompts use `{key}` placeholders (else the input is appended as JSON); with a `json_schema` the agent's JSON object becomes the output. `ScriptStep` gets the input as JSON on stdin and a JSON-object stdout is used as is. `NaturalStep` functions are `dict -> dict`.
 

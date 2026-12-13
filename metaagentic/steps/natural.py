@@ -36,6 +36,11 @@ class NaturalStep(Step):
         return result
 
 
+def identity(input: Data) -> Data:
+    """Default function of a new natural step: passes its input on unchanged."""
+    return input
+
+
 def _resolve(ref: str) -> Callable:
     module, _, attr = ref.partition(":")
     if not module or not attr:

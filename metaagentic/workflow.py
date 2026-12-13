@@ -156,6 +156,25 @@ class Workflow:
             raise WorkflowError(f"unknown step {target!r}")
         self._mutate(lambda: self.wiring[step_id].__setitem__(label, target))
 
+    def rename_step(self, step_id: str, new_id: str) -> None:
+        """Changes the id of a step, updating the transitions leaving it and those targeting
+        it. Raises an error (workflow unchanged) if `new_id` is empty or already used."""
+        step = self.steps.get(step_id)
+        if step is None:
+            raise WorkflowError(f"unknown step {step_id!r}")
+        if not new_id:
+            raise WorkflowError("new step id must be non-empty")
+        if new_id == step_id:
+            return
+        if new_id in self.steps:
+            raise WorkflowError(f"duplicate step id {new_id!r}")
+        step.id = new_id
+        self.steps = {(new_id if k == step_id else k): v for k, v in self.steps.items()}
+        self.wiring = {(new_id if k == step_id else k):
+                       {label: (new_id if t == step_id else t) for label, t in m.items()}
+                       for k, m in self.wiring.items()}
+        self.initial = new_id if self.initial == step_id else self.initial
+
     def remove_step(self, step_id: str) -> None:
         """Removes a step, the transitions leaving it and those targeting it (which are
         also undeclared from their source step). The workflow must stay valid, otherwise

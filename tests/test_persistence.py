@@ -16,7 +16,7 @@ DOC = {
         {"kind": "script", "id": "s", "transitions": ["next"], "script": "print(1)",
          "language": "python"},
         {"kind": "agentic", "id": "a", "transitions": ["next"], "client": "claude",
-         "name": "a", "system_prompt": "sys", "prompt": "hi",
+         "system_prompt": "sys", "prompt": "hi",
          "client_options": {"max_attempts": 2}, "model": "m", "json_schema": {"type": "object"}},
         {"kind": "human", "id": "h", "transitions": ["next"], "prompt": "ok?"},
         {"kind": "natural", "id": "n", "transitions": ["next"], "function": "json:loads"},

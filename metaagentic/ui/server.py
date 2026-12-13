@@ -1,0 +1,255 @@
+"""HTTP server of the UI: JSON API over a workflows directory + static React front end."""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable
+from urllib.parse import urlparse
+
+from ..clients import available_clients
+from ..steps import StepError, available_steps, create_step
+from ..workflow import Workflow, WorkflowError
+from .chat import chat
+from .scxml import to_scxml
+
+STATIC = Path(__file__).parent / "static"
+NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css"}
+
+
+class ApiError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+class Store:
+    """Workflows are `<dir>/<name>.json`; positions and chat live in `<dir>/.ui/<name>.json`."""
+
+    def __init__(self, root: Path):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        (self.root / ".ui").mkdir(exist_ok=True)
+
+    def _path(self, name: str) -> Path:
+        if not NAME_RE.match(name) or name.startswith("."):
+            raise ApiError(f"invalid workflow name {name!r}")
+        return self.root / f"{name}.json"
+
+    def _side(self, name: str) -> Path:
+        self._path(name)
+        return self.root / ".ui" / f"{name}.json"
+
+    def names(self) -> list[str]:
+        files = sorted(self.root.glob("*.json"), key=lambda p: -p.stat().st_mtime)
+        return [p.stem for p in files]
+
+    def load(self, name: str) -> Workflow:
+        path = self._path(name)
+        if not path.exists():
+            raise ApiError(f"unknown workflow {name!r}", 404)
+        return Workflow.load(path)
+
+    def save(self, name: str, workflow: Workflow) -> None:
+        workflow.save(self._path(name))
+
+    def create(self, name: str) -> None:
+        if self._path(name).exists():
+            raise ApiError(f"workflow {name!r} already exists", 409)
+        self.save(name, Workflow.from_dict({
+            "name": name,
+            "steps": [{"kind": "initial", "id": "start", "transitions": ["next"]},
+                      {"kind": "final", "id": "end"}],
+            "transitions": {"start": {"next": "end"}}}))
+
+    def delete(self, name: str) -> None:
+        self.load(name)
+        self._path(name).unlink()
+        self._side(name).unlink(missing_ok=True)
+
+    def side(self, name: str) -> dict:
+        try:
+            data = json.loads(self._side(name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        return {"positions": data.get("positions", {}), "chat": data.get("chat", [])}
+
+    def save_side(self, name: str, side: dict) -> None:
+        self._side(name).write_text(json.dumps(side, ensure_ascii=False), encoding="utf-8")
+
+
+def apply_op(wf: Workflow, op: dict) -> None:
+    """Editing operations of the graph (one per `Workflow` mutation method)."""
+    kind = op.get("op")
+    if kind == "add_step":
+        step = create_step(op["step"])
+        wf.add_step(step, op.get("wiring") or {})
+    elif kind == "remove_step":
+        wf.remove_step(op["step"])
+    elif kind == "update_step":
+        wf.update_step(op["step"], op["fields"])
+    elif kind == "rename_step":
+        wf.rename_step(op["step"], op["new_id"])
+    elif kind == "change_step_kind":
+        wf.change_step_kind(op["step"], op["kind"], op.get("fields"))
+    elif kind == "add_transition":
+        wf.add_transition(op["step"], op["label"], op["target"])
+    elif kind == "remove_transition":
+        wf.remove_transition(op["step"], op["label"])
+    elif kind == "retarget_transition":
+        wf.retarget_transition(op["step"], op["label"], op["target"])
+    elif kind == "set_properties":
+        wf.name = op.get("name", wf.name)
+        wf.max_steps = int(op.get("max_steps", wf.max_steps))
+    else:
+        raise ApiError(f"unknown operation {kind!r}")
+
+
+def descend(wf: Workflow, path: list) -> Workflow:
+    """The workflow nested in the chain of box steps `path` (empty: `wf` itself)."""
+    for step_id in path:
+        step = wf.steps.get(step_id)
+        if step is None or step.kind != "box":
+            raise ApiError(f"{step_id!r} is not a box step")
+        wf = step.workflow
+    return wf
+
+
+class App:
+    def __init__(self, store: Store, chat_fn: Callable = chat):
+        self.store, self.chat_fn = store, chat_fn
+
+    def state(self, name: str, wf: Workflow | None = None) -> dict:
+        wf = wf or self.store.load(name)
+        return {"name": name, "workflow": wf.to_dict(), "scxml": to_scxml(wf),
+                **self.store.side(name)}
+
+    def handle(self, method: str, path: str, body: dict) -> tuple[int, object]:
+        parts = [p for p in path.split("/") if p]
+        try:
+            return 200, self._route(method, parts, body)
+        except ApiError as e:
+            return e.status, {"error": str(e)}
+        except (WorkflowError, StepError, KeyError, TypeError, ValueError) as e:
+            return 400, {"error": f"{type(e).__name__}: {e}" if isinstance(e, KeyError) else str(e)}
+        except Exception as e:  # harness failures, etc.
+            return 500, {"error": str(e)}
+
+    def _route(self, method: str, parts: list[str], body: dict):
+        s = self.store
+        if parts[:1] != ["api"]:
+            raise ApiError("not found", 404)
+        parts = parts[1:]
+        if parts == ["meta"]:
+            return {"steps": available_steps(), "clients": available_clients()}
+        if parts == ["workflows"]:
+            if method == "POST":
+                s.create(body.get("name", ""))
+                return self.state(body["name"])
+            return {"workflows": s.names()}
+        if len(parts) >= 2 and parts[0] == "workflows":
+            name, rest = parts[1], parts[2:]
+            if not rest:
+                if method == "DELETE":
+                    s.delete(name)
+                    return {"ok": True}
+                return self.state(name)
+            if rest == ["ops"] and method == "POST":
+                wf = s.load(name)
+                side = s.side(name)
+                path = body.get("path") or []
+                prefix = "".join(f"{p}/" for p in path)
+                target = descend(wf, path)
+                for op in body["ops"] if "ops" in body else [body]:
+                    apply_op(target, op)
+                    if op.get("op") == "rename_step" and prefix + op["step"] in side["positions"]:
+                        side["positions"][prefix + op["new_id"]] = \
+                            side["positions"].pop(prefix + op["step"])
+                s.save(name, wf)
+                s.save_side(name, side)
+                return self.state(name, wf)
+            if rest == ["positions"] and method == "PUT":
+                side = s.side(name)
+                side["positions"] = body["positions"]
+                s.save_side(name, side)
+                return {"ok": True}
+            if rest == ["chat"] and method == "POST":
+                wf, side = s.load(name), s.side(name)
+                message = body["message"]
+                reply, new = self.chat_fn(wf, side["chat"], message)
+                side["chat"] += [{"role": "user", "content": message},
+                                 {"role": "assistant", "content": reply}]
+                if new is not None:
+                    new.name = new.name or wf.name
+                    s.save(name, new)
+                    wf = new
+                s.save_side(name, side)
+                return self.state(name, wf)
+            if rest == ["chat"] and method == "DELETE":
+                side = s.side(name)
+                side["chat"] = []
+                s.save_side(name, side)
+                return self.state(name)
+        raise ApiError("not found", 404)
+
+
+def make_handler(app: App):
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, status: int, payload: bytes, ctype: str) -> None:
+            self.send_response(status)
+            self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _api(self, method: str) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(length) or b"{}")
+                if not isinstance(body, dict):
+                    raise ValueError
+            except ValueError:
+                return self._send(400, b'{"error": "invalid JSON body"}', "application/json")
+            status, payload = app.handle(method, urlparse(self.path).path, body)
+            self._send(status, json.dumps(payload, ensure_ascii=False).encode(),
+                       "application/json")
+
+        def do_GET(self):
+            path = urlparse(self.path).path
+            if path.startswith("/api/"):
+                return self._api("GET")
+            file = (STATIC / (path.lstrip("/") or "index.html")).resolve()
+            if STATIC.resolve() not in file.parents or not file.is_file():
+                return self._send(404, b"not found", "text/plain")
+            self._send(200, file.read_bytes(), TYPES.get(file.suffix, "application/octet-stream"))
+
+        def do_POST(self): self._api("POST")
+        def do_PUT(self): self._api("PUT")
+        def do_DELETE(self): self._api("DELETE")
+
+        def log_message(self, *args): pass
+
+    return Handler
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="MetaAgentic designer UI.")
+    parser.add_argument("directory", nargs="?", default="workflows",
+                        help="directory holding the workflow JSON files (default: workflows)")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--no-browser", action="store_true")
+    args = parser.parse_args(argv)
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(App(Store(args.directory))))
+    url = f"http://127.0.0.1:{args.port}"
+    print(f"MetaAgentic UI on {url} (workflows: {args.directory})")
+    if not args.no_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0

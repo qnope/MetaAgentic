@@ -13,3 +13,6 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 include = ["metaagentic*"]
+
+[tool.setuptools.package-data]
+"metaagentic.ui" = ["static/*"]

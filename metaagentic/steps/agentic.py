@@ -34,7 +34,7 @@ class AgenticStep(Step):
             raise StepError(f"agentic step {self.id!r}: built in code, client is unknown "
                             f"so it cannot be saved")
         a = self.agent
-        out = {"client": self.client_name, "name": a.name, "system_prompt": a.system_prompt,
+        out = {"client": self.client_name, "system_prompt": a.system_prompt,
                "prompt": self.prompt}
         if self.client_options:
             out["client_options"] = self.client_options
@@ -67,14 +67,14 @@ class AgenticStep(Step):
     @classmethod
     def from_dict(cls, data: dict) -> "AgenticStep":
         """JSON: id, client (name), prompt, system_prompt, model, effort, json_schema,
-        client_options (kwargs for the client), name (agent name, defaults to id)."""
+        client_options (kwargs for the client). The agent is named after the step id."""
         data = dict(data)
         try:
             id = data.pop("id")
             client_name = data.pop("client")
             client_options = data.pop("client_options", {})
             client = create_client(client_name, **client_options)
-            agent = Agent(data.pop("name", id), data.pop("system_prompt", ""), client,
+            agent = Agent(id, data.pop("system_prompt", ""), client,
                           model=data.pop("model", None), effort=data.pop("effort", None),
                           json_schema=data.pop("json_schema", None))
             step = cls(id, agent, data.pop("prompt", ""))

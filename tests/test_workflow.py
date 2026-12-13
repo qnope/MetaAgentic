@@ -115,6 +115,21 @@ class RemovalTest(unittest.TestCase):
         with self.assertRaises(WorkflowError):
             wf.remove_transition("r", "nope")
 
+    def test_rename_step_updates_wiring(self):
+        wf = self.make()
+        wf.rename_step("r", "review")
+        self.assertIn("review", wf.steps)
+        self.assertEqual(wf.steps["review"].id, "review")
+        self.assertEqual(wf.wiring["i"], {"go": "review"})
+        self.assertIn("review", wf.wiring)
+        self.assertNotIn("r", wf.wiring)
+        wf.rename_step("i", "begin")
+        self.assertEqual(wf.initial, "begin")
+        with self.assertRaises(WorkflowError):
+            wf.rename_step("review", "f")
+        with self.assertRaises(WorkflowError):
+            wf.rename_step("zzz", "q")
+
     def test_remove_step_drops_incoming_transitions(self):
         wf = self.make()
         wf.remove_step("x")
@@ -184,3 +199,37 @@ class EditTest(unittest.TestCase):
         with self.assertRaises(WorkflowError):
             wf.change_step_kind("s", "final")
         self.assertEqual(wf.steps["s"].kind, "human")
+
+
+class NestedWorkflowTest(unittest.TestCase):
+    INNER = {"steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
+                       {"kind": "script", "id": "s", "transitions": ["n"],
+                        "script": "import json,sys; d=json.load(sys.stdin); print(json.dumps({'x': d['x']+1}))"},
+                       {"kind": "final", "id": "f"}],
+             "transitions": {"i": {"go": "s"}, "s": {"n": "f"}}}
+
+    def outer(self, step):
+        return Workflow.from_dict({"steps": [
+            {"kind": "initial", "id": "i", "transitions": ["go"]},
+            {**step, "transitions": ["n"]}, {"kind": "final", "id": "f"}],
+            "transitions": {"i": {"go": "b"}, "b": {"n": "f"}}})
+
+    def test_box(self):
+        wf = self.outer({"kind": "box", "id": "b", "workflow": self.INNER})
+        self.assertEqual(wf.run({"x": 1}), {"x": 2})
+        self.assertEqual(Workflow.from_dict(wf.to_dict()).to_dict(), wf.to_dict())
+
+    def test_invalid_box(self):
+        with self.assertRaises(StepError):
+            self.outer({"kind": "box", "id": "b", "workflow": {"steps": []}})
+
+    def test_workflow_step_and_cycle(self):
+        import json, os, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            inner = os.path.join(d, "inner.json")
+            json.dump(self.INNER, open(inner, "w"))
+            self.assertEqual(self.outer({"kind": "workflow", "id": "b", "path": inner}).run({"x": 1}), {"x": 2})
+            loop = os.path.join(d, "loop.json")
+            self.outer({"kind": "workflow", "id": "b", "path": loop}).save(loop)
+            with self.assertRaisesRegex(StepError, "cycle"):
+                Workflow.load(loop).run({})
