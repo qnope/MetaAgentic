@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .steps import TRANSITION_KEY, Data, FinalStep, InitialStep, Step, create_step
 
@@ -76,6 +76,11 @@ class Workflow:
 
     def next_step(self, step: Step, output: Data) -> tuple[str, Data]:
         """Resolve the transition emitted by `step`; returns (target id, data to pass on)."""
+        label, data = self.resolve_transition(step, output)
+        return self.wiring[step.id][label], data
+
+    def resolve_transition(self, step: Step, output: Data) -> tuple[str, Data]:
+        """Returns (label emitted by `step`, data to pass on without the reserved key)."""
         data = dict(output)
         label = data.pop(TRANSITION_KEY, None)
         if label is None:
@@ -87,17 +92,25 @@ class Workflow:
         if label not in step.transitions:
             raise WorkflowError(f"step {step.id!r} emitted unknown transition {label!r} "
                                 f"(known: {sorted(step.transitions)})")
-        return self.wiring[step.id][label], data
+        return label, data
 
-    def run(self, input: Data | None = None) -> Data:
+    def run(self, input: Data | None = None,
+            on_event: Callable[[str, str, str | None, str | None], None] | None = None) -> Data:
+        """Runs the workflow. `on_event(event, step_id, label, target)` is called with
+        event "enter" before a step runs and "transition" after it emitted a label."""
         data: Data = dict(input or {})
         current = self.initial
         for _ in range(self.max_steps):
             step = self.steps[current]
+            if on_event:
+                on_event("enter", step.id, None, None)
             data = step.run(data)
             if isinstance(step, FinalStep):
                 return data
-            current, data = self.next_step(step, data)
+            label, data = self.resolve_transition(step, data)
+            current = self.wiring[step.id][label]
+            if on_event:
+                on_event("transition", step.id, label, current)
         raise WorkflowError(f"exceeded max_steps={self.max_steps} (infinite loop?)")
 
     @classmethod

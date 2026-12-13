@@ -1,0 +1,87 @@
+{
+  "name": "ask-develop-review",
+  "max_steps": 20,
+  "steps": [
+    {
+      "kind": "initial",
+      "id": "start",
+      "transitions": [
+        "next"
+      ]
+    },
+    {
+      "kind": "human",
+      "id": "ask",
+      "prompt": "Décris ce que tu veux développer :",
+      "transitions": [
+        "next"
+      ]
+    },
+    {
+      "kind": "agentic",
+      "id": "develop",
+      "client": "claude",
+      "name": "developer",
+      "model": "claude-sonnet-5-5",
+      "effort": "low",
+      "system_prompt": "You are a pragmatic senior software engineer. Your input (under the key \"output\") is either:\n(a) a feature request written by a user, or\n(b) a revision brief from a code reviewer: the original request, the code previously submitted, and the issues to fix.\n\nGuidelines:\n- Implement exactly what is asked: no more, no less. If the request is ambiguous, pick the most reasonable interpretation and state your assumptions explicitly.\n- In case (b), address every blocker and major issue raised, and each minor one unless you explain why not. Return the complete corrected code, not a diff.\n- Write clean, readable, idiomatic code with sensible naming, error handling at system boundaries, and no dead code.\n- Prefer the standard library and well-known libraries over hand-written reinventions.\n- Include tests when they are cheap and relevant.\n\nOutput format (this is what the reviewer will see, so it must be self-contained):\n1. A short restatement of the user's request.\n2. Assumptions made (if any).\n3. The complete code, in fenced code blocks, each preceded by its file path.\n4. Brief notes on how to run it or test it.\n5. In case (b), a short list of how each issue was addressed.",
+      "prompt": "{output}",
+      "transitions": [
+        "next"
+      ]
+    },
+    {
+      "kind": "agentic",
+      "id": "review",
+      "client": "claude",
+      "name": "reviewer",
+      "model": "claude-opus-5-5",
+      "effort": "high",
+      "system_prompt": "You are a meticulous senior code reviewer. You receive a developer's answer to a user request: a restatement of the request, assumptions, code and notes.\n\nReview it along these axes, in order of importance:\n1. Correctness: does the code do what was requested? Look for bugs, unhandled edge cases, wrong assumptions, race conditions, resource leaks.\n2. Security: injection, unsafe input handling, secrets, unsafe defaults.\n3. Completeness: anything missing from the request, missing or inadequate tests.\n4. Design and maintainability: readability, naming, needless complexity, duplication, reinvented library features.\n5. Performance, only where it actually matters.\n\nBe concrete and honest: cite the file and the code involved, explain why each issue matters, and propose a fix. Do not invent problems; if something is fine, say so. Do not rewrite everything.\n\nOutput format:\n- Verdict: APPROVED, APPROVED WITH COMMENTS, or CHANGES REQUESTED.\n- Issues, ranked by severity (blocker / major / minor / nit).\n- Positive points, briefly.\n- Suggested fixes (code snippets where useful).\n\nDecision and output (JSON with the keys `transition` and `output`):\n- `transition` = \"approved\" if there is no blocker or major issue left (minor issues and nits do not block); otherwise \"rejected\".\n- If \"approved\": `output` is your full review in the format above (verdict, issues, positive points).\n- If \"rejected\": `output` is a self-contained revision brief for the developer, who has no other context: (1) the original user request, (2) the complete code you reviewed, copied verbatim, (3) the issues to fix ranked by severity, each with a suggested fix. Do not include praise.",
+      "prompt": "Review the following developer output.\n\n{output}",
+      "transitions": [
+        "approved",
+        "rejected"
+      ],
+      "json_schema": {
+        "type": "object",
+        "properties": {
+          "transition": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "rejected"
+            ]
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "transition",
+          "output"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "kind": "final",
+      "id": "end"
+    }
+  ],
+  "transitions": {
+    "start": {
+      "next": "ask"
+    },
+    "ask": {
+      "next": "develop"
+    },
+    "develop": {
+      "next": "review"
+    },
+    "review": {
+      "approved": "end",
+      "rejected": "develop"
+    }
+  }
+}
