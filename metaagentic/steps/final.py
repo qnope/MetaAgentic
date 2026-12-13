@@ -5,7 +5,6 @@ from .base import Data, Step
 from .registry import register_step
 
 
-
 @register_step
 class FinalStep(Step):
     """Exit point of a workflow or box: its input is the result."""

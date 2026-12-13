@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import htm from "htm";
-import { arrangeAll, fillMissing, stepSize, NODE_W, NODE_H, PAD, HEADER } from "./layout.js";
+import { arrangeAll, fillMissing, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
 
 const html = htm.bind(React.createElement);
 
@@ -28,14 +28,14 @@ const FIELDS = {
 };
 
 const DEFAULTS = {
-  agentic: (id) => ({ client: "claude", system_prompt: "", prompt: "{{previous}}" }),
+  agentic: () => ({ client: "claude", system_prompt: "", prompt: "{{previous}}" }),
   script: () => ({ script: "print('hello')" }),
   natural: () => ({ function: "metaagentic.steps.natural:identity" }),
   human: () => ({ prompt: "" }),
   workflow: () => ({ path: "" }),
   box: () => ({ workflow: { steps: [{ kind: "initial", id: "start", transitions: ["next"] }, { kind: "final", id: "end" }], transitions: { start: { next: "end" } } } }),
 };
-const defaults = (kind, id) => (DEFAULTS[kind] ? DEFAULTS[kind](id) : {});
+const defaults = (kind) => (DEFAULTS[kind] ? DEFAULTS[kind]() : {});
 
 function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
   const [name, setName] = useState("");
@@ -87,10 +87,9 @@ const pathOf = (prefix) => prefix.split("/").filter(Boolean);
 const levelOf = (wf, prefix) => { let w = wf; for (const id of pathOf(prefix)) { const st = w?.steps.find((x) => x.id === id); if (st?.kind !== "box") return null; w = st.workflow; } return w; };
 const splitKey = (key) => { const i = key.lastIndexOf("/"); return { prefix: key.slice(0, i + 1), id: key.slice(i + 1) }; };
 
-function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, setError }) {
+function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, kinds }) {
   const [mode, setMode] = useState("graph");
   const [kind, setKind] = useState("agentic");
-  const [meta, setMeta] = useState({ steps: [] });
   const drag = useRef(null);
   const [link, setLink] = useState(null);
   const [ghost, setGhost] = useState(null);
@@ -98,7 +97,6 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
   const [view, setViewBox] = useState({ x: 0, y: 0, w: 900, h: 900 });
   const pan = useRef(null);
   const svg = useRef();
-  useEffect(() => { api("GET", "/meta").then(setMeta).catch(() => {}); }, []);
   const wf = state.workflow;
   const pos = (key) => positions[key] || { x: 40, y: 40 };
 
@@ -195,7 +193,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
     let i = 1; while (ids.has(`${kind}${i}`)) i++;
     const id = `${kind}${i}`;
     const final = lv.steps.find((s) => s.kind === "final");
-    const step = { kind, id, ...defaults(kind, id) };
+    const step = { kind, id, ...defaults(kind) };
     const wiring = kind === "final" ? {} : { next: final ? final.id : lv.steps[0].id };
     setPositions((ps) => ({ ...ps, [prefix + id]: { x: 20 + 30 * (i % 5), y: 20 + 30 * (i % 5) },
       ...(kind === "box" ? { [prefix + id + "/start"]: { x: 0, y: 0 }, [prefix + id + "/end"]: { x: 0, y: NODE_H + 70 } } : {}) }));
@@ -268,7 +266,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
   return html`<div class="graph">
     <div class="row">
       <select style=${{ width: 110 }} value=${kind} onChange=${(e) => setKind(e.target.value)}>
-        ${meta.steps.map((k) => html`<option key=${k}>${k}</option>`)}</select>
+        ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select>
       <button onClick=${addStep} title="Ajoute dans la box sélectionnée, sinon au niveau de la sélection">+ Étape</button>
       <button disabled=${!selected} onClick=${() => { const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }}>Supprimer</button>
       <button class="primary" onClick=${doArrange}>Arrange</button>
@@ -404,7 +402,7 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
     <${Field} key=${"id" + step.id} label="id" value=${step.id}
       onCommit=${(v) => { v = v.trim(); if (v) run({ op: "rename_step", step: step.id, new_id: v }).then(() => setSelected(v)); }} />
     <div><label>kind</label><select value=${step.kind}
-      onChange=${(e) => run({ op: "change_step_kind", step: step.id, kind: e.target.value, fields: defaults(e.target.value, step.id) })}>
+      onChange=${(e) => run({ op: "change_step_kind", step: step.id, kind: e.target.value, fields: defaults(e.target.value) })}>
       ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select></div>
     ${(FIELDS[step.kind] || []).map(([f, t]) => html`<${Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
       refs=${REF_FIELDS[f] && (REF_FIELDS[f] === "expr" ? refs.condition : refs.prompt)} refMode=${REF_FIELDS[f]}
@@ -433,8 +431,6 @@ function App() {
   const [edgeSel, setEdgeSel] = useState(null);
   const [error, setError] = useState("");
   const [kinds, setKinds] = useState([]);
-  const posRef = useRef({});
-  posRef.current = positions;
   const savePositions = (p) => api("PUT", `/workflows/${state.name}/positions`, { positions: p }).catch(() => {});
 
   // Level the settings pane works on: the selected edge's, else the selected step's.
@@ -472,7 +468,7 @@ function App() {
     <div class="pane right">
       ${state ? html`
         <${Graph} state=${state} positions=${positions} setPositions=${setPositions} savePositions=${savePositions} selected=${selected}
-          setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${quiet} setError=${setError} />
+          setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${quiet} kinds=${kinds} />
         ${lvWf && html`<${Settings} state=${{ ...state, workflow: lvWf }} selected=${selId}
           setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
           run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}

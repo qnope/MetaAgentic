@@ -10,14 +10,13 @@ from .base import OUTPUT_KEY, Data, Step, StepError
 from .registry import register_step
 
 
-def _interpreters() -> dict[str, list[str]]:
-    return {
-        "python": [sys.executable, "-c"],
-        "bash": ["bash", "-c"],
-        "sh": ["sh", "-c"],
-        "powershell": ["powershell", "-NoProfile", "-Command"],
-        "pwsh": ["pwsh", "-NoProfile", "-Command"],
-    }
+_INTERPRETERS = {
+    "python": [sys.executable, "-c"],
+    "bash": ["bash", "-c"],
+    "sh": ["sh", "-c"],
+    "powershell": ["powershell", "-NoProfile", "-Command"],
+    "pwsh": ["pwsh", "-NoProfile", "-Command"],
+}
 
 
 @register_step
@@ -29,9 +28,9 @@ class ScriptStep(Step):
     def __init__(self, id: str, script: str, language: str = "python",
                  timeout: float | None = None, runner: Callable | None = None):
         super().__init__(id)
-        if language not in _interpreters():
+        if language not in _INTERPRETERS:
             raise StepError(f"script step {id!r}: unknown language {language!r} "
-                            f"(known: {', '.join(sorted(_interpreters()))})")
+                            f"(known: {', '.join(sorted(_INTERPRETERS))})")
         self.script, self.language, self.timeout = script, language, timeout
         self._runner = runner or subprocess.run
 
@@ -42,7 +41,7 @@ class ScriptStep(Step):
         return out
 
     def run(self, input: Data, context: dict | None = None) -> Data:
-        argv = _interpreters()[self.language] + [self.script]
+        argv = _INTERPRETERS[self.language] + [self.script]
         try:
             proc = self._runner(argv, input=json.dumps(input), capture_output=True, text=True,
                                 timeout=self.timeout)

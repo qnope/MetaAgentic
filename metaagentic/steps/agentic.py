@@ -11,7 +11,6 @@ from .registry import register_step
 from . import template
 
 
-
 @register_step
 class AgenticStep(Step):
     """Runs an Agent. `prompt` may reference outputs (`{{plan}}`, `{{review.score}}`,

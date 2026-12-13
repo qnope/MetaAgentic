@@ -63,15 +63,16 @@ class Workflow:
                 raise WorkflowError(f"transitions given for unknown step {sid!r}")
         for step in self.steps.values():
             wired = self.wiring.get(step.id, {})
-            if step.id in finals:
+            if isinstance(step, FinalStep):
                 if step.transitions or wired:
                     raise WorkflowError(f"final step {step.id!r} cannot have transitions")
                 continue
             if not step.transitions:
                 raise WorkflowError(f"step {step.id!r} declares no transition")
-            if set(step.conditions) - set(step.transitions):
-                raise WorkflowError(f"step {step.id!r}: condition for undeclared label "
-                                    f"{sorted(set(step.conditions) - set(step.transitions))[0]!r}")
+            undeclared = sorted(set(step.conditions) - set(step.transitions))
+            if undeclared:
+                raise WorkflowError(
+                    f"step {step.id!r}: condition for undeclared label {undeclared[0]!r}")
             if set(wired) != set(step.transitions):
                 raise WorkflowError(
                     f"step {step.id!r}: wired transitions {sorted(wired)} "
@@ -113,38 +114,27 @@ class Workflow:
         """Changes kind-specific fields of a step (not `id`, `kind` nor `transitions`, which
         have their own operations). The workflow must stay valid, otherwise it is left
         unchanged and an error is raised."""
-        old = self.steps.get(step_id)
-        if old is None:
-            raise WorkflowError(f"unknown step {step_id!r}")
-        forbidden = set(fields) & {"id", "kind", "transitions"}
-        if forbidden:
-            raise WorkflowError(f"cannot update {sorted(forbidden)} of step {step_id!r}")
-        new = create_step({**old.to_dict(), **fields})
-        self._mutate(lambda: self.steps.__setitem__(step_id, new))
+        self._replace_step(step_id, self._step(step_id).to_dict(), fields)
 
     def change_step_kind(self, step_id: str, kind: str, fields: dict | None = None) -> None:
         """Replaces a step by one of another `kind` (with its kind-specific `fields`), keeping
         its id, declared transitions and wiring. The workflow must stay valid, otherwise it is
         left unchanged and an error is raised."""
-        old = self.steps.get(step_id)
-        if old is None:
-            raise WorkflowError(f"unknown step {step_id!r}")
-        fields = fields or {}
+        base = {"kind": kind, "id": step_id, "transitions": list(self._step(step_id).transitions)}
+        self._replace_step(step_id, base, fields or {})
+
+    def _replace_step(self, step_id: str, base: dict, fields: dict) -> None:
         forbidden = set(fields) & {"id", "kind", "transitions"}
         if forbidden:
-            raise WorkflowError(f"cannot set {sorted(forbidden)} in `fields`")
-        new = create_step({"kind": kind, "id": step_id,
-                           "transitions": list(old.transitions), **fields})
+            raise WorkflowError(f"cannot update {sorted(forbidden)} of step {step_id!r}")
+        new = create_step({**base, **fields})
         self._mutate(lambda: self.steps.__setitem__(step_id, new))
 
     def add_transition(self, step_id: str, label: str, target: str) -> None:
         """Declares the transition `label` on `step_id` and wires it to `target`. The
         workflow must stay valid, otherwise it is left unchanged and an error is raised."""
-        step = self.steps.get(step_id)
-        if step is None:
-            raise WorkflowError(f"unknown step {step_id!r}")
-        if target not in self.steps:
-            raise WorkflowError(f"unknown step {target!r}")
+        step = self._step(step_id)
+        self._step(target)
         if label in self.wiring.get(step_id, {}):
             raise WorkflowError(f"step {step_id!r} already has a transition {label!r}")
 
@@ -157,31 +147,21 @@ class Workflow:
     def remove_transition(self, step_id: str, label: str) -> None:
         """Removes the transition `label` of `step_id` (its wiring and its declaration).
         The workflow must stay valid, otherwise it is left unchanged and an error is raised."""
-        step = self.steps.get(step_id)
-        if step is None:
-            raise WorkflowError(f"unknown step {step_id!r}")
-        if label not in self.wiring.get(step_id, {}):
-            raise WorkflowError(f"step {step_id!r} has no wired transition {label!r}")
+        self._wired(step_id, label)
         self._mutate(lambda: self._drop_transition(step_id, label))
 
     def retarget_transition(self, step_id: str, label: str, target: str) -> None:
         """Points the transition `label` of `step_id` to another step. The workflow must
         stay valid, otherwise it is left unchanged and an error is raised."""
-        if step_id not in self.steps:
-            raise WorkflowError(f"unknown step {step_id!r}")
-        if label not in self.wiring.get(step_id, {}):
-            raise WorkflowError(f"step {step_id!r} has no wired transition {label!r}")
-        if target not in self.steps:
-            raise WorkflowError(f"unknown step {target!r}")
-        self._mutate(lambda: self.wiring[step_id].__setitem__(label, target))
+        wired = self._wired(step_id, label)
+        self._step(target)
+        self._mutate(lambda: wired.__setitem__(label, target))
 
     def set_condition(self, step_id: str, label: str, expression: str | None) -> None:
         """Sets the condition of the transition `label` of `step_id` (None or empty: removes
         it, the label becomes a fallback). The workflow must stay valid, otherwise it is left
         unchanged and an error is raised."""
-        step = self.steps.get(step_id)
-        if step is None:
-            raise WorkflowError(f"unknown step {step_id!r}")
+        step = self._step(step_id)
         if label not in step.transitions:
             raise WorkflowError(f"step {step_id!r} has no transition {label!r}")
         if expression and expression.strip():
@@ -193,9 +173,7 @@ class Workflow:
     def rename_step(self, step_id: str, new_id: str) -> None:
         """Changes the id of a step, updating the transitions leaving it and those targeting
         it. Raises an error (workflow unchanged) if `new_id` is empty or already used."""
-        step = self.steps.get(step_id)
-        if step is None:
-            raise WorkflowError(f"unknown step {step_id!r}")
+        step = self._step(step_id)
         if not new_id:
             raise WorkflowError("new step id must be non-empty")
         if new_id == step_id:
@@ -219,8 +197,7 @@ class Workflow:
         """Removes a step, the transitions leaving it and those targeting it (which are
         also undeclared from their source step). The workflow must stay valid, otherwise
         it is left unchanged and an error is raised."""
-        if step_id not in self.steps:
-            raise WorkflowError(f"unknown step {step_id!r}")
+        self._step(step_id)
 
         def apply() -> None:
             for sid, labels in list(self.wiring.items()):
@@ -231,14 +208,28 @@ class Workflow:
             del self.steps[step_id]
         self._mutate(apply)
 
+    def _step(self, step_id: str) -> Step:
+        try:
+            return self.steps[step_id]
+        except KeyError:
+            raise WorkflowError(f"unknown step {step_id!r}") from None
+
+    def _wired(self, step_id: str, label: str) -> dict[str, str]:
+        """The wiring of `step_id`, which must hold `label`."""
+        self._step(step_id)
+        wired = self.wiring.get(step_id, {})
+        if label not in wired:
+            raise WorkflowError(f"step {step_id!r} has no wired transition {label!r}")
+        return wired
+
     def _drop_transition(self, step_id: str, label: str) -> None:
+        step = self.steps[step_id]
         del self.wiring[step_id][label]
         if not self.wiring[step_id]:
             del self.wiring[step_id]
-        transitions = self.steps[step_id].transitions
-        if label in transitions:
-            transitions.remove(label)
-        self.steps[step_id].conditions.pop(label, None)
+        if label in step.transitions:
+            step.transitions.remove(label)
+        step.conditions.pop(label, None)
 
     def _mutate(self, apply: Callable[[], None]) -> None:
         """Applies `apply` then re-validates; restores the previous state on failure."""
@@ -256,12 +247,6 @@ class Workflow:
                 steps[sid].conditions = conditions
             raise
 
-    def next_step(self, step: Step, output: Data,
-                  context: dict | None = None) -> tuple[str, Data]:
-        """Resolve the transition emitted by `step`; returns (target id, data to pass on)."""
-        label, data = self.resolve_transition(step, output, context)
-        return self.wiring[step.id][label], data
-
     def resolve_transition(self, step: Step, output: Data,
                            context: dict | None = None) -> tuple[str, Data]:
         """Returns (label emitted by `step`, data to pass on without the reserved key).
@@ -269,29 +254,27 @@ class Workflow:
         in `context`, where the step's id maps to `data`), else its single fallback."""
         data = dict(output)
         label = data.pop(TRANSITION_KEY, None)
-        if label is None and step.conditions:
+        if label is None:
             scope = {**(context or {}), step.id: data}
             for candidate in step.transitions:
-                expression = step.conditions.get(candidate)
+                if candidate not in step.conditions:
+                    continue
                 try:
-                    holds = expression is not None and condition.evaluate(expression, scope)
+                    holds = condition.evaluate(step.conditions[candidate], scope)
                 except StepError as e:
                     raise WorkflowError(f"step {step.id!r}, transition {candidate!r}: {e}") from e
                 if holds:
                     label = candidate
                     break
-            else:
-                fallback = [t for t in step.transitions if t not in step.conditions]
-                if len(fallback) != 1:
-                    raise WorkflowError(f"step {step.id!r}: no transition condition holds "
-                                        f"and there is no single fallback label")
-                label = fallback[0]
         if label is None:
-            if len(step.transitions) != 1:
+            fallback = [t for t in step.transitions if t not in step.conditions]
+            if len(fallback) != 1:
                 raise WorkflowError(
+                    f"step {step.id!r}: no transition condition holds and there is no single "
+                    f"fallback label" if step.conditions else
                     f"step {step.id!r} must set {TRANSITION_KEY!r} "
                     f"(one of {sorted(step.transitions)})")
-            label = step.transitions[0]
+            label = fallback[0]
         if label not in step.transitions:
             raise WorkflowError(f"step {step.id!r} emitted unknown transition {label!r} "
                                 f"(known: {sorted(step.transitions)})")
@@ -383,13 +366,13 @@ def descend(wf: Workflow, path: list) -> Workflow:
     return wf
 
 
-def move_step(wf: Workflow, src_path: list, dest_path: list, step_id: str, new_id: str | None = None) -> None:
+def move_step(wf: Workflow, src_path: list, dest_path: list, step_id: str,
+              new_id: str | None = None) -> None:
     """Moves a step to another level (re-parenting). Its transitions are dropped (they
-    pointed into the old level) and its predecessors are rewired to its successor; in the new level it is wired to the final step."""
+    pointed into the old level) and its predecessors are rewired to its successor; in the
+    new level it is wired to the final step."""
     src, dst = descend(wf, src_path), descend(wf, dest_path)
-    step = src.steps.get(step_id)
-    if step is None:
-        raise WorkflowError(f"unknown step {step_id!r}")
+    step = src._step(step_id)
     if step.kind in ("initial", "final"):
         raise WorkflowError("initial and final steps cannot be moved to another level")
     if dest_path[:len(src_path) + 1] == src_path + [step_id]:

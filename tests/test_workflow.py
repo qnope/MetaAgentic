@@ -27,7 +27,7 @@ class WorkflowTest(unittest.TestCase):
         wf = Workflow([step(InitialStep("i"), "go"), r, FinalStep("a"), FinalStep("b")],
                       {"i": {"go": "r"}, "r": {"yes": "a", "no": "b"}})
         self.assertEqual(wf.run({"n": 1}), {"n": 1})
-        self.assertEqual(wf.next_step(r, {"transition": "no", "x": 1}), ("b", {"x": 1}))
+        self.assertEqual(wf.resolve_transition(r, {"transition": "no", "x": 1}), ("no", {"x": 1}))
 
     def test_ambiguous_or_unknown_transition(self):
         wf = Workflow([step(InitialStep("i"), "go"),
