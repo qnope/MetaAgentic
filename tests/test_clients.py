@@ -120,3 +120,20 @@ class RegistryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FlagsTest(unittest.TestCase):
+    def test_claude_auto_edit(self):
+        r = FakeRunner()
+        ClaudeClient(flags=["auto-edit"], runner=r).run("hi")
+        self.assertEqual(r.calls[0][0], ["claude", "-p", "--permission-mode", "acceptEdits"])
+
+    def test_cursor_auto_edit(self):
+        r = FakeRunner()
+        CursorClient(flags=["auto-edit"], runner=r).run("hi")
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--force"])
+
+    def test_unknown_flag(self):
+        for cls in (ClaudeClient, CursorClient):
+            with self.assertRaisesRegex(ValueError, "unknown flags"):
+                cls(flags=["nope"])

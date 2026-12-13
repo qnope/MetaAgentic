@@ -14,6 +14,7 @@ class ClaudeClient(CliClient):
     name = "claude"
     default_executable = "claude"
     native_json_schema = True  # --json-schema
+    FLAGS = {"auto-edit": ["--permission-mode", "acceptEdits"]}
 
     def validate_effort(self, effort):
         if effort is not None and effort not in EFFORT_LEVELS:
@@ -30,4 +31,4 @@ class ClaudeClient(CliClient):
             argv += ["--json-schema", json.dumps(json_schema)]
         if system_prompt:
             argv += ["--append-system-prompt", system_prompt]
-        return argv + self.extra_args
+        return argv + self.flag_args() + self.extra_args

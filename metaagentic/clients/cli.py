@@ -27,14 +27,22 @@ class CliClient(Client):
     """
 
     native_json_schema = False
+    #: Harness-independent flags (e.g. "auto-edit") -> this harness's command-line args.
+    FLAGS: dict[str, list[str]] = {}
 
     def __init__(self, executable: str | None = None, model: str | None = None,
                  effort: str | None = None, timeout: float | None = None, runner: Runner | None = None,
-                 extra_args: Sequence[str] = (), max_attempts: int = 3):
+                 extra_args: Sequence[str] = (), max_attempts: int = 3,
+                 flags: Sequence[str] = ()):
         self.executable = executable or self.default_executable
         self.model = model
         self.effort = effort
         self.validate_effort(effort)
+        unknown = [f for f in flags if f not in self.FLAGS]
+        if unknown:
+            raise ValueError(f"{self.name}: unknown flags {unknown} "
+                             f"(supported: {', '.join(self.FLAGS) or 'none'})")
+        self.flags = list(flags)
         self.timeout = timeout
         self.max_attempts = max_attempts
         self.extra_args = list(extra_args)
@@ -52,6 +60,9 @@ class CliClient(Client):
                       effort: str | None,
                       json_schema: dict | None = None) -> list[str]:
         """Return argv; the prompt is sent on stdin."""
+
+    def flag_args(self) -> list[str]:
+        return [a for f in self.flags for a in self.FLAGS[f]]
 
     def build_input(self, prompt: str, system_prompt: str | None) -> str:
         return prompt

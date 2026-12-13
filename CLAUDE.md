@@ -25,6 +25,7 @@ Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and 
 
 - Implementations provide `complete(...)`, a single harness call. `Client.run(...)` wraps it: it validates the output (`json_schema` and/or a `validator` function returning a list of errors) and retries, feeding errors back, up to `max_attempts`.
 - `model` and `effort` can be set on the client (defaults) and overridden per call (e.g. by an `Agent`).
+- Flags (client option, e.g. `"client_options": {"flags": ["auto-edit"]}`): harness-independent names mapped by each client (`FLAGS`) to its own args; unknown flags are rejected. Without `auto-edit`, `-p` refuses every write. `auto-edit`: Claude -> `--permission-mode acceptEdits`; Cursor -> `--force` (also allows shell).
 - Harness specifics: Claude uses `--effort` and the native `--json-schema` (schema not added to the prompt); Cursor encodes effort as `--model model[effort]` and gets the schema appended to the prompt.
 
 ## Core concepts
