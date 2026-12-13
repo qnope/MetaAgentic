@@ -147,3 +147,40 @@ class RemovalTest(unittest.TestCase):
             wf.retarget_transition("r", "no", "zzz")
         with self.assertRaises(WorkflowError):
             wf.retarget_transition("r", "nope", "f")
+
+
+class EditTest(unittest.TestCase):
+    def make(self):
+        return build([{"kind": "initial", "id": "i", "transitions": ["next"]},
+                      {"kind": "script", "id": "s", "script": "print(1)", "transitions": ["next"]},
+                      {"kind": "final", "id": "f"}],
+                     {"i": {"next": "s"}, "s": {"next": "f"}})
+
+    def test_add_step_and_transition(self):
+        wf = self.make()
+        wf.add_step(FinalStep("g"))
+        wf.add_transition("s", "alt", "g")
+        self.assertEqual(wf.wiring["s"], {"next": "f", "alt": "g"})
+        self.assertIn("alt", wf.steps["s"].transitions)
+
+    def test_add_step_invalid_leaves_unchanged(self):
+        wf = self.make()
+        with self.assertRaises(WorkflowError):
+            wf.add_step(NaturalStep("n", lambda d: d))  # no transition
+        self.assertNotIn("n", wf.steps)
+
+    def test_update_step(self):
+        wf = self.make()
+        wf.update_step("s", {"script": "print(2)"})
+        self.assertEqual(wf.steps["s"].script, "print(2)")
+        with self.assertRaises(WorkflowError):
+            wf.update_step("s", {"kind": "human"})
+
+    def test_change_step_kind(self):
+        wf = self.make()
+        wf.change_step_kind("s", "human", {"prompt": "?"})
+        self.assertEqual(wf.steps["s"].kind, "human")
+        self.assertEqual(wf.wiring["s"], {"next": "f"})
+        with self.assertRaises(WorkflowError):
+            wf.change_step_kind("s", "final")
+        self.assertEqual(wf.steps["s"].kind, "human")

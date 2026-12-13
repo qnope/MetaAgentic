@@ -74,6 +74,67 @@ class Workflow:
         if not reachable & set(finals):
             raise WorkflowError("no final step is reachable from the initial step")
 
+    def add_step(self, step: Step, wiring: dict[str, str] | None = None) -> None:
+        """Adds a step with its outgoing transitions `wiring` ({label: target id}, which also
+        become the step's declared labels when it declares none). The workflow must stay
+        valid, otherwise it is left unchanged and an error is raised."""
+        if step.id in self.steps:
+            raise WorkflowError(f"duplicate step id {step.id!r}")
+        wiring = dict(wiring or {})
+
+        def apply() -> None:
+            if not step.transitions:
+                step.transitions = list(wiring)
+            self.steps[step.id] = step
+            if wiring:
+                self.wiring[step.id] = wiring
+        self._mutate(apply)
+
+    def update_step(self, step_id: str, fields: dict) -> None:
+        """Changes kind-specific fields of a step (not `id`, `kind` nor `transitions`, which
+        have their own operations). The workflow must stay valid, otherwise it is left
+        unchanged and an error is raised."""
+        old = self.steps.get(step_id)
+        if old is None:
+            raise WorkflowError(f"unknown step {step_id!r}")
+        forbidden = set(fields) & {"id", "kind", "transitions"}
+        if forbidden:
+            raise WorkflowError(f"cannot update {sorted(forbidden)} of step {step_id!r}")
+        new = create_step({**old.to_dict(), **fields})
+        self._mutate(lambda: self.steps.__setitem__(step_id, new))
+
+    def change_step_kind(self, step_id: str, kind: str, fields: dict | None = None) -> None:
+        """Replaces a step by one of another `kind` (with its kind-specific `fields`), keeping
+        its id, declared transitions and wiring. The workflow must stay valid, otherwise it is
+        left unchanged and an error is raised."""
+        old = self.steps.get(step_id)
+        if old is None:
+            raise WorkflowError(f"unknown step {step_id!r}")
+        fields = fields or {}
+        forbidden = set(fields) & {"id", "kind", "transitions"}
+        if forbidden:
+            raise WorkflowError(f"cannot set {sorted(forbidden)} in `fields`")
+        new = create_step({"kind": kind, "id": step_id,
+                           "transitions": list(old.transitions), **fields})
+        self._mutate(lambda: self.steps.__setitem__(step_id, new))
+
+    def add_transition(self, step_id: str, label: str, target: str) -> None:
+        """Declares the transition `label` on `step_id` and wires it to `target`. The
+        workflow must stay valid, otherwise it is left unchanged and an error is raised."""
+        step = self.steps.get(step_id)
+        if step is None:
+            raise WorkflowError(f"unknown step {step_id!r}")
+        if target not in self.steps:
+            raise WorkflowError(f"unknown step {target!r}")
+        if label in self.wiring.get(step_id, {}):
+            raise WorkflowError(f"step {step_id!r} already has a transition {label!r}")
+
+        def apply() -> None:
+            if label not in step.transitions:
+                step.transitions.append(label)
+            self.wiring.setdefault(step_id, {})[label] = target
+        self._mutate(apply)
+
     def remove_transition(self, step_id: str, label: str) -> None:
         """Removes the transition `label` of `step_id` (its wiring and its declaration).
         The workflow must stay valid, otherwise it is left unchanged and an error is raised."""
