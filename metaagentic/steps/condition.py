@@ -2,7 +2,8 @@
 
 A step can attach a condition to each of its transition labels
 (`"conditions": {"approved": "review.score >= 7 and not review.blockers"}`). Names are the same
-references as in prompts (`template.py`): step ids, `input`, `previous`, followed by `.key` or
+references as in prompts (`template.py`): step ids, `input`, `previous`, `history.<step id>`
+(e.g. `len(history.answer) >= 5`), followed by `.key` or
 `[index]`. Allowed: literals (numbers, strings, `true`/`false`/`null` or their Python
 spellings, lists), comparisons (`== != < <= > >= in`, `not in`), `and`/`or`/`not`,
 arithmetic (`+ - * / %`) and `len(x)`. Nothing else is evaluated (no calls, no attributes of
@@ -15,7 +16,7 @@ import operator
 from typing import Any
 
 from .base import StepError
-from .template import Context, TemplateError, lookup
+from .template import HISTORY_REF, Context, TemplateError, lookup
 
 _CONSTANTS = {"true": True, "false": False, "null": None}
 _FUNCTIONS = {"len": len}
@@ -70,25 +71,43 @@ def _is_reference(node: ast.Name) -> bool:
     return node.id not in _CONSTANTS and node.id not in _FUNCTIONS
 
 
+def _is_history(node: ast.AST) -> bool:
+    """`history.<step id>` node."""
+    return (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+            and node.value.id == HISTORY_REF)
+
+
 def references(expression: str) -> set[str]:
-    """Names (step ids, `input`, `previous`) referenced by `expression`."""
-    return {n.id for n in ast.walk(parse(expression))
-            if isinstance(n, ast.Name) and _is_reference(n)}
+    """Names (step ids, `input`, `previous`, `history`) referenced by `expression`; for
+    `history.x`, the step id `x`."""
+    refs = set()
+    for n in ast.walk(parse(expression)):
+        if isinstance(n, ast.Name) and _is_reference(n):
+            refs.add(n.id)
+        elif _is_history(n):
+            refs.add(n.attr)
+    return refs
 
 
 def rename(expression: str, old: str, new: str) -> str:
     """`expression` with its references to `old` pointing to `new`."""
     tree = parse(expression)
-    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == old]
-    if not names:
-        return expression
-    for n in names:
-        n.id = new
-    return ast.unparse(tree)
+    changed = False
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and n.id == old:
+            n.id, changed = new, True
+        elif _is_history(n) and n.attr == old:
+            n.attr, changed = new, True
+    return ast.unparse(tree) if changed else expression
 
 
 def evaluate(expression: str, context: Context) -> bool:
     """Truth value of `expression` in `context` (raises `ConditionError` on failure)."""
+    return bool(value(expression, context))
+
+
+def value(expression: str, context: Context) -> Any:
+    """Value of `expression` in `context` (raises `ConditionError` on failure)."""
     def ev(node: ast.AST) -> Any:
         if isinstance(node, ast.Expression):
             return ev(node.body)
@@ -125,7 +144,7 @@ def evaluate(expression: str, context: Context) -> bool:
         raise ConditionError(f"condition {expression!r}: {type(node).__name__} is not allowed")
 
     try:
-        return bool(ev(parse(expression)))
+        return ev(parse(expression))
     except TemplateError as e:
         raise ConditionError(f"condition {expression!r}: {e}") from None
     except (TypeError, ValueError, ZeroDivisionError) as e:

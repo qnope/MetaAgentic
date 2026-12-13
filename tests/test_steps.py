@@ -79,8 +79,28 @@ class StepsTest(unittest.TestCase):
     def test_human(self):
         asked = []
         step = HumanStep("h", "Approve?", ask=lambda m: asked.append(m) or "yes")
-        self.assertEqual(step.run({"plan": "p"}), {"output": "yes"})
+        self.assertEqual(step.run({"plan": "p"}),
+                         {"prompt": 'Approve?\n\n{\n  "plan": "p"\n}', "output": "yes"})
         self.assertEqual(asked, ['Approve?\n\n{\n  "plan": "p"\n}\n> '])
+
+    def test_human_questions_one_by_one(self):
+        asked, replies = [], iter(["A1", "A2"])
+        step = HumanStep("h", "Intro", questions="previous.qs",
+                         ask=lambda m: asked.append(m) or next(replies))
+        out = step.run({"qs": ["Q1?", "Q2?"]})
+        self.assertEqual(asked, ["Intro\n\n(1/2) Q1?\n> ", "(2/2) Q2?\n> "])
+        self.assertEqual(out, {"prompt": "Intro", "output": "Q1?\nA1\n\nQ2?\nA2",
+                               "answers": [{"question": "Q1?", "answer": "A1"},
+                                           {"question": "Q2?", "answer": "A2"}]})
+        self.assertEqual(step.to_dict(), {"kind": "human", "id": "h", "prompt": "Intro",
+                                          "questions": "previous.qs"})
+        self.assertEqual(step.references(), {"previous"})
+        one = HumanStep("h", questions="previous.q", ask=lambda m: asked.append(m) or "x")
+        self.assertEqual(one.run({"q": "Only?"})["answers"], [{"question": "Only?", "answer": "x"}])
+        with self.assertRaises(StepError):
+            HumanStep("h", questions="previous.n").run({"n": 3})
+        with self.assertRaises(StepError):
+            HumanStep("h", questions="import os")
 
     def test_natural_callable_and_reference(self):
         self.assertEqual(NaturalStep("n", upper).run({"k": "a"}), {"k": "A"})

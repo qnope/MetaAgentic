@@ -1,0 +1,35 @@
+{
+  "name": "interview",
+  "max_steps": 50,
+  "steps": [
+    {"kind": "initial", "id": "start", "transitions": ["next"]},
+    {
+      "kind": "agentic", "id": "ask", "client": "claude",
+      "transitions": ["done", "questions"],
+      "conditions": {"done": "ask.done or len(history.answer) >= 5"},
+      "system_prompt": "You clarify a request before it is handed to an AI agent. Ask only the questions whose answers really change the result; group them in batches.",
+      "prompt": "Request: {{input.request}}\n\nQuestions already asked, with the user's answers:\n{{history.answer}}\n\nIf you need more information, set done=false and write your next questions in `questions` (one question per item). If you have enough, set done=true.",
+      "json_schema": {
+        "type": "object",
+        "required": ["done"],
+        "properties": {
+          "done": {"type": "boolean"},
+          "questions": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    {"kind": "human", "id": "answer", "prompt": "A few questions to clarify your request:", "questions": "ask.questions", "transitions": ["next"]},
+    {
+      "kind": "agentic", "id": "compile", "client": "claude", "transitions": ["next"],
+      "system_prompt": "You write clear, self-contained prompts for AI agents.",
+      "prompt": "Write a complete, self-contained prompt for this request: {{input.request}}\n\nIt must include every piece of information from these questions and answers:\n{{history.answer}}\n\nAnswer with the prompt only."
+    },
+    {"kind": "final", "id": "end"}
+  ],
+  "transitions": {
+    "start": {"next": "ask"},
+    "ask": {"done": "compile", "questions": "answer"},
+    "answer": {"next": "ask"},
+    "compile": {"next": "end"}
+  }
+}

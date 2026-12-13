@@ -20,7 +20,7 @@ const FIELDS = {
   agentic: [["client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
             ["json_schema", "json"], ["client_options", "json"]],
   script: [["language"], ["script", "text"]],
-  human: [["prompt", "text"]],
+  human: [["prompt", "text"], ["questions"]],
   natural: [["function", "text"]],
   workflow: [["path"]],
   box: [],
