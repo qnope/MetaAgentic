@@ -53,3 +53,10 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 
 .ghostbox { fill: rgba(255,255,255,.08); stroke: #fff; stroke-dasharray: 4 3; stroke-width: 1.5; rx: 8; pointer-events: none; }
 .drop { fill: rgba(106,163,255,.12); stroke: var(--accent); stroke-width: 3; rx: 8; pointer-events: none; }
+.field { position: relative; }
+.refmenu { position: absolute; left: 0; right: 0; z-index: 10; max-height: 220px; overflow: auto; background: #23272f; border: 1px solid var(--accent); border-radius: 6px; box-shadow: 0 6px 18px #0008; }
+.refitem { display: flex; justify-content: space-between; gap: 10px; padding: 4px 8px; cursor: pointer; font: 12px ui-monospace, monospace; }
+.refitem.on { background: #2a3550; }
+.refitem .info { color: var(--dim); font-family: system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hint { color: var(--dim); font-size: 11px; margin-top: 2px; }
+.hint code { color: var(--text); }

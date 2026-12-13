@@ -34,6 +34,7 @@ class UiTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn('<transition event="next" target="end"', state["scxml"].replace("ns0:", ""))
         self.assertEqual(self.call("GET", "/api/workflows")[1], {"workflows": ["demo"]})
+        self.assertEqual([e["ref"] for e in state["references"]["end"]["prompt"]], ["previous", "input"])
 
     def test_invalid_name_and_duplicate(self):
         self.assertEqual(self.call("POST", "/api/workflows", {"name": "../x"})[0], 400)
