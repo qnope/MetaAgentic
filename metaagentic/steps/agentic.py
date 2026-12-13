@@ -8,13 +8,15 @@ from ..clients import create_client
 from ..schema import extract_json
 from .base import OUTPUT_KEY, Data, Step, StepError
 from .registry import register_step
+from . import template
 
 
 
 @register_step
 class AgenticStep(Step):
-    """Runs an Agent. `prompt` may contain `{key}` placeholders filled from the input dict
-    (non-string values are JSON-encoded); without any, the input is appended as JSON.
+    """Runs an Agent. `prompt` may reference outputs (`{{plan}}`, `{{review.score}}`,
+    `{{input.x}}`, `{{previous}}`, see `template.py`); without any reference, the input is
+    appended as JSON.
 
     The output is the agent's JSON object when it returns one (e.g. with `json_schema`),
     otherwise `{"output": <text>}`.
@@ -43,14 +45,17 @@ class AgenticStep(Step):
                 out[key] = getattr(a, key)
         return out
 
-    def run(self, input: Data) -> Data:
-        prompt, used = self.prompt, False
-        for key, value in input.items():
-            placeholder = "{" + key + "}"
-            if placeholder in prompt:
-                used = True
-                prompt = prompt.replace(
-                    placeholder, value if isinstance(value, str) else json.dumps(value))
+    def references(self) -> set[str]:
+        return template.references(self.prompt)
+
+    def rename_reference(self, old: str, new: str) -> None:
+        self.prompt = template.rename(self.prompt, old, new)
+
+    def run(self, input: Data, context: dict | None = None) -> Data:
+        try:
+            prompt, used = template.render(self.prompt, context or template.default_context(input))
+        except StepError as e:
+            raise StepError(f"agentic step {self.id!r}: {e}") from e
         if not used:
             payload = json.dumps(input, indent=2, ensure_ascii=False)
             prompt = f"{prompt}\n\n{payload}" if prompt else payload

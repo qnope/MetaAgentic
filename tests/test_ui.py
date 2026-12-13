@@ -51,6 +51,20 @@ class UiTest(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(len(Workflow.load(Path(self.tmp.name) / "w.json").steps), 3)
 
+    def test_set_condition_op_and_scxml_cond(self):
+        self.call("POST", "/api/workflows", {"name": "w"})
+        status, state = self.call("POST", "/api/workflows/w/ops", {
+            "op": "set_condition", "step": "start", "label": "next", "condition": "input.n > 1"})
+        self.assertEqual(status, 200)
+        self.assertEqual(state["workflow"]["steps"][0]["conditions"], {"next": "input.n > 1"})
+        self.assertIn('cond="input.n &gt; 1"', state["scxml"])
+        status, _ = self.call("POST", "/api/workflows/w/ops", {
+            "op": "set_condition", "step": "start", "label": "next", "condition": "nope.x"})
+        self.assertEqual(status, 400)
+        status, state = self.call("POST", "/api/workflows/w/ops", {
+            "op": "set_condition", "step": "start", "label": "next", "condition": ""})
+        self.assertNotIn("conditions", state["workflow"]["steps"][0])
+
     def test_chat_updates_workflow_and_history(self):
         new = {"name": "w", "steps": [{"kind": "initial", "id": "s", "transitions": ["n"]},
                                       {"kind": "final", "id": "f"}],

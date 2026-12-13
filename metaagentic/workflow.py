@@ -6,7 +6,17 @@ import os
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .steps import TRANSITION_KEY, Data, FinalStep, InitialStep, Step, create_step
+from .steps import TRANSITION_KEY, Data, FinalStep, InitialStep, Step, StepError, create_step
+from .steps import condition
+from .steps.template import INPUT_REF, PREVIOUS_REF, RESERVED
+
+
+def _references(step: Step) -> set[str]:
+    """Names referenced by a step: its texts (prompts) and its transition conditions."""
+    refs = set(step.references())
+    for expression in step.conditions.values():
+        refs |= condition.references(expression)
+    return refs
 
 
 class WorkflowError(ValueError):
@@ -42,6 +52,12 @@ class Workflow:
         if not finals:
             raise WorkflowError("no final step")
         self.initial = initials[0]
+        for step in self.steps.values():
+            if step.id in RESERVED:
+                raise WorkflowError(f"{step.id!r} is reserved (references), not a valid step id")
+            unknown = sorted(_references(step) - RESERVED - set(self.steps))
+            if unknown:
+                raise WorkflowError(f"step {step.id!r} references unknown step {unknown[0]!r}")
         for sid in self.wiring:
             if sid not in self.steps:
                 raise WorkflowError(f"transitions given for unknown step {sid!r}")
@@ -53,6 +69,9 @@ class Workflow:
                 continue
             if not step.transitions:
                 raise WorkflowError(f"step {step.id!r} declares no transition")
+            if set(step.conditions) - set(step.transitions):
+                raise WorkflowError(f"step {step.id!r}: condition for undeclared label "
+                                    f"{sorted(set(step.conditions) - set(step.transitions))[0]!r}")
             if set(wired) != set(step.transitions):
                 raise WorkflowError(
                     f"step {step.id!r}: wired transitions {sorted(wired)} "
@@ -156,6 +175,21 @@ class Workflow:
             raise WorkflowError(f"unknown step {target!r}")
         self._mutate(lambda: self.wiring[step_id].__setitem__(label, target))
 
+    def set_condition(self, step_id: str, label: str, expression: str | None) -> None:
+        """Sets the condition of the transition `label` of `step_id` (None or empty: removes
+        it, the label becomes a fallback). The workflow must stay valid, otherwise it is left
+        unchanged and an error is raised."""
+        step = self.steps.get(step_id)
+        if step is None:
+            raise WorkflowError(f"unknown step {step_id!r}")
+        if label not in step.transitions:
+            raise WorkflowError(f"step {step_id!r} has no transition {label!r}")
+        if expression and expression.strip():
+            condition.parse(expression)
+            self._mutate(lambda: step.conditions.__setitem__(label, expression.strip()))
+        else:
+            step.conditions.pop(label, None)
+
     def rename_step(self, step_id: str, new_id: str) -> None:
         """Changes the id of a step, updating the transitions leaving it and those targeting
         it. Raises an error (workflow unchanged) if `new_id` is empty or already used."""
@@ -168,7 +202,13 @@ class Workflow:
             return
         if new_id in self.steps:
             raise WorkflowError(f"duplicate step id {new_id!r}")
+        if new_id in RESERVED:
+            raise WorkflowError(f"{new_id!r} is reserved (references), not a valid step id")
         step.id = new_id
+        for other in self.steps.values():
+            other.rename_reference(step_id, new_id)
+            other.conditions = {label: condition.rename(e, step_id, new_id)
+                                for label, e in other.conditions.items()}
         self.steps = {(new_id if k == step_id else k): v for k, v in self.steps.items()}
         self.wiring = {(new_id if k == step_id else k):
                        {label: (new_id if t == step_id else t) for label, t in m.items()}
@@ -198,30 +238,54 @@ class Workflow:
         transitions = self.steps[step_id].transitions
         if label in transitions:
             transitions.remove(label)
+        self.steps[step_id].conditions.pop(label, None)
 
     def _mutate(self, apply: Callable[[], None]) -> None:
         """Applies `apply` then re-validates; restores the previous state on failure."""
         steps = dict(self.steps)
         wiring = {sid: dict(m) for sid, m in self.wiring.items()}
-        declared = {sid: list(s.transitions) for sid, s in self.steps.items()}
+        declared = {sid: (list(s.transitions), dict(s.conditions))
+                    for sid, s in self.steps.items()}
         try:
             apply()
             self._validate()
         except Exception:
             self.steps, self.wiring = steps, wiring
-            for sid, labels in declared.items():
+            for sid, (labels, conditions) in declared.items():
                 steps[sid].transitions[:] = labels
+                steps[sid].conditions = conditions
             raise
 
-    def next_step(self, step: Step, output: Data) -> tuple[str, Data]:
+    def next_step(self, step: Step, output: Data,
+                  context: dict | None = None) -> tuple[str, Data]:
         """Resolve the transition emitted by `step`; returns (target id, data to pass on)."""
-        label, data = self.resolve_transition(step, output)
+        label, data = self.resolve_transition(step, output, context)
         return self.wiring[step.id][label], data
 
-    def resolve_transition(self, step: Step, output: Data) -> tuple[str, Data]:
-        """Returns (label emitted by `step`, data to pass on without the reserved key)."""
+    def resolve_transition(self, step: Step, output: Data,
+                           context: dict | None = None) -> tuple[str, Data]:
+        """Returns (label emitted by `step`, data to pass on without the reserved key).
+        The label is the one the step set, else the first whose condition holds (evaluated
+        in `context`, where the step's id maps to `data`), else its single fallback."""
         data = dict(output)
         label = data.pop(TRANSITION_KEY, None)
+        if label is None and step.conditions:
+            scope = {**(context or {}), step.id: data}
+            for candidate in step.transitions:
+                expression = step.conditions.get(candidate)
+                try:
+                    holds = expression is not None and condition.evaluate(expression, scope)
+                except StepError as e:
+                    raise WorkflowError(f"step {step.id!r}, transition {candidate!r}: {e}") from e
+                if holds:
+                    label = candidate
+                    break
+            else:
+                fallback = [t for t in step.transitions if t not in step.conditions]
+                if len(fallback) != 1:
+                    raise WorkflowError(f"step {step.id!r}: no transition condition holds "
+                                        f"and there is no single fallback label")
+                label = fallback[0]
         if label is None:
             if len(step.transitions) != 1:
                 raise WorkflowError(
@@ -236,17 +300,24 @@ class Workflow:
     def run(self, input: Data | None = None,
             on_event: Callable[[str, str, str | None, str | None], None] | None = None) -> Data:
         """Runs the workflow. `on_event(event, step_id, label, target)` is called with
-        event "enter" before a step runs and "transition" after it emitted a label."""
+        event "enter" before a step runs and "transition" after it emitted a label.
+
+        Each step gets a context for its `{{...}}` references: `input` (this workflow's
+        input), `previous` (the step's own input) and, by step id, the latest data each step
+        passed on. Nested workflows (boxes) get their own context."""
         data: Data = dict(input or {})
+        context: dict = {INPUT_REF: data}
         current = self.initial
         for _ in range(self.max_steps):
             step = self.steps[current]
             if on_event:
                 on_event("enter", step.id, None, None)
-            data = step.run(data)
+            context[PREVIOUS_REF] = data
+            data = step.run(data, context)
             if isinstance(step, FinalStep):
                 return data
-            label, data = self.resolve_transition(step, data)
+            label, data = self.resolve_transition(step, data, context)
+            context[step.id] = data
             current = self.wiring[step.id][label]
             if on_event:
                 on_event("transition", step.id, label, current)

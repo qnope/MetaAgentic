@@ -41,7 +41,7 @@ class ScriptStep(Step):
             out["timeout"] = self.timeout
         return out
 
-    def run(self, input: Data) -> Data:
+    def run(self, input: Data, context: dict | None = None) -> Data:
         argv = _interpreters()[self.language] + [self.script]
         try:
             proc = self._runner(argv, input=json.dumps(input), capture_output=True, text=True,

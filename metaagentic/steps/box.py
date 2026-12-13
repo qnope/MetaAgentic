@@ -29,7 +29,7 @@ class BoxStep(Step):
     def options(self) -> dict:
         return {"workflow": self.workflow.to_dict()}
 
-    def run(self, input: Data) -> Data:
+    def run(self, input: Data, context: dict | None = None) -> Data:
         return self.workflow.run(input)
 
 
@@ -48,7 +48,7 @@ class WorkflowStep(Step):
     def options(self) -> dict:
         return {"path": self.path}
 
-    def run(self, input: Data) -> Data:
+    def run(self, input: Data, context: dict | None = None) -> Data:
         from ..workflow import Workflow, WorkflowError  # circular import
         resolved = str(Path(self.path).resolve())
         stack = _RUNNING.get()

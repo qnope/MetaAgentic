@@ -102,6 +102,8 @@ def apply_op(wf: Workflow, op: dict) -> None:
         wf.remove_transition(op["step"], op["label"])
     elif kind == "retarget_transition":
         wf.retarget_transition(op["step"], op["label"], op["target"])
+    elif kind == "set_condition":
+        wf.set_condition(op["step"], op["label"], op.get("condition"))
     elif kind == "set_properties":
         wf.name = op.get("name", wf.name)
         wf.max_steps = int(op.get("max_steps", wf.max_steps))

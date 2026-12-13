@@ -23,8 +23,14 @@ Workflow format: {{"name", "max_steps", "steps": [{{"kind", "id", "transitions":
 "transitions": {{step id: {{label: target step id}}}}}}.
 Step kinds: {kinds}. Exactly one "initial" step (no incoming transitions), at least one "final"
 step (no transitions); every other step declares at least one transition label and each label
-is wired to an existing step id. "agentic" steps: client ("claude"), system_prompt, prompt
-({{key}} placeholders; "{{output}}" is the previous text), optional model/effort/json_schema.
+is wired to an existing step id. A step may add "conditions": {{label: expression}} (e.g.
+"review.score >= 7 and not review.blockers"): when it does not set "transition" itself, the
+first label whose condition holds is emitted, a label without condition being the fallback.
+References (in prompts as {{{{plan}}}}, {{{{review.score}}}}, {{{{input.x}}}}, {{{{previous}}}};
+{{{{x?}}}} is empty when missing; in conditions without braces) name a step id (its latest
+output; a dict with "output" renders as that text), "input" (workflow input) or "previous"
+(the step's own input). "agentic" steps: client ("claude"), system_prompt, prompt (with
+references; without any, the input is appended as JSON), optional model/effort/json_schema.
 "script" steps: script, language. "human" steps: prompt. "natural": function. "workflow": path (JSON file of another workflow). "box": workflow
 (a complete inline workflow object, with its own initial and final steps).
 Answer with JSON {{"reply": ..., "workflow": ...}}. When the user asks for a change, return the

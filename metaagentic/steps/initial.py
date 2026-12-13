@@ -11,5 +11,5 @@ class InitialStep(Step):
     """Entry point of a workflow or box: forwards its input."""
     kind = "initial"
 
-    def run(self, input: Data) -> Data:
+    def run(self, input: Data, context: dict | None = None) -> Data:
         return input
