@@ -18,11 +18,15 @@ def _fill(parent: ET.Element, workflow: Workflow) -> None:
             node.set("initial", step.workflow.initial)
             _fill(node, step.workflow)
         for label, target in workflow.wiring.get(step.id, {}).items():
-            ET.SubElement(node, f"{{{NS}}}transition", {"event": label, "target": target})
+            attrs = {"event": label, "target": target}
+            if label in step.conditions:
+                attrs["cond"] = step.conditions[label]
+            ET.SubElement(node, f"{{{NS}}}transition", attrs)
 
 
 def to_scxml(workflow: Workflow) -> str:
-    """Steps become <state> (final steps <final>), labels become <transition event=...>.
+    """Steps become <state> (final steps <final>), labels become <transition event=...>
+    (with `cond` when the label has a condition).
     Boxes are compound states containing their inner steps. The step kind is kept in the
     `meta:kind` attribute."""
     ET.register_namespace("", NS)

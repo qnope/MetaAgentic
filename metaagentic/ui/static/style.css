@@ -38,6 +38,7 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .node text { fill: var(--text); font-size: 17px; pointer-events: none; } .node text.k { fill: var(--dim); font-size: 12px; }
 .edge { fill: none; stroke: #5b6574; stroke-width: 1.5; } .edge-label { fill: var(--dim); font-size: 14px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 .trrow { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
+.trcond { grid-column: 1 / -1; margin-top: -4px; }
 
 .node.initial rect.box, .node.final rect.box { fill: transparent; stroke: transparent; }
 .node.initial.sel > rect.box, .node.final.sel > rect.box { stroke: #fff; stroke-dasharray: 4 3; stroke-width: 1.5; }

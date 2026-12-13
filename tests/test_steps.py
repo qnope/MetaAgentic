@@ -32,7 +32,7 @@ class StepsTest(unittest.TestCase):
         c = Echo()
         a = Agent("a", "sys", c)
         inp = {"code": "x=1", "n": 2}
-        self.assertEqual(AgenticStep("s", a, "Review {code} ({n})!").run(inp),
+        self.assertEqual(AgenticStep("s", a, "Review {{previous.code}} ({{input.n}})!").run(inp),
                          {"output": "answer"})
         AgenticStep("s", a, "Review").run({"code": "x"})
         AgenticStep("s", a).run({"code": "x"})

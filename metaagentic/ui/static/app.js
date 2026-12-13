@@ -28,7 +28,7 @@ const FIELDS = {
 };
 
 const DEFAULTS = {
-  agentic: (id) => ({ client: "claude", system_prompt: "", prompt: "{output}" }),
+  agentic: (id) => ({ client: "claude", system_prompt: "", prompt: "{{previous}}" }),
   script: () => ({ script: "print('hello')" }),
   natural: () => ({ function: "metaagentic.steps.natural:identity" }),
   human: () => ({ prompt: "" }),
@@ -290,7 +290,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
   </div>`;
 }
 
-function Field({ label, value, kind, onCommit }) {
+function Field({ label, value, kind, onCommit, placeholder }) {
   const asText = kind === "json" ? JSON.stringify(value ?? null, null, 2) : value ?? "";
   const [v, setV] = useState(asText);
   useEffect(() => setV(asText), [asText]);
@@ -302,7 +302,7 @@ function Field({ label, value, kind, onCommit }) {
   return html`<div><label>${label}</label>
     ${kind ? html`<textarea rows=${kind === "json" ? 4 : 5} value=${v} onInput=${(e) => setV(e.target.value)} onBlur=${commit}
         onKeyDown=${(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); } }} />`
-      : html`<input value=${v} onInput=${(e) => setV(e.target.value)} onBlur=${commit}
+      : html`<input value=${v} placeholder=${placeholder || ""} onInput=${(e) => setV(e.target.value)} onBlur=${commit}
         onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") setV(asText); }} />`}</div>`;
 }
 
@@ -346,7 +346,10 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
         <${Field} key=${label} label="" value=${label} onCommit=${(v) => { v = v.trim(); if (v) run({ ops: [{ op: "add_transition", step: step.id, label: v, target }, { op: "remove_transition", step: step.id, label }] }); }} /><select value=${target}
           onChange=${(e) => run({ op: "retarget_transition", step: step.id, label, target: e.target.value })}>
           ${ids.filter((i) => i !== wf.steps.find((s) => s.kind === "initial")?.id).map((i) => html`<option key=${i}>${i}</option>`)}</select>
-        <button onClick=${() => run({ op: "remove_transition", step: step.id, label })}>×</button></div>`)}
+        <button onClick=${() => run({ op: "remove_transition", step: step.id, label })}>×</button>
+        <div class="trcond"><${Field} key=${"cond" + step.id + label} label="" value=${(step.conditions || {})[label] || ""}
+          placeholder="condition, ex. ${step.id}.score >= 7"
+          onCommit=${(v) => run({ op: "set_condition", step: step.id, label, condition: v })} /></div></div>`)}
       <form class="trrow" onSubmit=${(e) => { e.preventDefault(); const t = ids.find((i) => i !== step.id && wf.steps.find((s) => s.id === i).kind !== "initial") || step.id;
         if (newLabel.trim()) run({ op: "add_transition", step: step.id, label: newLabel.trim(), target: t }).then(() => setNewLabel("")); }}>
         <input placeholder="nouveau label" value=${newLabel} onInput=${(e) => setNewLabel(e.target.value)} />

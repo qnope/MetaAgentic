@@ -11,5 +11,5 @@ class FinalStep(Step):
     """Exit point of a workflow or box: its input is the result."""
     kind = "final"
 
-    def run(self, input: Data) -> Data:
+    def run(self, input: Data, context: dict | None = None) -> Data:
         return input

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from .base import Step, StepError
+from .condition import parse
 
 _REGISTRY: dict[str, type[Step]] = {}
 
@@ -25,6 +26,18 @@ def create_step(data: dict) -> Step:
     if not (isinstance(transitions, list) and all(isinstance(t, str) for t in transitions)
             and len(set(transitions)) == len(transitions)):
         raise StepError(f"step {data.get('id')!r}: `transitions` must be a list of unique labels")
+    conditions = options.pop("conditions", {})
+    if not (isinstance(conditions, dict) and all(isinstance(c, str) and c.strip()
+                                                 for c in conditions.values())):
+        raise StepError(f"step {data.get('id')!r}: `conditions` must map labels to expressions")
+    unknown = sorted(set(conditions) - set(transitions))
+    if unknown:
+        raise StepError(f"step {data.get('id')!r}: condition for undeclared label {unknown[0]!r}")
+    for expression in conditions.values():
+        try:
+            parse(expression)
+        except StepError as e:
+            raise StepError(f"step {data.get('id')!r}: {e}") from None
     try:
         cls = _REGISTRY[kind]
     except KeyError:
@@ -32,6 +45,7 @@ def create_step(data: dict) -> Step:
             f"unknown step kind {kind!r} (known: {', '.join(sorted(_REGISTRY))})") from None
     step = cls.from_dict(options)
     step.transitions = list(transitions)
+    step.conditions = dict(conditions)
     return step
 
 

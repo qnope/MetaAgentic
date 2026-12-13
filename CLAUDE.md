@@ -9,7 +9,7 @@ The core idea: successively call `claude -p` (or an equivalent harness), feeding
 
 ## Status
 
-Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. `Workflow` (validation, execution) with transition labels declared by steps and wired by the workflow. Workflow save/load (`Workflow.save`/`load`, `Step.to_dict`) and `execute_workflow.py`. The designer web UI (`metaagentic/ui/`, first version). `WorkflowStep` and `BoxStep` (`steps/box.py`).
+Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. `Workflow` (validation, execution) with transition labels declared by steps and wired by the workflow. Workflow save/load (`Workflow.save`/`load`, `Step.to_dict`) and `execute_workflow.py`. References to step outputs (`{{plan}}`, `steps/template.py`) and transition conditions (`steps/condition.py`). The designer web UI (`metaagentic/ui/`, first version). `WorkflowStep` and `BoxStep` (`steps/box.py`).
 
 ### Layout
 
@@ -51,11 +51,17 @@ A single node of a workflow. Kinds:
 | `WorkflowStep` | Runs another workflow loaded from a JSON file (`path`, relative to the cwd; reference cycles are an error) |
 | `BoxStep` | Like a workflow, but defined inline in the parent (`workflow`: a workflow object with its own initial and final steps) |
 
-Step I/O: `run(input: dict) -> dict` (`Data` in `steps/base.py`). Plain-text results live under the `"output"` key (`OUTPUT_KEY`): agent answer without JSON, script stdout that is not a JSON object, human reply. `AgenticStep` prompts use `{key}` placeholders (else the input is appended as JSON); with a `json_schema` the agent's JSON object becomes the output. `ScriptStep` gets the input as JSON on stdin and a JSON-object stdout is used as is. `NaturalStep` functions are `dict -> dict`.
+Step I/O: `run(input: dict, context: dict | None = None) -> dict` (`Data` in `steps/base.py`). Plain-text results live under the `"output"` key (`OUTPUT_KEY`): agent answer without JSON, script stdout that is not a JSON object, human reply. `AgenticStep` and `HumanStep` prompts use references (else the input is appended as JSON); with a `json_schema` the agent's JSON object becomes the output. `ScriptStep` gets the input as JSON on stdin and a JSON-object stdout is used as is. `NaturalStep` functions are `dict -> dict`.
+
+### References
+
+`Workflow.run` keeps a context per workflow level: `input` (the workflow's input), `previous` (the current step's input) and, by step id, the latest data each step passed on (in a loop, the most recent). Prompts read it with `{{plan}}` (a dict holding a string `output` renders as that text, other values as JSON), `{{review.score}}`, `{{review.items.0}}`, `{{input.request}}`, `{{previous}}`; `{{x?}}` renders a missing value as empty instead of failing. Rendering lives in `steps/template.py`; a step exposes its references through `references()`/`rename_reference()`, so the workflow rejects unknown step ids at load and `rename_step` rewrites them. `input` and `previous` are reserved, not valid step ids. A box has its own scope (its `input` is the box input). A step run outside a workflow gets `input` = `previous` = its input.
 
 ### Transition
 
 Transitions must be explicitly defined to move from one step to another. Each step's output is passed to the next step as input. A transition is just a text label: a step declares the labels it can emit (`"transitions": ["approved", "rejected"]` in its JSON) and decides which one to emit by setting the reserved key `"transition"` (`TRANSITION_KEY`) in its output (an agent via its `json_schema`, a script via its JSON stdout, a natural function in its dict); the key is removed before the output is passed on. The workflow owns the association `step id -> {label: target step id}` (top-level `"transitions"`), so a step knows nothing of its source or target and stays reusable. With a single declared label, emitting it is optional; with several, a missing or unknown label is an error. Final steps have no transitions.
+
+A step can instead let conditions pick the label: `"conditions": {"approved": "review.score >= 7 and not review.blockers"}` (labels map to expressions over the same references, without braces; the step's own id is its current output). When the step does not set `transition`, the first declared label whose condition holds is emitted, else the single label without condition (fallback), else it is an error. Expressions (`steps/condition.py`) are parsed with `ast` and limited to literals, comparisons, `and`/`or`/`not`, arithmetic, indexing and `len()`; nothing else is evaluated. `Workflow.set_condition` edits one.
 
 ### Workflow
 

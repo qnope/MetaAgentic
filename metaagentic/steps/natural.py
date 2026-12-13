@@ -28,7 +28,7 @@ class NaturalStep(Step):
                             f"reference can be saved, not a callable")
         return {"function": self.ref}
 
-    def run(self, input: Data) -> Data:
+    def run(self, input: Data, context: dict | None = None) -> Data:
         result = self.function(input)
         if not isinstance(result, dict):
             raise StepError(f"natural step {self.id!r}: function must return a dict, "
