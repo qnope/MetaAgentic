@@ -20,7 +20,7 @@ const FIELDS = {
   agentic: [["client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
             ["json_schema", "json"], ["client_options", "json"]],
   script: [["language"], ["script", "text"]],
-  human: [["prompt", "text"], ["multiline", "bool"]],
+  human: [["prompt", "text"], ["questions"]],
   natural: [["function", "text"]],
   workflow: [["path"]],
   box: [],
@@ -290,16 +290,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
   </div>`;
 }
 
-function Field(props) {
-  return props.kind === "bool" ? BoolField(props) : html`<${TextField} ...${props} />`;
-}
-
-function BoolField({ label, value, onCommit }) {
-  return html`<div><label><input type="checkbox" checked=${!!value}
-    onChange=${(e) => onCommit(e.target.checked)} /> ${label}</label></div>`;
-}
-
-function TextField({ label, value, kind, onCommit, placeholder }) {
+function Field({ label, value, kind, onCommit, placeholder }) {
   const asText = kind === "json" ? JSON.stringify(value ?? null, null, 2) : value ?? "";
   const [v, setV] = useState(asText);
   useEffect(() => setV(asText), [asText]);

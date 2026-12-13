@@ -121,9 +121,18 @@ class HistoryTest(unittest.TestCase):
         with self.assertRaisesRegex(WorkflowError, "reserved"):
             wf.rename_step("reply", "history")
 
+    def test_questions_asked_one_by_one_across_rounds(self):
+        wf, asked = interview_workflow([["a?", "b?"], ["c?"]], ["A", "B", "C"])
+        answer = wf.steps["answer"]
+        answer.prompt, answer.questions = "", "ask.questions"
+        wf.run({})
+        self.assertEqual(asked, ["(1/2) a?\n> ", "(2/2) b?\n> ", "(1/1) c?\n> "])
+        wf.rename_step("ask", "asker")
+        self.assertEqual(answer.questions, "asker.questions")
+
     def test_interview_example_loads(self):
         wf = Workflow.load("examples/interview.json")
-        self.assertTrue(wf.steps["answer"].multiline)
+        self.assertEqual(wf.steps["answer"].questions, "ask.questions")
         self.assertIn("answer", wf.steps["compile"].references())
 
 

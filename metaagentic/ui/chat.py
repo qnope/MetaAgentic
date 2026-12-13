@@ -32,7 +32,9 @@ output; a dict with "output" renders as that text), "input" (workflow input), "p
 (the step's own input) or "history.<step id>" (list of all that step's outputs, oldest first,
 e.g. len(history.answer) >= 5 in a condition). "agentic" steps: client ("claude"), system_prompt, prompt (with
 references; without any, the input is appended as JSON), optional model/effort/json_schema.
-"script" steps: script, language. "human" steps: prompt, optional multiline (bool); output {{"prompt": shown text, "output": answer}}. "natural": function. "workflow": path (JSON file of another workflow). "box": workflow
+"script" steps: script, language. "human" steps: prompt, optional questions (an expression like a condition, e.g.
+"ask.questions", giving a list asked one at a time; output adds "answers":
+[{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "natural": function. "workflow": path (JSON file of another workflow). "box": workflow
 (a complete inline workflow object, with its own initial and final steps).
 Answer with JSON {{"reply": ..., "workflow": ...}}. When the user asks for a change, return the
 COMPLETE updated workflow in `workflow`; otherwise null. Answer in the user's language.

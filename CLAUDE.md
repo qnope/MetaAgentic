@@ -20,7 +20,7 @@ Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and 
 - `metaagentic/steps/`: `Step` (base, `run(input) -> output`, `from_dict`), `registry.py` (`register_step`/`create_step`, plugin extension point), one file per built-in kind (`initial.py`, `final.py`, `agentic.py`, `script.py`, `human.py`, `natural.py`, `box.py`).
 - `metaagentic/workflow.py`: `Workflow` (`from_dict`/`from_json`, validation, `run`).
 - `metaagentic/ui/`: designer web UI. `server.py` (stdlib HTTP server + JSON API over a workflows directory; sidecar `.ui/<name>.json` holds node positions and chat), `chat.py` (AI chat that returns the full updated workflow, validated with retry), `scxml.py` (workflow -> SCXML), `static/` (React via esm.sh import map + htm, no build step; `layout.js` = "arrange"). Three panes: workflow list, chat, graph (+ step settings). Run: `python -m metaagentic.ui [dir] [--port N]`. Needs internet for the React CDN. Any new `Workflow` operation must be added to `apply_op` in `server.py`. Box steps are edited in place: ops take a `path` (chain of box ids), the graph is navigated by double-clicking a box (breadcrumb), and SCXML renders boxes as compound states.
-- `examples/`: example workflows (`interview.json`: an agent asks batches of questions, the user answers, it loops, then a prompt gathering every answer is written).
+- `examples/`: example workflows (`interview.json`: an agent asks batches of questions, the user answers them one by one, it loops, then a prompt gathering every answer is written).
 - `tests/`: unit tests (`unittest`), harnesses are faked through an injectable runner.
 - `.github/workflows/ci.yml`: tests on Linux, Windows and macOS (Python 3.10 and 3.13).
 
@@ -52,7 +52,7 @@ A single node of a workflow. Kinds:
 | `WorkflowStep` | Runs another workflow loaded from a JSON file (`path`, relative to the cwd; reference cycles are an error) |
 | `BoxStep` | Like a workflow, but defined inline in the parent (`workflow`: a workflow object with its own initial and final steps) |
 
-Step I/O: `run(input: dict, context: dict | None = None) -> dict` (`Data` in `steps/base.py`). Plain-text results live under the `"output"` key (`OUTPUT_KEY`): agent answer without JSON, script stdout that is not a JSON object, human reply (a `HumanStep` also returns the text it showed under `"prompt"`; with `"multiline": true` the answer is read until an empty line). `AgenticStep` and `HumanStep` prompts use references (else the input is appended as JSON); with a `json_schema` the agent's JSON object becomes the output. `ScriptStep` gets the input as JSON on stdin and a JSON-object stdout is used as is. `NaturalStep` functions are `dict -> dict`.
+Step I/O: `run(input: dict, context: dict | None = None) -> dict` (`Data` in `steps/base.py`). Plain-text results live under the `"output"` key (`OUTPUT_KEY`): agent answer without JSON, script stdout that is not a JSON object, human reply (a `HumanStep` also returns the text it showed under `"prompt"`; with `"questions": "ask.questions"`, an expression like a condition giving a list, it asks them one at a time and adds `"answers": [{"question", "answer"}]`). `AgenticStep` and `HumanStep` prompts use references (else the input is appended as JSON); with a `json_schema` the agent's JSON object becomes the output. `ScriptStep` gets the input as JSON on stdin and a JSON-object stdout is used as is. `NaturalStep` functions are `dict -> dict`.
 
 ### References
 

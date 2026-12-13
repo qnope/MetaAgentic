@@ -103,6 +103,11 @@ def rename(expression: str, old: str, new: str) -> str:
 
 def evaluate(expression: str, context: Context) -> bool:
     """Truth value of `expression` in `context` (raises `ConditionError` on failure)."""
+    return bool(value(expression, context))
+
+
+def value(expression: str, context: Context) -> Any:
+    """Value of `expression` in `context` (raises `ConditionError` on failure)."""
     def ev(node: ast.AST) -> Any:
         if isinstance(node, ast.Expression):
             return ev(node.body)
@@ -139,7 +144,7 @@ def evaluate(expression: str, context: Context) -> bool:
         raise ConditionError(f"condition {expression!r}: {type(node).__name__} is not allowed")
 
     try:
-        return bool(ev(parse(expression)))
+        return ev(parse(expression))
     except TemplateError as e:
         raise ConditionError(f"condition {expression!r}: {e}") from None
     except (TypeError, ValueError, ZeroDivisionError) as e:

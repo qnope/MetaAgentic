@@ -8,17 +8,17 @@
       "transitions": ["done", "questions"],
       "conditions": {"done": "ask.done or len(history.answer) >= 5"},
       "system_prompt": "You clarify a request before it is handed to an AI agent. Ask only the questions whose answers really change the result; group them in batches.",
-      "prompt": "Request: {{input.request}}\n\nQuestions already asked, with the user's answers:\n{{history.answer}}\n\nIf you need more information, set done=false and write your next questions as a numbered list in `questions`. If you have enough, set done=true.",
+      "prompt": "Request: {{input.request}}\n\nQuestions already asked, with the user's answers:\n{{history.answer}}\n\nIf you need more information, set done=false and write your next questions in `questions` (one question per item). If you have enough, set done=true.",
       "json_schema": {
         "type": "object",
         "required": ["done"],
         "properties": {
           "done": {"type": "boolean"},
-          "questions": {"type": "string", "description": "numbered list of questions, one per line"}
+          "questions": {"type": "array", "items": {"type": "string"}}
         }
       }
     },
-    {"kind": "human", "id": "answer", "prompt": "{{ask.questions}}", "multiline": true, "transitions": ["next"]},
+    {"kind": "human", "id": "answer", "prompt": "A few questions to clarify your request:", "questions": "ask.questions", "transitions": ["next"]},
     {
       "kind": "agentic", "id": "compile", "client": "claude", "transitions": ["next"],
       "system_prompt": "You write clear, self-contained prompts for AI agents.",
