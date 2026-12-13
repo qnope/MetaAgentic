@@ -74,6 +74,65 @@ class Workflow:
         if not reachable & set(finals):
             raise WorkflowError("no final step is reachable from the initial step")
 
+    def remove_transition(self, step_id: str, label: str) -> None:
+        """Removes the transition `label` of `step_id` (its wiring and its declaration).
+        The workflow must stay valid, otherwise it is left unchanged and an error is raised."""
+        step = self.steps.get(step_id)
+        if step is None:
+            raise WorkflowError(f"unknown step {step_id!r}")
+        if label not in self.wiring.get(step_id, {}):
+            raise WorkflowError(f"step {step_id!r} has no wired transition {label!r}")
+        self._mutate(lambda: self._drop_transition(step_id, label))
+
+    def retarget_transition(self, step_id: str, label: str, target: str) -> None:
+        """Points the transition `label` of `step_id` to another step. The workflow must
+        stay valid, otherwise it is left unchanged and an error is raised."""
+        if step_id not in self.steps:
+            raise WorkflowError(f"unknown step {step_id!r}")
+        if label not in self.wiring.get(step_id, {}):
+            raise WorkflowError(f"step {step_id!r} has no wired transition {label!r}")
+        if target not in self.steps:
+            raise WorkflowError(f"unknown step {target!r}")
+        self._mutate(lambda: self.wiring[step_id].__setitem__(label, target))
+
+    def remove_step(self, step_id: str) -> None:
+        """Removes a step, the transitions leaving it and those targeting it (which are
+        also undeclared from their source step). The workflow must stay valid, otherwise
+        it is left unchanged and an error is raised."""
+        if step_id not in self.steps:
+            raise WorkflowError(f"unknown step {step_id!r}")
+
+        def apply() -> None:
+            for sid, labels in list(self.wiring.items()):
+                for label, target in list(labels.items()):
+                    if target == step_id and sid != step_id:
+                        self._drop_transition(sid, label)
+            self.wiring.pop(step_id, None)
+            del self.steps[step_id]
+        self._mutate(apply)
+
+    def _drop_transition(self, step_id: str, label: str) -> None:
+        del self.wiring[step_id][label]
+        if not self.wiring[step_id]:
+            del self.wiring[step_id]
+        transitions = self.steps[step_id].transitions
+        if label in transitions:
+            transitions.remove(label)
+
+    def _mutate(self, apply: Callable[[], None]) -> None:
+        """Applies `apply` then re-validates; restores the previous state on failure."""
+        steps = dict(self.steps)
+        wiring = {sid: dict(m) for sid, m in self.wiring.items()}
+        declared = {sid: list(s.transitions) for sid, s in self.steps.items()}
+        try:
+            apply()
+            self._validate()
+        except Exception:
+            self.steps, self.wiring = steps, wiring
+            for sid, labels in declared.items():
+                steps[sid].transitions[:] = labels
+            raise
+
     def next_step(self, step: Step, output: Data) -> tuple[str, Data]:
         """Resolve the transition emitted by `step`; returns (target id, data to pass on)."""
         label, data = self.resolve_transition(step, output)

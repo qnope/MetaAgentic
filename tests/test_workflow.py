@@ -90,3 +90,60 @@ class WorkflowTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemovalTest(unittest.TestCase):
+    def make(self):
+        return Workflow([step(InitialStep("i"), "go"),
+                         step(NaturalStep("r", lambda d: d), "yes", "no"),
+                         step(NaturalStep("x", lambda d: d), "end"),
+                         FinalStep("f")],
+                        {"i": {"go": "r"}, "r": {"yes": "f", "no": "x"}, "x": {"end": "f"}})
+
+    def test_remove_transition(self):
+        wf = self.make()
+        wf.remove_transition("r", "no")
+        self.assertEqual(wf.wiring["r"], {"yes": "f"})
+        self.assertEqual(wf.steps["r"].transitions, ["yes"])
+
+    def test_remove_transition_invalid_rolls_back(self):
+        wf = self.make()
+        with self.assertRaises(WorkflowError):  # initial would have no transition
+            wf.remove_transition("i", "go")
+        self.assertEqual(wf.wiring["i"], {"go": "r"})
+        self.assertEqual(wf.steps["i"].transitions, ["go"])
+        with self.assertRaises(WorkflowError):
+            wf.remove_transition("r", "nope")
+
+    def test_remove_step_drops_incoming_transitions(self):
+        wf = self.make()
+        wf.remove_step("x")
+        self.assertNotIn("x", wf.steps)
+        self.assertNotIn("x", wf.wiring)
+        self.assertEqual(wf.wiring["r"], {"yes": "f"})
+        self.assertEqual(wf.steps["r"].transitions, ["yes"])
+
+    def test_remove_step_invalid_rolls_back(self):
+        wf = self.make()
+        with self.assertRaises(WorkflowError):
+            wf.remove_step("r")  # initial would be left without transition
+        self.assertIn("r", wf.steps)
+        self.assertEqual(wf.wiring["i"], {"go": "r"})
+        self.assertEqual(wf.steps["i"].transitions, ["go"])
+        with self.assertRaises(WorkflowError):
+            wf.remove_step("zzz")
+
+    def test_retarget_transition(self):
+        wf = self.make()
+        wf.retarget_transition("r", "no", "f")
+        self.assertEqual(wf.wiring["r"], {"yes": "f", "no": "f"})
+
+    def test_retarget_invalid(self):
+        wf = self.make()
+        with self.assertRaises(WorkflowError):  # initial cannot be a target
+            wf.retarget_transition("r", "no", "i")
+        self.assertEqual(wf.wiring["r"]["no"], "x")
+        with self.assertRaises(WorkflowError):
+            wf.retarget_transition("r", "no", "zzz")
+        with self.assertRaises(WorkflowError):
+            wf.retarget_transition("r", "nope", "f")
