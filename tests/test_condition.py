@@ -36,6 +36,12 @@ class ConditionTest(unittest.TestCase):
                          {"review", "input", "x"})
         self.assertEqual(rename("review.score >= 7 and reviewer", "review", "check"),
                          "check.score >= 7 and reviewer")
+        self.assertEqual(references("len(history.answer) >= 3 and history.ask[0].done"),
+                         {"history", "answer", "ask"})
+        self.assertEqual(rename("len(history.answer) >= 3 and answer", "answer", "reply"),
+                         "len(history.reply) >= 3 and reply")
+        self.assertTrue(evaluate("len(history.answer) == 2 and history.answer[1] == 'b'",
+                                 {"history": {"answer": ["a", "b"]}}))
 
 
 def wf(conditions, transitions=("good", "bad")):

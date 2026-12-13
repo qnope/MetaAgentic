@@ -8,7 +8,7 @@ from typing import Callable, Iterable
 
 from .steps import TRANSITION_KEY, Data, FinalStep, InitialStep, Step, StepError, create_step
 from .steps import condition
-from .steps.template import INPUT_REF, PREVIOUS_REF, RESERVED
+from .steps.template import HISTORY_REF, INPUT_REF, PREVIOUS_REF, RESERVED
 
 
 def _references(step: Step) -> set[str]:
@@ -303,10 +303,12 @@ class Workflow:
         event "enter" before a step runs and "transition" after it emitted a label.
 
         Each step gets a context for its `{{...}}` references: `input` (this workflow's
-        input), `previous` (the step's own input) and, by step id, the latest data each step
-        passed on. Nested workflows (boxes) get their own context."""
+        input), `previous` (the step's own input), by step id the latest data each step
+        passed on and, under `history`, all the data each step passed on (oldest first).
+        Nested workflows (boxes) get their own context."""
         data: Data = dict(input or {})
-        context: dict = {INPUT_REF: data}
+        history: dict[str, list[Data]] = {sid: [] for sid in self.steps}
+        context: dict = {INPUT_REF: data, HISTORY_REF: history}
         current = self.initial
         for _ in range(self.max_steps):
             step = self.steps[current]
@@ -318,6 +320,7 @@ class Workflow:
                 return data
             label, data = self.resolve_transition(step, data, context)
             context[step.id] = data
+            history[step.id].append(data)
             current = self.wiring[step.id][label]
             if on_event:
                 on_event("transition", step.id, label, current)

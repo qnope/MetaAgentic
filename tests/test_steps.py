@@ -79,8 +79,19 @@ class StepsTest(unittest.TestCase):
     def test_human(self):
         asked = []
         step = HumanStep("h", "Approve?", ask=lambda m: asked.append(m) or "yes")
-        self.assertEqual(step.run({"plan": "p"}), {"output": "yes"})
+        self.assertEqual(step.run({"plan": "p"}),
+                         {"prompt": 'Approve?\n\n{\n  "plan": "p"\n}', "output": "yes"})
         self.assertEqual(asked, ['Approve?\n\n{\n  "plan": "p"\n}\n> '])
+
+    def test_human_multiline(self):
+        asked, lines = [], iter(["one", "two", ""])
+        step = HumanStep("h", "Q?", multiline=True, ask=lambda m: asked.append(m) or next(lines))
+        self.assertEqual(step.run({}), {"prompt": "Q?", "output": "one\ntwo"})
+        self.assertEqual(asked, ["Q?\n(end with an empty line)\n> ", "> ", "> "])
+        self.assertEqual(step.to_dict(), {"kind": "human", "id": "h", "prompt": "Q?",
+                                          "multiline": True})
+        with self.assertRaises(StepError):
+            HumanStep("h", multiline="yes")
 
     def test_natural_callable_and_reference(self):
         self.assertEqual(NaturalStep("n", upper).run({"k": "a"}), {"k": "A"})

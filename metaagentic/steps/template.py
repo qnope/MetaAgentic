@@ -1,8 +1,10 @@
 """References to step outputs in text (prompts): `{{plan}}`, `{{review.score}}`, `{{input.x}}`.
 
 A reference is `{{name.key.sub}}`: `name` is the id of a step of the same workflow (its latest
-output, the data it passed on), `input` (the workflow's input) or `previous` (the input of the
-current step, i.e. what the previous step passed on). Keys go into dicts (and lists, by index).
+output, the data it passed on), `input` (the workflow's input), `previous` (the input of the
+current step, i.e. what the previous step passed on) or `history`: `{{history.answer}}` is the
+list of every output step `answer` passed on so far, oldest first (empty before it runs), e.g.
+to gather all the answers of a question/answer loop. Keys go into dicts (and lists, by index).
 A dict holding a string `output` renders as that text, other non-string values as JSON.
 
 A missing value (step not run yet, absent key) is an error, unless the reference ends with `?`
@@ -23,7 +25,9 @@ Context = dict[str, Any]
 #: Reference names that are not step ids (so they cannot be used as step ids).
 INPUT_REF = "input"
 PREVIOUS_REF = "previous"
-RESERVED = frozenset({INPUT_REF, PREVIOUS_REF})
+#: `history.<step id>`: all the outputs a step passed on, in order (kept by `Workflow.run`).
+HISTORY_REF = "history"
+RESERVED = frozenset({INPUT_REF, PREVIOUS_REF, HISTORY_REF})
 
 _NAME = r"[A-Za-z_][\w-]*"
 _REF = re.compile(r"\{\{\s*(" + _NAME + r")((?:\.[\w-]+)*)\s*(\?)?\s*\}\}")
@@ -40,17 +44,28 @@ def default_context(input: Data) -> Context:
     return {INPUT_REF: input, PREVIOUS_REF: input}
 
 
+def _target(name: str, keys: str) -> tuple[str, str]:
+    """(referenced name, rest of the path): `history.answer.0` references step `answer`."""
+    if name == HISTORY_REF and keys:
+        first, _, rest = keys[1:].partition(".")
+        return first, "." + rest if rest else ""
+    return name, keys
+
+
 def references(text: str) -> set[str]:
-    """Names (step ids, `input`, `previous`) referenced by `text`."""
-    return {m.group(1) for m in _REF.finditer(text or "")}
+    """Names (step ids, `input`, `previous`, `history`) referenced by `text`; for
+    `{{history.x}}`, the step id `x`."""
+    return {_target(m.group(1), m.group(2))[0] for m in _REF.finditer(text or "")}
 
 
 def rename(text: str, old: str, new: str) -> str:
     """`text` with the references to `old` pointing to `new`."""
     def sub(m: re.Match) -> str:
-        if m.group(1) != old:
+        name, keys = _target(m.group(1), m.group(2))
+        if name != old:
             return m.group(0)
-        return "{{" + new + m.group(2) + (m.group(3) or "") + "}}"
+        prefix = HISTORY_REF + "." if name != m.group(1) else ""
+        return "{{" + prefix + new + keys + (m.group(3) or "") + "}}"
     return _REF.sub(sub, text)
 
 

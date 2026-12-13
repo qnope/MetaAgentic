@@ -36,6 +36,10 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(references(text), {"plan", "input", "planner"})
         self.assertEqual(rename(text, "plan", "draft"),
                          "{{draft}} {{draft.x?}} {{ input }} {{planner}}")
+        text = "{{history.plan}} {{history.plan.0.x?}} {{history}}"
+        self.assertEqual(references(text), {"plan", "history"})
+        self.assertEqual(rename(text, "plan", "draft"),
+                         "{{history.draft}} {{history.draft.0.x?}} {{history}}")
 
     def test_human_prompt(self):
         asked = []
@@ -64,6 +68,63 @@ def loop_workflow(client):
                   {"start": {"next": "plan"}, "plan": {"next": "review"},
                    "review": {"ok": "end", "retry": "plan"}})
     return wf, passes
+
+
+def interview_workflow(questions, answers, client=None):
+    """ask (natural, asks while `questions` is not exhausted) <-> answer (human) -> compile
+    (agent, prompt `{{history.answer}}|{{history.ask.0.questions}}`)."""
+    asked = []
+    rounds = iter(questions)
+
+    def ask(d):
+        q = next(rounds, None)
+        return {"done": q is None, "questions": q or ""}
+    ask_step = NaturalStep("ask", ask)
+    ask_step.transitions = ["done", "questions"]
+    ask_step.conditions = {"done": "ask.done or len(history.answer) >= 3"}
+    answer = HumanStep("answer", "{{ask.questions}}",
+                       ask=lambda m: asked.append(m) or answers[len(asked) - 1])
+    answer.transitions = ["next"]
+    compile_ = AgenticStep("compile", Agent("compile", "", client or Echo()),
+                           "{{history.answer}}|{{history.ask.0.questions}}")
+    compile_.transitions = ["next"]
+    start = InitialStep("start")
+    start.transitions = ["next"]
+    wf = Workflow([start, ask_step, answer, compile_, FinalStep("end")],
+                  {"start": {"next": "ask"}, "ask": {"done": "compile", "questions": "answer"},
+                   "answer": {"next": "ask"}, "compile": {"next": "end"}})
+    return wf, asked
+
+
+class HistoryTest(unittest.TestCase):
+    def test_history_accumulates_answers(self):
+        client = Echo()
+        wf, asked = interview_workflow(["1. a?\n2. b?", "3. c?"], ["A, B", "C"], client)
+        self.assertEqual(wf.run({"request": "r"}), {"output": "answer"})
+        self.assertEqual(asked, ["1. a?\n2. b?\n> ", "3. c?\n> "])
+        pairs = [{"prompt": "1. a?\n2. b?", "output": "A, B"}, {"prompt": "3. c?", "output": "C"}]
+        self.assertEqual(client.prompts,
+                         [render("{{x}}", {"x": pairs})[0] + "|1. a?\n2. b?"])
+
+    def test_condition_on_history_length(self):
+        wf, asked = interview_workflow(["q1", "q2", "q3", "q4"], ["a1", "a2", "a3", "a4"])
+        wf.run({})
+        self.assertEqual(len(asked), 3)  # stopped by len(history.answer) >= 3
+
+    def test_history_references_validated_and_renamed(self):
+        wf, _ = interview_workflow([], [])
+        with self.assertRaisesRegex(WorkflowError, "unknown step 'answr'"):
+            wf.set_condition("ask", "done", "len(history.answr) > 1")
+        wf.rename_step("answer", "reply")
+        self.assertEqual(wf.steps["ask"].conditions["done"],
+                         "ask.done or len(history.reply) >= 3")
+        with self.assertRaisesRegex(WorkflowError, "reserved"):
+            wf.rename_step("reply", "history")
+
+    def test_interview_example_loads(self):
+        wf = Workflow.load("examples/interview.json")
+        self.assertTrue(wf.steps["answer"].multiline)
+        self.assertIn("answer", wf.steps["compile"].references())
 
 
 class WorkflowReferencesTest(unittest.TestCase):

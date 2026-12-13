@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Set the condition of a transition LABEL of a step, e.g. "review.score >= 7 and not
-review.blockers" (references: step ids, input, previous). When the step does not set
+review.blockers" (references: step ids, input, previous, history.<step id>). When the step does not set
 `transition` itself, the first label whose condition holds is emitted; a label without
 condition is the fallback. Omit CONDITION (or pass "") to remove it."""
 import argparse
