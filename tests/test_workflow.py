@@ -1,0 +1,92 @@
+import unittest
+
+from metaagentic.steps import FinalStep, InitialStep, NaturalStep, StepError
+from metaagentic.workflow import Workflow, WorkflowError
+
+
+def step(s, *labels):
+    s.transitions = list(labels)
+    return s
+
+
+def build(steps, transitions=None):
+    return Workflow.from_dict({"steps": steps, "transitions": transitions or {}})
+
+
+class WorkflowTest(unittest.TestCase):
+    def test_linear_implicit_transition(self):
+        wf = build([{"kind": "initial", "id": "i", "transitions": ["next"]},
+                    {"kind": "final", "id": "f"}],
+                   {"i": {"next": "f"}})
+        self.assertEqual(wf.run({"a": 1}), {"a": 1})
+
+    def test_step_picks_transition(self):
+        def route(d):
+            return {"transition": "yes" if d["n"] > 0 else "no", "n": d["n"]}
+        r = step(NaturalStep("r", route), "yes", "no")
+        wf = Workflow([step(InitialStep("i"), "go"), r, FinalStep("a"), FinalStep("b")],
+                      {"i": {"go": "r"}, "r": {"yes": "a", "no": "b"}})
+        self.assertEqual(wf.run({"n": 1}), {"n": 1})
+        self.assertEqual(wf.next_step(r, {"transition": "no", "x": 1}), ("b", {"x": 1}))
+
+    def test_ambiguous_or_unknown_transition(self):
+        wf = Workflow([step(InitialStep("i"), "go"),
+                       step(NaturalStep("r", lambda d: d), "yes", "no"), FinalStep("f")],
+                      {"i": {"go": "r"}, "r": {"yes": "f", "no": "f"}})
+        with self.assertRaises(WorkflowError):  # several transitions, none chosen
+            wf.run({})
+        with self.assertRaises(WorkflowError):  # unknown label
+            wf.run({"transition": "maybe"})
+
+    def test_loop_and_max_steps(self):
+        inc = NaturalStep("inc", lambda d: {"n": d["n"] + 1,
+                                            "transition": "done" if d["n"] + 1 >= 3 else "again"})
+        wf = Workflow([step(InitialStep("i"), "go"), step(inc, "done", "again"), FinalStep("f")],
+                      {"i": {"go": "inc"}, "inc": {"done": "f", "again": "inc"}})
+        self.assertEqual(wf.run({"n": 0}), {"n": 3})
+        loop = Workflow([step(InitialStep("i"), "go"),
+                         step(NaturalStep("n", lambda d: {"transition": "again"}), "again", "out"),
+                         FinalStep("f")],
+                        {"i": {"go": "n"}, "n": {"again": "n", "out": "f"}}, max_steps=5)
+        with self.assertRaises(WorkflowError):
+            loop.run()
+
+    def test_validation(self):
+        i = {"kind": "initial", "id": "i", "transitions": ["x"]}
+        f = {"kind": "final", "id": "f"}
+        ok = {"i": {"x": "f"}}
+        with self.assertRaises(WorkflowError):  # no initial
+            build([f])
+        with self.assertRaises(WorkflowError):  # no final
+            build([i], {"i": {"x": "i"}})
+        with self.assertRaises(WorkflowError):  # unknown target
+            build([i, f], {"i": {"x": "zz"}})
+        with self.assertRaises(WorkflowError):  # unknown source in wiring
+            build([i, f], {"i": {"x": "f"}, "zz": {"x": "f"}})
+        with self.assertRaises(WorkflowError):  # declared label not wired
+            build([i, f], {"i": {}})
+        with self.assertRaises(WorkflowError):  # wired label not declared
+            build([i, f], {"i": {"x": "f", "y": "f"}})
+        with self.assertRaises(WorkflowError):  # dead end: no declared transition
+            build([dict(i, transitions=[]), f])
+        with self.assertRaises(WorkflowError):  # duplicate id
+            build([i, f, f], ok)
+        with self.assertRaises(WorkflowError):  # transition leaving a final
+            build([i, f], {"i": {"x": "f"}, "f": {"x": "i"}})
+        with self.assertRaises(WorkflowError):  # transition into initial
+            Workflow([step(InitialStep("i"), "x"),
+                      step(NaturalStep("n", lambda d: d), "back", "out"), FinalStep("f")],
+                     {"i": {"x": "n"}, "n": {"back": "i", "out": "f"}})
+        with self.assertRaises(WorkflowError):  # final unreachable
+            Workflow([step(InitialStep("i"), "x"), step(NaturalStep("n", lambda d: d), "x"),
+                      FinalStep("f")], {"i": {"x": "n"}, "n": {"x": "n"}})
+        with self.assertRaises(StepError):  # unknown kind
+            build([{"kind": "nope", "id": "x"}])
+        with self.assertRaises(StepError):  # malformed label list
+            build([dict(i, transitions={"x": "f"}), f], ok)
+        with self.assertRaises(WorkflowError):  # malformed wiring
+            build([i, f], {"i": ["f"]})
+
+
+if __name__ == "__main__":
+    unittest.main()

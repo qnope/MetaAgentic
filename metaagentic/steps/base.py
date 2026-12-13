@@ -11,6 +11,11 @@ Data = dict[str, Any]
 OUTPUT_KEY = "output"
 
 
+#: Key a step sets in its output to pick which of its `transitions` to emit (removed before
+#: the output is passed on). Optional when the step has a single transition.
+TRANSITION_KEY = "transition"
+
+
 class StepError(RuntimeError):
     """Raised when a step fails or is misconfigured."""
 
@@ -28,6 +33,8 @@ class Step(ABC):
         if not id:
             raise ValueError(f"{type(self).__name__}: `id` must be non-empty")
         self.id = id
+        #: Transitions this step can emit: plain labels. The workflow maps them to targets.
+        self.transitions: list[str] = []
 
     @abstractmethod
     def run(self, input: Data) -> Data: ...

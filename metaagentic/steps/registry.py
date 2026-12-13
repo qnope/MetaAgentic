@@ -21,12 +21,18 @@ def create_step(data: dict) -> Step:
         raise StepError(f"step {data.get('id')!r} has no `kind`")
     options = dict(data)
     kind = options.pop("kind")
+    transitions = options.pop("transitions", [])
+    if not (isinstance(transitions, list) and all(isinstance(t, str) for t in transitions)
+            and len(set(transitions)) == len(transitions)):
+        raise StepError(f"step {data.get('id')!r}: `transitions` must be a list of unique labels")
     try:
         cls = _REGISTRY[kind]
     except KeyError:
         raise StepError(
             f"unknown step kind {kind!r} (known: {', '.join(sorted(_REGISTRY))})") from None
-    return cls.from_dict(options)
+    step = cls.from_dict(options)
+    step.transitions = list(transitions)
+    return step
 
 
 def available_steps() -> list[str]:

@@ -9,7 +9,7 @@ The core idea: successively call `claude -p` (or an equivalent harness), feeding
 
 ## Status
 
-Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. Not yet implemented: `WorkflowStep`/`BoxStep`, transitions, workflows, the loader, `execute_workflow`, the designer.
+Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. `Workflow` (validation, execution) with transition labels declared by steps and wired by the workflow. Not yet implemented: `WorkflowStep`/`BoxStep`, a file loader, `execute_workflow`, the designer.
 
 ### Layout
 
@@ -17,6 +17,7 @@ Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and 
 - `metaagentic/agent.py`: `Agent` (name, system prompt, client, optional model, effort, json_schema).
 - `metaagentic/schema.py`: `extract_json` and `validate` (built on `jsonschema`).
 - `metaagentic/steps/`: `Step` (base, `run(input) -> output`, `from_dict`), `registry.py` (`register_step`/`create_step`, plugin extension point), one file per built-in kind (`initial.py`, `final.py`, `agentic.py`, `script.py`, `human.py`, `natural.py`).
+- `metaagentic/workflow.py`: `Workflow` (`from_dict`/`from_json`, validation, `run`).
 - `tests/`: unit tests (`unittest`), harnesses are faked through an injectable runner.
 - `.github/workflows/ci.yml`: tests on Linux, Windows and macOS (Python 3.10 and 3.13).
 
@@ -51,11 +52,11 @@ Step I/O: `run(input: dict) -> dict` (`Data` in `steps/base.py`). Plain-text res
 
 ### Transition
 
-Transitions must be explicitly defined to move from one step to another. Each step's output is passed to the next step as input.
+Transitions must be explicitly defined to move from one step to another. Each step's output is passed to the next step as input. A transition is just a text label: a step declares the labels it can emit (`"transitions": ["approved", "rejected"]` in its JSON) and decides which one to emit by setting the reserved key `"transition"` (`TRANSITION_KEY`) in its output (an agent via its `json_schema`, a script via its JSON stdout, a natural function in its dict); the key is removed before the output is passed on. The workflow owns the association `step id -> {label: target step id}` (top-level `"transitions"`), so a step knows nothing of its source or target and stays reusable. With a single declared label, emitting it is optional; with several, a missing or unknown label is an error. Final steps have no transitions.
 
 ### Workflow
 
-A JSON document listing steps and transitions. Because `WorkflowStep` and `BoxStep` nest, execution must handle recursion (scoped state, clear termination, cycle detection for `WorkflowStep` references).
+A JSON document `{"name", "max_steps", "steps", "transitions"}`. Validated on construction: exactly one initial step, at least one final, known step ids, no dead ends, final reachable. Cycles are allowed (`max_steps` bounds them). Because `WorkflowStep` and `BoxStep` nest, execution must handle recursion (scoped state, clear termination, cycle detection for `WorkflowStep` references).
 
 ## Plugins
 
