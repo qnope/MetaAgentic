@@ -35,6 +35,12 @@ class ScriptStep(Step):
         self.script, self.language, self.timeout = script, language, timeout
         self._runner = runner or subprocess.run
 
+    def options(self) -> dict:
+        out = {"script": self.script, "language": self.language}
+        if self.timeout is not None:
+            out["timeout"] = self.timeout
+        return out
+
     def run(self, input: Data) -> Data:
         argv = _interpreters()[self.language] + [self.script]
         try:

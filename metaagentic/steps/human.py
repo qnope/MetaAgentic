@@ -19,6 +19,9 @@ class HumanStep(Step):
         self.prompt = prompt
         self._ask = ask or input
 
+    def options(self) -> dict:
+        return {"prompt": self.prompt} if self.prompt else {}
+
     def run(self, input: Data) -> Data:
         shown = json.dumps(input, indent=2, ensure_ascii=False) if input else ""
         message = "\n\n".join(p for p in (self.prompt, shown) if p)

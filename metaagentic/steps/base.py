@@ -39,6 +39,17 @@ class Step(ABC):
     @abstractmethod
     def run(self, input: Data) -> Data: ...
 
+    def options(self) -> dict[str, Any]:
+        """Kind-specific JSON fields (inverse of `from_dict`). Override when a step has any."""
+        return {}
+
+    def to_dict(self) -> dict[str, Any]:
+        """Workflow JSON object of this step (inverse of `create_step`)."""
+        out: dict[str, Any] = {"kind": self.kind, "id": self.id}
+        if self.transitions:
+            out["transitions"] = list(self.transitions)
+        return {**out, **self.options()}
+
     @classmethod
     def from_dict(cls, data: dict) -> "Step":
         """Build from a workflow JSON object (without the `kind` key)."""

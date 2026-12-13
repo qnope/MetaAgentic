@@ -9,7 +9,7 @@ The core idea: successively call `claude -p` (or an equivalent harness), feeding
 
 ## Status
 
-Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. `Workflow` (validation, execution) with transition labels declared by steps and wired by the workflow. Not yet implemented: `WorkflowStep`/`BoxStep`, a file loader, `execute_workflow`, the designer.
+Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. `Workflow` (validation, execution) with transition labels declared by steps and wired by the workflow. Workflow save/load (`Workflow.save`/`load`, `Step.to_dict`) and `execute_workflow.py`. Not yet implemented: `WorkflowStep`/`BoxStep`, the designer.
 
 ### Layout
 
@@ -87,5 +87,5 @@ Plugin rules:
 ```bash
 python -m venv .venv && .venv/bin/pip install -e .   # install (Windows: .venv\Scripts\pip)
 .venv/bin/python -m unittest discover -s tests -t .  # run tests
-python execute_workflow.py <workflow.json>           # planned, not implemented yet
+python execute_workflow.py <workflow.json> [--input JSON]  # run a workflow
 ```

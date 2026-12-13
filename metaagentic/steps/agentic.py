@@ -25,6 +25,23 @@ class AgenticStep(Step):
         super().__init__(id)
         self.agent = agent
         self.prompt = prompt
+        #: How to rebuild the client from JSON (set by `from_dict`); needed to save.
+        self.client_name: str | None = None
+        self.client_options: dict = {}
+
+    def options(self) -> dict:
+        if self.client_name is None:
+            raise StepError(f"agentic step {self.id!r}: built in code, client is unknown "
+                            f"so it cannot be saved")
+        a = self.agent
+        out = {"client": self.client_name, "name": a.name, "system_prompt": a.system_prompt,
+               "prompt": self.prompt}
+        if self.client_options:
+            out["client_options"] = self.client_options
+        for key in ("model", "effort", "json_schema"):
+            if getattr(a, key) is not None:
+                out[key] = getattr(a, key)
+        return out
 
     def run(self, input: Data) -> Data:
         prompt, used = self.prompt, False
@@ -54,11 +71,14 @@ class AgenticStep(Step):
         data = dict(data)
         try:
             id = data.pop("id")
-            client = create_client(data.pop("client"), **data.pop("client_options", {}))
+            client_name = data.pop("client")
+            client_options = data.pop("client_options", {})
+            client = create_client(client_name, **client_options)
             agent = Agent(data.pop("name", id), data.pop("system_prompt", ""), client,
                           model=data.pop("model", None), effort=data.pop("effort", None),
                           json_schema=data.pop("json_schema", None))
             step = cls(id, agent, data.pop("prompt", ""))
+            step.client_name, step.client_options = client_name, client_options
         except (KeyError, TypeError, ValueError) as e:
             raise StepError(f"agentic step {data.get('id')!r}: {e!r}") from e
         if data:

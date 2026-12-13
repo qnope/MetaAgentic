@@ -19,7 +19,14 @@ class NaturalStep(Step):
 
     def __init__(self, id: str, function: Callable[[Data], Data] | str):
         super().__init__(id)
+        self.ref = function if isinstance(function, str) else None
         self.function = _resolve(function) if isinstance(function, str) else function
+
+    def options(self) -> dict:
+        if self.ref is None:
+            raise StepError(f"natural step {self.id!r}: only a 'module:attribute' function "
+                            f"reference can be saved, not a callable")
+        return {"function": self.ref}
 
     def run(self, input: Data) -> Data:
         result = self.function(input)

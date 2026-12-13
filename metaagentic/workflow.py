@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 from typing import Iterable
 
 from .steps import TRANSITION_KEY, Data, FinalStep, InitialStep, Step, create_step
@@ -116,6 +118,29 @@ class Workflow:
                 for m in wiring.values())):
             raise WorkflowError("`transitions` must map step ids to {label: target step id}")
         return cls(steps, wiring, data.get("name", ""), data.get("max_steps", 1000))
+
+    def to_dict(self) -> dict:
+        """Inverse of `from_dict`."""
+        return {"name": self.name, "max_steps": self.max_steps,
+                "steps": [s.to_dict() for s in self.steps.values()],
+                "transitions": {sid: dict(m) for sid, m in self.wiring.items()}}
+
+    def to_json(self, indent: int | None = 2) -> str:
+        return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
+
+    def save(self, path: str | os.PathLike) -> None:
+        Path(path).write_text(self.to_json() + "\n", encoding="utf-8")
+
+    @classmethod
+    def load(cls, path: str | os.PathLike) -> "Workflow":
+        try:
+            text = Path(path).read_text(encoding="utf-8")
+        except OSError as e:
+            raise WorkflowError(f"cannot read workflow file {str(path)!r}: {e}") from e
+        try:
+            return cls.from_json(text)
+        except json.JSONDecodeError as e:
+            raise WorkflowError(f"{str(path)!r} is not valid JSON: {e}") from e
 
     @classmethod
     def from_json(cls, text: str) -> "Workflow":
