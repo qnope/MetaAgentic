@@ -1,6 +1,6 @@
 import unittest
 
-from metaagentic.steps import FinalStep, InitialStep, NaturalStep, StepError
+from metaagentic.steps import FinalStep, HumanStep, InitialStep, NaturalStep, StepError
 from metaagentic.workflow import Workflow, WorkflowError
 
 
@@ -19,6 +19,15 @@ class WorkflowTest(unittest.TestCase):
                     {"kind": "final", "id": "f"}],
                    {"i": {"next": "f"}})
         self.assertEqual(wf.run({"a": 1}), {"a": 1})
+
+    def test_string_input(self):
+        shown = []
+        ask = step(HumanStep("ask", "Request: {{input}}", ask=lambda p: shown.append(p) or "ok"),
+                   "done")
+        wf = Workflow([step(InitialStep("i"), "go"), ask, FinalStep("f")],
+                      {"i": {"go": "ask"}, "ask": {"done": "f"}})
+        self.assertEqual(wf.run("write a haiku")["output"], "ok")
+        self.assertTrue(shown[0].startswith("Request: write a haiku"))
 
     def test_step_picks_transition(self):
         def route(d):
