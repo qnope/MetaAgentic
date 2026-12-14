@@ -9,12 +9,9 @@ from ..clients import Client, create_client
 from ..steps import available_steps
 from ..workflow import Workflow
 
-#: Builds the chat client from its `mcp_servers` option.
-ClientFactory = Callable[[dict], Client]
-
-
-def default_client(mcp_servers: dict) -> Client:
-    return create_client("claude", mcp_servers=mcp_servers)
+#: Builds the chat client: `factory(name, mcp_servers=..., model=..., effort=...)`.
+ClientFactory = Callable[..., Client]
+default_client: ClientFactory = create_client
 
 
 SYSTEM_PROMPT = """You help a user design MetaAgentic workflows (agentic workflows as JSON).
@@ -52,10 +49,12 @@ def _format_history(history: list[dict], message: str) -> str:
 
 
 def chat(path: str | Path, history: list[dict], message: str,
-         client_factory: ClientFactory = default_client, mcp_url: str | None = None) -> str:
+         client_factory: ClientFactory = default_client, mcp_url: str | None = None,
+         client: str = "claude", model: str | None = None, effort: str | None = None) -> str:
     """Runs the chat AI on the workflow file `path` and returns its reply. The AI edits the
     file itself through the ai_tools MCP server: the one the UI serves at `mcp_url` (tools
-    take the workflow name), else a stdio server launched by the harness, bound to `path`."""
+    take the workflow name), else a stdio server launched by the harness, bound to `path`.
+    `client` names the harness (see `available_clients`); `model`/`effort` are its options."""
     if mcp_url:
         server = {"type": "http", "url": mcp_url}
         target = (f'The workflow you edit is named "{Path(path).stem}": pass it as `workflow` '
@@ -68,5 +67,6 @@ def chat(path: str | Path, history: list[dict], message: str,
         server, target = command(path), "The tools edit the current workflow (omit `workflow`)."
     system = SYSTEM_PROMPT.format(kinds=", ".join(available_steps()), target=target,
                                   workflow=Workflow.load(path).to_json())
-    client = client_factory({SERVER_NAME: server})
-    return client.run(_format_history(history, message), system).strip()
+    harness = client_factory(client, mcp_servers={SERVER_NAME: server},
+                             model=model or None, effort=effort or None)
+    return harness.run(_format_history(history, message), system).strip()

@@ -1,6 +1,7 @@
 import json
 import subprocess
 import unittest
+from pathlib import Path
 
 from metaagentic.clients import (ClaudeClient, Client, ClientError, CursorClient,
                                  available_clients, create_client, register_client)
@@ -150,6 +151,26 @@ class McpServersTest(unittest.TestCase):
         self.assertEqual(json.loads(argv[i + 1]), {"mcpServers": servers})
         self.assertEqual(argv[argv.index("--allowedTools") + 1], "mcp__tools")
 
-    def test_cursor_rejects_mcp_servers(self):
-        with self.assertRaisesRegex(ValueError, "mcp_servers"):
-            CursorClient(mcp_servers={"tools": {"command": "x"}})
+    def test_cursor_mcp_servers_through_a_temporary_workspace(self):
+        seen = {}
+
+        def runner(argv, input=None, timeout=None):
+            ws = argv[argv.index("--workspace") + 1]
+            seen["config"] = json.loads((Path(ws) / ".cursor" / "mcp.json").read_text())
+            seen["argv"], seen["ws"] = argv, ws
+            return subprocess.CompletedProcess(argv, 0, "ok", "")
+        servers = {"tools": {"command": "x", "args": ["y"]},
+                   "web": {"type": "http", "url": "http://127.0.0.1:9/mcp"}}
+        self.assertEqual(CursorClient(mcp_servers=servers, runner=runner).run("hi"), "ok")
+        self.assertEqual(seen["config"], {"mcpServers": {
+            "tools": {"command": "x", "args": ["y"]}, "web": {"url": "http://127.0.0.1:9/mcp"}}})
+        self.assertIn("--approve-mcps", seen["argv"])
+        self.assertIn("--trust", seen["argv"])
+        self.assertFalse(Path(seen["ws"]).exists())  # removed after the call
+
+    def test_cursor_list_models(self):
+        out = "\x1b[1mAvailable models\x1b[0m\n\nauto - Auto\ngpt-5 - GPT-5 (default)\nsonnet-4.5\n"
+        r = lambda argv, input=None, timeout=None: subprocess.CompletedProcess(argv, 0, out, "")
+        self.assertEqual(CursorClient(runner=r).list_models(), ["auto", "gpt-5", "sonnet-4.5"])
+        missing = CursorClient(executable="/nonexistent/cursor-agent")
+        self.assertEqual(missing.list_models(), [])

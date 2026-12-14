@@ -33,6 +33,16 @@ class Client(ABC):
     name: str = ""
     #: Attempts made when the output does not pass validation.
     max_attempts: int = 3
+    #: Suggested model names (offered by the designer; any other name may be given).
+    models: tuple[str, ...] = ()
+    #: Suggested effort levels; empty when the harness has no effort setting.
+    effort_levels: tuple[str, ...] = ()
+    #: Whether an effort can only be given together with a model.
+    effort_requires_model = False
+
+    def list_models(self) -> list[str]:
+        """Models this harness can use (by default the `models` suggestions)."""
+        return list(self.models)
 
     @abstractmethod
     def complete(self, prompt: str, system_prompt: str | None = None,

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import urlparse
 
-from ..clients import available_clients
+from ..clients import available_clients, client_class, create_client
 from ..steps import StepError, available_steps, create_step
 from ..workflow import Workflow, WorkflowError, descend, move_step
 from ..ai_tools.mcp_server import start_http
@@ -118,6 +118,20 @@ class App:
         """`mcp_url`: the ai_tools MCP server serving the store's directory (see `main`);
         without it, the chat lets the harness launch its own stdio server."""
         self.store, self.chat_fn, self.mcp_url = store, chat_fn, mcp_url
+        self._models: dict[str, list[str]] = {}
+
+    def client_info(self, name: str) -> dict:
+        """What the chat's client picker offers for the client `name`."""
+        cls = client_class(name)
+        return {"name": name, "models": list(cls.models), "efforts": list(cls.effort_levels),
+                "effort_requires_model": cls.effort_requires_model,
+                "mcp": getattr(cls, "supports_mcp", True)}
+
+    def models(self, name: str) -> list[str]:
+        """Models the harness lists itself (may run its CLI), cached per client."""
+        if name not in self._models:
+            self._models[name] = create_client(name).list_models()
+        return self._models[name]
 
     def state(self, name: str, wf: Workflow | None = None) -> dict:
         wf = wf or self.store.load(name)
@@ -143,7 +157,10 @@ class App:
         parts = parts[1:]
         if parts == ["meta"]:
             return {"steps": available_steps(), "clients": available_clients(),
+                    "chat_clients": [self.client_info(c) for c in available_clients()],
                     "mcp_url": self.mcp_url}
+        if len(parts) == 3 and parts[0] == "clients" and parts[2] == "models":
+            return {"models": self.models(parts[1])}
         if parts == ["workflows"]:
             if method == "POST":
                 s.create(body.get("name", ""))
@@ -184,7 +201,9 @@ class App:
                 s.load(name)
                 side = s.side(name)
                 message = body["message"]
-                reply = self.chat_fn(s._path(name), side["chat"], message, mcp_url=self.mcp_url)
+                options = {k: body[k] for k in ("client", "model", "effort") if body.get(k)}
+                reply = self.chat_fn(s._path(name), side["chat"], message,
+                                     mcp_url=self.mcp_url, **options)
                 side["chat"] += [{"role": "user", "content": message},
                                  {"role": "assistant", "content": reply}]
                 s.save_side(name, side)
