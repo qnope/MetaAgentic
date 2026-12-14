@@ -177,17 +177,14 @@ class App:
                 s.save_side(name, side)
                 return {"ok": True}
             if rest == ["chat"] and method == "POST":
-                wf, side = s.load(name), s.side(name)
+                s.load(name)
+                side = s.side(name)
                 message = body["message"]
-                reply, new = self.chat_fn(wf, side["chat"], message)
+                reply = self.chat_fn(s._path(name), side["chat"], message)
                 side["chat"] += [{"role": "user", "content": message},
                                  {"role": "assistant", "content": reply}]
-                if new is not None:
-                    new.name = new.name or wf.name
-                    s.save(name, new)
-                    wf = new
                 s.save_side(name, side)
-                return self.state(name, wf)
+                return self.state(name)  # reloaded: the AI edited the file through its tools
             if rest == ["chat"] and method == "DELETE":
                 side = s.side(name)
                 side["chat"] = []

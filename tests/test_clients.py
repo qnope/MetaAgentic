@@ -1,3 +1,4 @@
+import json
 import subprocess
 import unittest
 
@@ -137,3 +138,18 @@ class FlagsTest(unittest.TestCase):
         for cls in (ClaudeClient, CursorClient):
             with self.assertRaisesRegex(ValueError, "unknown flags"):
                 cls(flags=["nope"])
+
+
+class McpServersTest(unittest.TestCase):
+    def test_claude_mcp_config_and_allowed_tools(self):
+        r = FakeRunner()
+        servers = {"tools": {"command": "python", "args": ["-m", "srv"]}}
+        ClaudeClient(mcp_servers=servers, runner=r).run("hi")
+        argv = r.calls[0][0]
+        i = argv.index("--mcp-config")
+        self.assertEqual(json.loads(argv[i + 1]), {"mcpServers": servers})
+        self.assertEqual(argv[argv.index("--allowedTools") + 1], "mcp__tools")
+
+    def test_cursor_rejects_mcp_servers(self):
+        with self.assertRaisesRegex(ValueError, "mcp_servers"):
+            CursorClient(mcp_servers={"tools": {"command": "x"}})

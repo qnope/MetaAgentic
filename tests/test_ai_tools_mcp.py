@@ -1,0 +1,111 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from metaagentic.ai_tools.mcp_server import command
+from metaagentic.ai_tools.tools import WorkflowTools
+from metaagentic.workflow import Workflow, WorkflowError
+
+BASE = {"name": "w", "steps": [{"kind": "initial", "id": "start", "transitions": ["next"]},
+                               {"kind": "final", "id": "end"}],
+        "transitions": {"start": {"next": "end"}}}
+BOX = {"steps": [{"kind": "initial", "id": "bs", "transitions": ["next"]},
+                 {"kind": "final", "id": "be"}], "transitions": {"bs": {"next": "be"}}}
+
+
+class WorkflowToolsTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.file = Path(tmp.name) / "w.json"
+        self.file.write_text(json.dumps(BASE), encoding="utf-8")
+        self.tools = WorkflowTools(self.file)
+
+    def ids(self, data=None):
+        data = data or json.loads(self.file.read_text(encoding="utf-8"))
+        return [s["id"] for s in data["steps"]]
+
+    def test_every_tool_exists(self):
+        for name in WorkflowTools.TOOLS:
+            self.assertTrue(callable(getattr(self.tools, name)), name)
+
+    def test_edit_steps_and_transitions(self):
+        t = self.tools
+        t.add_step({"kind": "human", "id": "ask", "prompt": "?"}, {"next": "end"})
+        t.update_transition("start", "next", "ask")
+        t.update_step("ask", {"prompt": "What?"})
+        t.add_transition("ask", "again", "ask")
+        t.set_condition("ask", "again", "len(history.ask) < 3")
+        t.rename_step("ask", "question")
+        t.set_properties(max_steps=7)
+        wf = Workflow.load(self.file)
+        self.assertEqual(wf.max_steps, 7)
+        self.assertEqual(wf.wiring["start"], {"next": "question"})
+        data = json.loads(t.get_workflow())
+        q = [s for s in data["steps"] if s["id"] == "question"][0]
+        self.assertEqual(q["prompt"], "What?")
+        self.assertEqual(q["conditions"], {"again": "len(history.question) < 3"})
+        t.remove_transition("question", "again")
+        t.change_step_kind("question", "script", {"script": "echo hi"})
+        t.update_transition("start", "next", "end")
+        t.remove_step("question")
+        self.assertEqual(self.ids(), ["start", "end"])
+
+    def test_invalid_edit_leaves_file_untouched(self):
+        before = self.file.read_text(encoding="utf-8")
+        with self.assertRaises(WorkflowError):
+            self.tools.remove_step("end")
+        self.assertEqual(self.file.read_text(encoding="utf-8"), before)
+
+    def test_boxes_and_move(self):
+        t = self.tools
+        t.add_step({"kind": "box", "id": "b", "workflow": BOX}, {"next": "end"})
+        t.add_step({"kind": "human", "id": "ask", "prompt": "?"}, {"next": "be"}, path=["b"])
+        self.assertIn("ask", self.ids(json.loads(t.get_workflow(path=["b"]))))
+        t.move_step("ask", path=["b"], dest=[])
+        self.assertIn("ask", self.ids())
+
+    def test_bound_to_its_file(self):
+        with self.assertRaisesRegex(ValueError, "only edits"):
+            self.tools.get_workflow(workflow=str(self.file.with_name("other.json")))
+        free = WorkflowTools()
+        self.assertEqual(json.loads(free.get_workflow(workflow=str(self.file)))["name"], "w")
+        with self.assertRaises(ValueError):
+            free.get_workflow()
+
+
+class McpServerTest(unittest.TestCase):
+    """End to end: launch the server over stdio as a harness would, and call its tools."""
+
+    def test_stdio_server(self):
+        try:
+            from mcp import Client, StdioServerParameters
+        except ImportError:
+            self.skipTest("mcp not installed")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        file = Path(tmp.name) / "w.json"
+        file.write_text(json.dumps(BASE), encoding="utf-8")
+
+        async def session():
+            async with Client(StdioServerParameters(**command(file))) as client:
+                names = [t.name for t in (await client.list_tools()).tools]
+                added = await client.call_tool("add_step", {
+                    "step": {"kind": "human", "id": "ask", "prompt": "?"},
+                    "transitions": {"next": "end"}})
+                bad = await client.call_tool("remove_step", {"step_id": "end"})
+                return names, added, bad
+
+        names, added, bad = asyncio.run(session())
+        self.assertEqual(sorted(names), sorted(WorkflowTools.TOOLS))
+        self.assertFalse(added.is_error)
+        self.assertIn("added step 'ask'", added.content[0].text)
+        self.assertTrue(bad.is_error)
+        self.assertIn("error:", bad.content[0].text)
+        self.assertIn("ask", [s["id"] for s in json.loads(file.read_text())["steps"]])
+
+
+if __name__ == "__main__":
+    unittest.main()

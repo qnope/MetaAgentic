@@ -1,4 +1,3 @@
-import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -66,25 +65,36 @@ class UiTest(unittest.TestCase):
             "op": "set_condition", "step": "start", "label": "next", "condition": ""})
         self.assertNotIn("conditions", state["workflow"]["steps"][0])
 
-    def test_chat_updates_workflow_and_history(self):
-        new = {"name": "w", "steps": [{"kind": "initial", "id": "s", "transitions": ["n"]},
-                                      {"kind": "final", "id": "f"}],
-               "transitions": {"s": {"n": "f"}}}
-        self.app.chat_fn = lambda wf, history, msg: ("done", Workflow.from_dict(new))
+    def test_chat_reloads_workflow_edited_by_the_ai(self):
+        def fake_chat(path, history, msg):
+            # What the AI does through the MCP tools: edit the file in place.
+            wf = Workflow.load(path)
+            wf.rename_step("start", "s")
+            wf.save(path)
+            return "done"
+        self.app.chat_fn = fake_chat
         self.call("POST", "/api/workflows", {"name": "w"})
         status, state = self.call("POST", "/api/workflows/w/chat", {"message": "hi"})
         self.assertEqual(status, 200)
         self.assertEqual([m["role"] for m in state["chat"]], ["user", "assistant"])
         self.assertEqual(state["workflow"]["steps"][0]["id"], "s")
 
-    def test_chat_retries_on_invalid_workflow(self):
-        wf = Workflow.from_dict({"steps": [{"kind": "initial", "id": "s", "transitions": ["n"]},
-                                           {"kind": "final", "id": "f"}],
-                                 "transitions": {"s": {"n": "f"}}})
-        bad = json.dumps({"reply": "x", "workflow": {"steps": [], "transitions": {}}})
-        good = json.dumps({"reply": "ok", "workflow": None})
-        reply, new = chat(wf, [], "go", client_factory=lambda: FakeClient([bad, good]))
-        self.assertEqual((reply, new), ("ok", None))
+    def test_chat_gives_the_client_the_mcp_server(self):
+        self.call("POST", "/api/workflows", {"name": "w"})
+        path = Path(self.tmp.name) / "w.json"
+        seen = {}
+
+        def factory(mcp_servers):
+            seen.update(mcp_servers)
+            return FakeClient(["  ok  "])
+        try:
+            reply = chat(path, [], "go", client_factory=factory)
+        except RuntimeError as e:  # `mcp` not installed
+            self.skipTest(str(e))
+        self.assertEqual(reply, "ok")
+        server = seen["metaagentic"]
+        self.assertIn("metaagentic.ai_tools.mcp_server", server["args"])
+        self.assertEqual(server["args"][-1], str(path.resolve()))
 
     def test_ops_inside_box_and_nested_scxml(self):
         self.call("POST", "/api/workflows", {"name": "w"})
