@@ -38,7 +38,7 @@ references; without any, the input is appended as JSON), optional model/effort/j
 To change the workflow, use the tools of the "metaagentic" MCP server (add_step,
 update_step, add_transition, set_condition, ...): each edit is checked and saved at once, and an
 invalid edit returns its error without changing anything, so fix it and try again. Do not edit
-files any other way. Call get_workflow to see the workflow after your edits. Your final answer is
+files any other way. {target} Call get_workflow to see the workflow after your edits. Your final answer is
 plain text shown to the user: say briefly what you changed. Answer in the user's language.
 
 Workflow at the start of this message:
@@ -52,14 +52,21 @@ def _format_history(history: list[dict], message: str) -> str:
 
 
 def chat(path: str | Path, history: list[dict], message: str,
-         client_factory: ClientFactory = default_client) -> str:
+         client_factory: ClientFactory = default_client, mcp_url: str | None = None) -> str:
     """Runs the chat AI on the workflow file `path` and returns its reply. The AI edits the
-    file itself through the ai_tools MCP server, bound to that file."""
-    try:
-        import mcp  # noqa: F401  (needed by the MCP server the harness launches)
-    except ImportError:
-        raise RuntimeError("the chat needs the `mcp` package: pip install -e .[mcp]") from None
-    system = SYSTEM_PROMPT.format(kinds=", ".join(available_steps()),
+    file itself through the ai_tools MCP server: the one the UI serves at `mcp_url` (tools
+    take the workflow name), else a stdio server launched by the harness, bound to `path`."""
+    if mcp_url:
+        server = {"type": "http", "url": mcp_url}
+        target = (f'The workflow you edit is named "{Path(path).stem}": pass it as `workflow` '
+                  "to every tool, and never edit another one.")
+    else:
+        try:
+            import mcp  # noqa: F401  (needed by the MCP server the harness launches)
+        except ImportError:
+            raise RuntimeError("the chat needs the `mcp` package: pip install -e .[mcp]") from None
+        server, target = command(path), "The tools edit the current workflow (omit `workflow`)."
+    system = SYSTEM_PROMPT.format(kinds=", ".join(available_steps()), target=target,
                                   workflow=Workflow.load(path).to_json())
-    client = client_factory({SERVER_NAME: command(path)})
+    client = client_factory({SERVER_NAME: server})
     return client.run(_format_history(history, message), system).strip()

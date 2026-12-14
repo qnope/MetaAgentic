@@ -66,7 +66,7 @@ class UiTest(unittest.TestCase):
         self.assertNotIn("conditions", state["workflow"]["steps"][0])
 
     def test_chat_reloads_workflow_edited_by_the_ai(self):
-        def fake_chat(path, history, msg):
+        def fake_chat(path, history, msg, mcp_url=None):
             # What the AI does through the MCP tools: edit the file in place.
             wf = Workflow.load(path)
             wf.rename_step("start", "s")
@@ -95,6 +95,24 @@ class UiTest(unittest.TestCase):
         server = seen["metaagentic"]
         self.assertIn("metaagentic.ai_tools.mcp_server", server["args"])
         self.assertEqual(server["args"][-1], str(path.resolve()))
+
+    def test_chat_uses_the_ui_mcp_server(self):
+        self.call("POST", "/api/workflows", {"name": "w"})
+        seen, prompts = {}, []
+
+        class Recorder(FakeClient):
+            def complete(self, prompt, system_prompt=None, *args):
+                prompts.append(system_prompt)
+                return super().complete(prompt, system_prompt)
+
+        def factory(mcp_servers):
+            seen.update(mcp_servers)
+            return Recorder(["ok"])
+        url = "http://127.0.0.1:9/mcp"
+        reply = chat(Path(self.tmp.name) / "w.json", [], "go", client_factory=factory, mcp_url=url)
+        self.assertEqual(reply, "ok")
+        self.assertEqual(seen, {"metaagentic": {"type": "http", "url": url}})
+        self.assertIn('named "w"', prompts[0])
 
     def test_ops_inside_box_and_nested_scxml(self):
         self.call("POST", "/api/workflows", {"name": "w"})

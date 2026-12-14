@@ -1,10 +1,11 @@
 import asyncio
 import json
+import socket
 import tempfile
 import unittest
 from pathlib import Path
 
-from metaagentic.ai_tools.mcp_server import command
+from metaagentic.ai_tools.mcp_server import command, start_http
 from metaagentic.ai_tools.tools import WorkflowTools
 from metaagentic.workflow import Workflow, WorkflowError
 
@@ -75,6 +76,14 @@ class WorkflowToolsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             free.get_workflow()
 
+    def test_directory_takes_workflow_names(self):
+        tools = WorkflowTools(directory=self.file.parent)
+        tools.add_step({"kind": "human", "id": "ask", "prompt": "?"}, {"next": "end"}, workflow="w")
+        self.assertIn("ask", self.ids())
+        for bad in ("nope", "../w", None):
+            with self.assertRaises(ValueError):
+                tools.get_workflow(workflow=bad)
+
 
 class McpServerTest(unittest.TestCase):
     """End to end: launch the server over stdio as a harness would, and call its tools."""
@@ -104,6 +113,33 @@ class McpServerTest(unittest.TestCase):
         self.assertIn("added step 'ask'", added.content[0].text)
         self.assertTrue(bad.is_error)
         self.assertIn("error:", bad.content[0].text)
+        self.assertIn("ask", [s["id"] for s in json.loads(file.read_text())["steps"]])
+
+
+    def test_http_server(self):
+        """The designer's mode: one HTTP server for a directory, tools take workflow names."""
+        try:
+            from mcp import Client
+        except ImportError:
+            self.skipTest("mcp not installed")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        file = Path(tmp.name) / "w.json"
+        file.write_text(json.dumps(BASE), encoding="utf-8")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        url, stop = start_http(tmp.name, port)
+        self.addCleanup(stop)
+
+        async def session():
+            async with Client(url) as client:
+                return await client.call_tool("add_step", {
+                    "workflow": "w", "step": {"kind": "human", "id": "ask", "prompt": "?"},
+                    "transitions": {"next": "end"}})
+
+        result = asyncio.run(session())
+        self.assertFalse(result.is_error, result)
         self.assertIn("ask", [s["id"] for s in json.loads(file.read_text())["steps"]])
 
 

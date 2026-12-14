@@ -7,6 +7,7 @@ untouched. Keep in sync with the CLI scripts of this directory.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -14,14 +15,29 @@ from ..steps import available_steps, create_step
 from ..workflow import Workflow, descend, move_step
 
 
+NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+
+
 class WorkflowTools:
     """`workflow`: the file every tool edits by default. When it is set, tools only accept
-    that file (a chat bound to one workflow cannot touch another one)."""
+    that file (a chat bound to one workflow cannot touch another one).
+    `directory`: tools take a workflow *name*, the file `<directory>/<name>.json` (the
+    designer's workflows directory)."""
 
-    def __init__(self, workflow: str | Path | None = None):
+    def __init__(self, workflow: str | Path | None = None, directory: str | Path | None = None):
+        if workflow and directory:
+            raise ValueError("give `workflow` or `directory`, not both")
         self.workflow = Path(workflow).resolve() if workflow else None
+        self.directory = Path(directory) if directory else None
 
     def _file(self, workflow: str | None) -> Path:
+        if self.directory is not None:
+            if not workflow or not NAME_RE.match(workflow):
+                raise ValueError(f"give the name of a workflow of {self.directory} (`workflow`)")
+            file = self.directory / f"{workflow}.json"
+            if not file.is_file():
+                raise ValueError(f"unknown workflow {workflow!r}")
+            return file
         if self.workflow is None:
             if not workflow:
                 raise ValueError("give the path of the workflow JSON file (`workflow`)")
