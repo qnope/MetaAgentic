@@ -34,7 +34,7 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .handle { fill: var(--accent); stroke: #fff; stroke-width: 1; cursor: crosshair; opacity: 0; } .node:hover > .handle, .node.sel > .handle { opacity: 1; }
 .edge.sel { stroke: var(--accent); stroke-width: 2.5; } .hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
 .edge-label { cursor: pointer; } .edge-label.sel { fill: var(--accent); font-weight: bold; }
-.ghost { stroke: var(--accent); stroke-dasharray: 5 4; fill: none; stroke-width: 2; pointer-events: none; }
+.ghost { vector-effect: non-scaling-stroke; stroke: var(--accent); stroke-dasharray: 5 4; fill: none; stroke-width: 2; pointer-events: none; }
 .node text { fill: var(--text); font-size: 17px; pointer-events: none; } .node text.k { fill: var(--dim); font-size: 12px; }
 .edge { fill: none; stroke: #5b6574; stroke-width: 1.5; } .edge-label { fill: var(--dim); font-size: 14px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 .trrow { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
@@ -69,7 +69,8 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .schrow .field { flex: 1; min-width: 80px; } .schrow select { width: 100px; }
 .schrow .of, .schrow .req { color: var(--dim); font-size: 12px; margin: 0; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
 .schrow input[type=checkbox] { width: auto; }
-.grip { fill: var(--accent); stroke: #fff; stroke-width: 1; cursor: move; opacity: 0; } .grip:hover, .grip.sel { opacity: 1; }
+.grip { cursor: move; } .griphit { fill: transparent; } .gripdot { fill: var(--accent); stroke: #fff; stroke-width: 1; opacity: 0; }
+.grip:hover .gripdot, .grip.sel .gripdot { opacity: 1; }
 .retarget .node:not(.initial):hover > .box { stroke: var(--accent); stroke-width: 2.5; } .retarget .grip { pointer-events: none; }
 .chatcfg { border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim); }
 .chatcfg label { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }

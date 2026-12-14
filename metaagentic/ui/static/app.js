@@ -298,6 +298,8 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
 
   // Renders one level (edges + nodes); boxes recursively render their own level inside.
   // `org` is the absolute origin of this level's coordinate space.
+  // Size of a screen pixel in graph units, so that the arrowhead grips stay easy to grab when zoomed out.
+  const px = svg.current ? Math.max(1, view.w / (svg.current.clientWidth || view.w)) : 1;
   const renderLevel = (lv, prefix, org) => {
     const sz = Object.fromEntries(lv.steps.map((s) => [s.id, stepSize(s, prefix, positions)]));
     const edges = [];
@@ -334,9 +336,10 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
               setLink({ src: s.id, prefix, from: { x: org.x + p.x + w / 2, y: org.y + p.y + h }, to: toPoint(ev) }); }} />`}
           </g>`; })}
       ${edges.map((e, i) => { const p = paths[i];
-        return html`<circle key=${"grip" + e.src + ">" + e.label} class=${"grip" + (isSel(e) ? " sel" : "")} cx=${p.ex} cy=${p.ey} r="8"
+        return html`<g key=${"grip" + e.src + ">" + e.label} class=${"grip" + (isSel(e) ? " sel" : "")}
           onMouseDown=${(ev) => { pickEdge(e)(ev); setRt({ prefix, src: e.src, label: e.label, dst: e.dst, from: { x: org.x + p.ex, y: org.y + p.ey }, to: toPoint(ev) }); }}>
-          <title>Glisser vers une autre étape pour changer la cible</title></circle>`; })}
+          <title>Glisser vers une autre étape pour changer la cible</title>
+          <circle class="griphit" cx=${p.ex} cy=${p.ey} r=${10 * px} /><circle class="gripdot" cx=${p.ex} cy=${p.ey} r=${5 * px} /></g>`; })}
     </g>`;
   };
 
