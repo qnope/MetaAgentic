@@ -69,3 +69,5 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .schrow .field { flex: 1; min-width: 80px; } .schrow select { width: 100px; }
 .schrow .of, .schrow .req { color: var(--dim); font-size: 12px; margin: 0; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
 .schrow input[type=checkbox] { width: auto; }
+.grip { fill: var(--accent); stroke: #fff; stroke-width: 1; cursor: move; opacity: 0; } .grip:hover, .grip.sel { opacity: 1; }
+.retarget .node:not(.initial):hover > .box { stroke: var(--accent); stroke-width: 2.5; } .retarget .grip { pointer-events: none; }
