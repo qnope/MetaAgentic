@@ -447,23 +447,91 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
   </div>`;
 }
 
-// Visual editor for a JSON schema describing an object: one row per property (name, type,
-// required, description), nested for objects and arrays of objects. Keywords it does not
-// show (enum, ...) are kept as they are; the "JSON" toggle edits the raw schema.
+// Visual editor for a JSON schema describing an object: one row per property (name, kind,
+// required, description), nested for objects, arrays and compositions. A kind is a type or a
+// composition (allOf/oneOf/anyOf: a list of variants, not: one schema); an object can also hold
+// composition groups next to its properties ("+ oneOf", ...). Keywords it does not show (enum,
+// ...) are kept as they are; a schema of unknown kind is edited as JSON; the "JSON" toggle
+// edits the raw schema.
 const TYPES = ["string", "number", "integer", "boolean", "array", "object"];
-const retype = (schema, type) => {
-  const { type: _t, items: _i, properties: _p, required: _r, ...rest } = schema;
-  return { ...rest, type, ...(type === "array" ? { items: { type: "string" } } : type === "object" ? { properties: {} } : {}) };
+const GROUPS = ["allOf", "oneOf", "anyOf"], COMBINATORS = [...GROUPS, "not"];
+const GROUP_HINT = { allOf: "toutes les variantes", oneOf: "exactement une variante",
+  anyOf: "au moins une variante", not: "ne doit pas valider" };
+const SHAPE = ["type", "items", "properties", "required", ...COMBINATORS];
+const strip = (schema, keys) => Object.fromEntries(Object.entries(schema).filter(([k]) => !keys.includes(k)));
+const kindOf = (schema) => {
+  if (TYPES.includes(schema.type)) return schema.type;
+  const present = COMBINATORS.filter((c) => c in schema);
+  return !("type" in schema) && present.length === 1 ? present[0] : "";
+};
+const retype = (schema, kind) => {
+  const rest = strip(schema, SHAPE);
+  if (COMBINATORS.includes(kind)) {  // the current schema, if typed, becomes the first variant
+    const { description: _d, ...first } = schema, sub = kindOf(schema) ? first : { type: "string" };
+    return { ...rest, [kind]: kind === "not" ? sub : [sub] };
+  }
+  return { ...rest, type: kind, ...(kind === "array" ? { items: { type: "string" } } : kind === "object" ? { properties: {} } : {}) };
 };
 
-function TypeSelect({ schema, onChange }) {
-  const known = TYPES.includes(schema.type);
-  return html`<select value=${known ? schema.type : ""} onChange=${(e) => onChange(retype(schema, e.target.value))}>
-    ${!known && html`<option value="">autre</option>`}
-    ${TYPES.map((t) => html`<option key=${t}>${t}</option>`)}</select>`;
+function KindSelect({ schema, onChange }) {
+  const kind = kindOf(schema);
+  return html`<select value=${kind} onChange=${(e) => onChange(retype(schema, e.target.value))}>
+    ${!kind && html`<option value="">autre</option>`}
+    ${TYPES.map((t) => html`<option key=${t}>${t}</option>`)}
+    <optgroup label="composition">${COMBINATORS.map((c) => html`<option key=${c}>${c}</option>`)}</optgroup></select>`;
 }
 
-function SchemaProps({ schema, onChange }) {
+// Kind of a schema, plus the kind of its items for an array.
+function KindControls({ schema, onChange }) {
+  const isArray = schema.type === "array";
+  return html`<${KindSelect} schema=${schema} onChange=${onChange} />
+    ${isArray && html`<span class="of">de</span>`}
+    ${isArray && html`<${KindSelect} schema=${schema.items || {}} onChange=${(s) => onChange({ ...schema, items: s })} />`}`;
+}
+
+// What goes under a schema's row: properties, variants, an array's items, or raw JSON.
+function SchemaBody({ schema, onChange, outer = [] }) {
+  const kind = kindOf(schema);
+  if (kind === "object") return html`<${SchemaProps} schema=${schema} onChange=${onChange} outer=${outer} />`;
+  if (COMBINATORS.includes(kind)) return html`<div class="schema"><${Compositions} schema=${schema} onChange=${onChange} outer=${outer} /></div>`;
+  if (kind === "array") {
+    const items = schema.items || {}, k = kindOf(items);
+    return k === "object" || COMBINATORS.includes(k) || !k
+      ? html`<${SchemaBody} schema=${items} onChange=${(s) => onChange({ ...schema, items: s })} />` : null;
+  }
+  if (kind) return null;
+  return html`<div class="schema"><${Field} label="" kind="json" value=${schema}
+    onCommit=${(v) => { if (v && typeof v === "object" && !Array.isArray(v)) onChange(v); }} /></div>`;
+}
+
+// The allOf/oneOf/anyOf/not groups of a schema, one box each. `outer`: the fields of the object
+// holding the groups, which a variant can require ("exactly one of a, b").
+function Compositions({ schema, onChange, outer = [] }) {
+  const drop = (key) => onChange(strip(schema, [key]));
+  return COMBINATORS.filter((c) => c in schema).map((c) => {
+    const close = html`<button title=${"supprimer le groupe " + c} onClick=${() => drop(c)}>×</button>`;
+    if (c === "not") {
+      const sub = schema.not && typeof schema.not === "object" ? schema.not : {};
+      const set = (s) => onChange({ ...schema, not: s });
+      return html`<div key=${c} class="schgroup">
+        <div class="schrow"><b>not</b><span class="of">${GROUP_HINT.not}</span><${KindControls} schema=${sub} onChange=${set} />${close}</div>
+        <${SchemaBody} schema=${sub} onChange=${set} outer=${outer} /></div>`;
+    }
+    const variants = Array.isArray(schema[c]) ? schema[c] : [];
+    const set = (list) => onChange(list.length ? { ...schema, [c]: list } : strip(schema, [c]));
+    const update = (i, s) => set(variants.map((v, j) => (j === i ? s : v)));
+    return html`<div key=${c} class="schgroup">
+      <div class="schrow"><b>${c}</b><span class="of">${GROUP_HINT[c]}</span>${close}</div>
+      ${variants.map((v, i) => html`<div key=${i} class="schfield">
+        <div class="schrow"><span class="of">#${i + 1}</span>
+          <${KindControls} schema=${v} onChange=${(s) => update(i, s)} />
+          <button title="supprimer la variante" onClick=${() => set(variants.filter((_, j) => j !== i))}>×</button></div>
+        <${SchemaBody} schema=${v} onChange=${(s) => update(i, s)} outer=${outer} /></div>`)}
+      <button onClick=${() => set([...variants, { type: "object", properties: {} }])}>+ Variante</button>
+    </div>`; });
+}
+
+function SchemaProps({ schema, onChange, outer = [] }) {
   const props = schema.properties || {}, req = schema.required || [];
   const set = (properties, required) => { const { required: _r, ...rest } = schema;
     onChange({ ...rest, properties, ...(required.length ? { required } : {}) }); };
@@ -473,25 +541,30 @@ function SchemaProps({ schema, onChange }) {
   const remove = (name) => { const { [name]: _, ...others } = props; set(others, req.filter((r) => r !== name)); };
   const add = () => { let i = 1; while (`field${i}` in props) i++;
     set({ ...props, [`field${i}`]: { type: "string" } }, [...req, `field${i}`]); };
+  const addGroup = (c) => { const blank = { type: "object", properties: {} }; onChange({ ...schema, [c]: c === "not" ? blank : [blank] }); };
   return html`<div class="schema">
     ${Object.entries(props).map(([name, sub]) => {
-      const isArray = sub.type === "array", items = sub.items || {};
-      const nested = sub.type === "object" ? sub : isArray && items.type === "object" ? items : null;
       const describe = (v) => { const { description: _d, ...rest } = sub; update(name, v.trim() ? { ...rest, description: v.trim() } : rest); };
       return html`<div key=${name} class="schfield">
         <div class="schrow">
           <${Field} label="" value=${name} placeholder="nom" onCommit=${(v) => rename(name, v)} />
-          <${TypeSelect} schema=${sub} onChange=${(s) => update(name, s)} />
-          ${isArray && html`<span class="of">de</span>`}
-          ${isArray && html`<${TypeSelect} schema=${items} onChange=${(s) => update(name, { ...sub, items: s })} />`}
+          <${KindControls} schema=${sub} onChange=${(s) => update(name, s)} />
           <label class="req" title="champ obligatoire"><input type="checkbox" checked=${req.includes(name)}
             onChange=${(e) => set(props, e.target.checked ? [...req, name] : req.filter((r) => r !== name))} /> requis</label>
           <button title="supprimer le champ" onClick=${() => remove(name)}>×</button>
         </div>
         <${Field} label="" value=${sub.description || ""} placeholder="description (optionnelle)" onCommit=${describe} />
-        ${nested && html`<${SchemaProps} schema=${nested} onChange=${(s) => update(name, nested === sub ? s : { ...sub, items: s })} />`}
+        <${SchemaBody} schema=${sub} onChange=${(s) => update(name, s)} />
       </div>`; })}
-    <button onClick=${add}>+ Champ</button>
+    ${outer.length || req.some((r) => !(r in props)) ? html`<div class="schrow schouter"><span class="of">exige aussi</span>
+      ${req.filter((r) => !(r in props)).map((r) => html`<span key=${r} class="chip">${r}
+        <button title="ne plus exiger ce champ" onClick=${() => set(props, req.filter((x) => x !== r))}>×</button></span>`)}
+      ${outer.some((o) => !req.includes(o) && !(o in props)) && html`<select value="" title="exiger un champ de l'objet englobant"
+        onChange=${(e) => e.target.value && set(props, [...req, e.target.value])}><option value="">+ champ…</option>
+        ${outer.filter((o) => !req.includes(o) && !(o in props)).map((o) => html`<option key=${o}>${o}</option>`)}</select>`}</div>` : null}
+    <${Compositions} schema=${schema} onChange=${onChange} outer=${Object.keys(props)} />
+    <div class="schadd"><button onClick=${add}>+ Champ</button>
+      ${COMBINATORS.filter((c) => !(c in schema)).map((c) => html`<button key=${c} title=${GROUP_HINT[c]} onClick=${() => addGroup(c)}>+ ${c}</button>`)}</div>
   </div>`;
 }
 
@@ -504,7 +577,7 @@ function SchemaEditor({ label, value, onCommit }) {
         onClick=${() => setRaw(!raw)}>${raw || !visual ? "Visuel" : "JSON"}</button></div>
     ${raw || !visual ? html`<${Field} label="" kind="json" value=${value} onCommit=${onCommit} />`
       : html`<${SchemaProps} schema=${value || { type: "object", properties: {} }}
-          onChange=${(s) => onCommit(Object.keys(s.properties).length ? s : null)} />`}
+          onChange=${(s) => onCommit(Object.keys(s.properties).length || COMBINATORS.some((c) => c in s) ? s : null)} />`}
   </div>`;
 }
 

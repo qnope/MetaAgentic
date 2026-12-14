@@ -19,6 +19,9 @@ class ReferencesTest(unittest.TestCase):
         self.assertEqual(fields({"kind": "agentic", "json_schema": {
             "type": "object", "properties": {"score": {}, "transition": {}}}}), ["score"])
         self.assertEqual(fields({"kind": "agentic"}), ["output"])
+        self.assertEqual(fields({"kind": "agentic", "json_schema": {
+            "type": "object", "properties": {"a": {}}, "oneOf": [
+                {"properties": {"b": {}, "a": {}}}, {"allOf": [{"properties": {"c": {}}}]}]}}), ["a", "b", "c"])
         self.assertEqual(fields({"kind": "human", "questions": "a.q"}), ["output", "prompt", "answers"])
         self.assertEqual(fields({"kind": "initial"}), [])
 
