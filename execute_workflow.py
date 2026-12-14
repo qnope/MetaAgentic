@@ -1,4 +1,4 @@
-"""Run a workflow JSON file: python execute_workflow.py workflow.json [--input JSON]."""
+"""Run a workflow JSON file: python execute_workflow.py workflow.json [--input JSON|TEXT]."""
 import argparse
 import json
 import sys
@@ -14,16 +14,24 @@ def log_event(event, step_id, label, target):
         print(f"[transition] {step_id} --{label}--> {target}", file=sys.stderr, flush=True)
 
 
+def parse_input(text: str) -> dict | str:
+    """A JSON object as is; a JSON string as its value; any other text as is (a string)."""
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return text
+    return value if isinstance(value, (dict, str)) else text
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Execute a MetaAgentic workflow.")
     parser.add_argument("workflow", help="path to the workflow JSON file")
     parser.add_argument("--input", default="{}",
-                        help="initial input, a JSON object (default: {})")
+                        help="initial input: a JSON object, or any other text, passed as a "
+                             "string ({{input}} renders it) (default: {})")
     args = parser.parse_args(argv)
     try:
-        initial = json.loads(args.input)
-        if not isinstance(initial, dict):
-            raise ValueError("--input must be a JSON object")
+        initial = parse_input(args.input)
         result = Workflow.load(args.workflow).run(initial, on_event=log_event)
     except (WorkflowError, StepError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)

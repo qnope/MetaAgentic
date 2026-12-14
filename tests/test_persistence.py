@@ -59,4 +59,9 @@ class PersistenceTest(unittest.TestCase):
             with redirect_stdout(out):
                 self.assertEqual(main([path, "--input", '{"a": 1}']), 0)
             self.assertEqual(json.loads(out.getvalue()), {"a": 1})
+            for text in ("write a haiku", '"write a haiku"'):
+                out = StringIO()
+                with redirect_stdout(out):
+                    self.assertEqual(main([path, "--input", text]), 0)
+                self.assertEqual(json.loads(out.getvalue()), {"output": "write a haiku"})
             self.assertEqual(main([os.path.join(d, "nope.json")]), 1)

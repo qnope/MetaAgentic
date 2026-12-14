@@ -97,7 +97,7 @@ Plugin rules:
 ```bash
 python -m venv .venv && .venv/bin/pip install -e .   # install (Windows: .venv\Scripts\pip)
 .venv/bin/python -m unittest discover -s tests -t .  # run tests
-python execute_workflow.py <workflow.json> [--input JSON]  # run a workflow
+python execute_workflow.py <workflow.json> [--input JSON|TEXT]  # run a workflow (plain text input: {"output": text}, {{input}} renders it)
 ```
 
 ## AI tools
