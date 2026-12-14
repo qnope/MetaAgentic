@@ -261,22 +261,23 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
     const edges = [];
     for (const [src, labels] of Object.entries(lv.transitions))
       for (const [label, dst] of Object.entries(labels)) if (sz[src] && sz[dst]) edges.push({ src, dst, label });
+    const paths = edges.map((e) => edgePath(e, prefix, sz, lv));
+    const isSel = (e) => edgeSel && edgeSel.prefix === prefix && edgeSel.src === e.src && edgeSel.label === e.label;
+    const pickEdge = (e) => (ev) => { ev.stopPropagation(); setSelected(null); setEdgeSel({ prefix, src: e.src, label: e.label }); };
     return html`<g>
-      ${edges.map((e) => { const p = edgePath(e, prefix, sz, lv); const on = edgeSel && edgeSel.prefix === prefix && edgeSel.src === e.src && edgeSel.label === e.label;
-        const pick = (ev) => { ev.stopPropagation(); setSelected(null); setEdgeSel({ prefix, src: e.src, label: e.label }); };
+      ${edges.map((e, i) => { const p = paths[i], on = isSel(e), pick = pickEdge(e);
         return html`<g key=${e.src + ">" + e.label}>
         <path class=${"edge" + (on ? " sel" : "")} d=${p.d} marker-end="url(#arrow)" />
         <path class="hit" d=${p.d} onMouseDown=${pick} />
-        <text class=${"edge-label" + (on ? " sel" : "")} x=${p.lx} y=${p.ly} text-anchor=${p.anchor || "middle"} onMouseDown=${pick}>${e.label}</text>
-        ${on && html`<circle class="handle" cx=${p.ex} cy=${p.ey} r="8" title="glisser vers une autre étape pour changer la cible"
-          onMouseDown=${(ev) => { ev.stopPropagation(); setRt({ prefix, src: e.src, label: e.label, from: { x: org.x + p.ex, y: org.y + p.ey }, to: toPoint(ev) }); }} />`}</g>`; })}
+        <text class=${"edge-label" + (on ? " sel" : "")} x=${p.lx} y=${p.ly} text-anchor=${p.anchor || "middle"} onMouseDown=${pick}>${e.label}</text></g>`; })}
       ${lv.steps.map((s) => { const key = prefix + s.id, p = pos(key), { w, h } = sz[s.id], isBox = s.kind === "box";
         const inner = { x: org.x + p.x + PAD, y: org.y + p.y + HEADER };
         return html`
         <g key=${s.id} class=${`node ${s.kind} ${selected === key ? "sel" : ""}`} transform=${`translate(${p.x},${p.y})`}
            onMouseDown=${(ev) => { const pt = toPoint(ev); drag.current = { key, prefix, id: s.id, kind: s.kind, w, h, start: pt, offX: pt.x - org.x - p.x, offY: pt.y - org.y - p.y }; setSelected(key); setEdgeSel(null); ev.stopPropagation(); }}
            onMouseUp=${(ev) => { if (link && link.prefix === prefix && s.kind !== "initial") { ev.stopPropagation(); connect(prefix, s.id); }
-             else if (rt && rt.prefix === prefix && s.kind !== "initial") { ev.stopPropagation(); const r = rt; setRt(null); run({ op: "retarget_transition", step: r.src, label: r.label, target: s.id }, pathOf(prefix)); } }}>
+             else if (rt && rt.prefix === prefix && s.kind !== "initial" && s.id !== rt.dst) { ev.stopPropagation(); const r = rt; setRt(null);
+               run({ op: "retarget_transition", step: r.src, label: r.label, target: s.id }, pathOf(prefix)).then(() => setEdgeSel({ prefix, src: r.src, label: r.label })); } }}>
           <rect class="box" width=${w} height=${h} />
           ${s.kind === "initial" ? html`<circle class="marker" cx=${w / 2} cy=${h - 18} r="18" />
             <text x=${w / 2 + 28} y=${h - 12}>${s.id}</text>`
@@ -290,6 +291,10 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
             onMouseDown=${(ev) => { ev.stopPropagation(); setSelected(key); setEdgeSel(null);
               setLink({ src: s.id, prefix, from: { x: org.x + p.x + w / 2, y: org.y + p.y + h }, to: toPoint(ev) }); }} />`}
           </g>`; })}
+      ${edges.map((e, i) => { const p = paths[i];
+        return html`<circle key=${"grip" + e.src + ">" + e.label} class=${"grip" + (isSel(e) ? " sel" : "")} cx=${p.ex} cy=${p.ey} r="8"
+          onMouseDown=${(ev) => { pickEdge(e)(ev); setRt({ prefix, src: e.src, label: e.label, dst: e.dst, from: { x: org.x + p.ex, y: org.y + p.ey }, to: toPoint(ev) }); }}>
+          <title>Glisser vers une autre étape pour changer la cible</title></circle>`; })}
     </g>`;
   };
 
@@ -305,7 +310,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
       <button onClick=${() => setMode(mode === "graph" ? "scxml" : "graph")}>${mode === "graph" ? "SCXML" : "Graphe"}</button>
     </div>
     ${mode === "scxml" ? html`<pre>${state.scxml}</pre>` : html`
-    <svg ref=${svg} viewBox=${`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMinYMin meet" onMouseMove=${onMove} onMouseUp=${onUp} onMouseLeave=${onUp}
+    <svg ref=${svg} class=${rt ? "retarget" : ""} viewBox=${`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMinYMin meet" onMouseMove=${onMove} onMouseUp=${onUp} onMouseLeave=${onUp}
          onMouseDown=${(e) => { if (e.target === svg.current) { setSelected(null); setEdgeSel(null); pan.current = { x: e.clientX, y: e.clientY, view }; } }}>
       <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
         <path d="M0,0 L10,5 L0,10 z" fill="#5b6574" /></marker></defs>
