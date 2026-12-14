@@ -83,6 +83,11 @@ function Chat({ state, onUpdate, setError }) {
   </div>`;
 }
 
+// SVG path through the points, with rounded corners.
+function rounded(pts, r = 10) {
+  const toward = ([x, y], [tx, ty]) => { const d = Math.hypot(tx - x, ty - y) || 1, k = Math.min(r, d / 2) / d; return `${x + (tx - x) * k},${y + (ty - y) * k}`; };
+  return `M${pts[0]}` + pts.slice(1, -1).map((p, i) => ` L${toward(p, pts[i])} Q${p} ${toward(p, pts[i + 2])}`).join("") + ` L${pts[pts.length - 1]}`;
+}
 const pathOf = (prefix) => prefix.split("/").filter(Boolean);
 const levelOf = (wf, prefix) => { let w = wf; for (const id of pathOf(prefix)) { const st = w?.steps.find((x) => x.id === id); if (st?.kind !== "box") return null; w = st.workflow; } return w; };
 const splitKey = (key) => { const i = key.lastIndexOf("/"); return { prefix: key.slice(0, i + 1), id: key.slice(i + 1) }; };
@@ -200,28 +205,53 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
     run({ op: "add_step", step, wiring }, pathOf(prefix)).then(() => setSelected(prefix + id));
   };
 
-  // Edge geometry. Detours around sibling steps/boxes lying on the way (obstacles).
+  // Edge geometry. An edge leaves the bottom of its source and enters the top of its target when the
+  // target lies below; otherwise (loops, steps side by side) it uses their left/right sides. Edges
+  // detour around the sibling steps/boxes lying on the way (obstacles).
   const edgePath = (e, prefix, sz, lv) => {
     const a = pos(prefix + e.src), b = pos(prefix + e.dst), za = sz[e.src], zb = sz[e.dst];
     if (e.src === e.dst) return { d: `M${a.x + za.w},${a.y + 14} c50,-10 50,34 0,24`, lx: a.x + za.w + 34, ly: a.y + za.h / 2, ex: a.x + za.w, ey: a.y + 38 };
     const obs = lv.steps.filter((s) => s.id !== e.src && s.id !== e.dst).map((s) => { const p = pos(prefix + s.id), z = sz[s.id]; return { x: p.x - 12, y: p.y - 8, r: p.x + z.w + 12, b: p.y + z.h + 8 }; });
     const hits = (x1, y1, x2, y2) => obs.filter((o) => { for (let t = 0; t <= 1; t += 0.05) {
       const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t; if (px >= o.x && px <= o.r && py >= o.y && py <= o.b) return true; } return false; });
-    if (b.y > a.y + za.h / 2) {
+    // Point of a step's right (dir 1) or left (-1) side, as close to height `y` as its shape allows.
+    const kind = Object.fromEntries(lv.steps.map((s) => [s.id, s.kind]));
+    const side = (id, p, z, dir, y) => kind[id] === "initial" ? [p.x + z.w / 2 + dir * 18, p.y + z.h - 18]
+      : kind[id] === "final" ? [p.x + z.w / 2 + dir * 19, p.y + 20]
+      : [dir > 0 ? p.x + z.w : p.x, Math.min(Math.max(y, p.y + NODE_H / 2), p.y + z.h - NODE_H / 2)];
+    const sides = (da, db) => { const pa = side(e.src, a, za, da, b.y + zb.h / 2); return [pa, side(e.dst, b, zb, db, pa[1])]; };
+    if (b.y >= a.y + za.h + 20) {
       const x1 = a.x + za.w / 2, y1 = a.y + za.h, x2 = b.x + zb.w / 2, y2 = b.y, k = Math.max(30, (y2 - y1) / 2);
       const hs = hits(x1, y1, x2, y2);
-      if (hs.length) {
-        const left = Math.min(...hs.map((o) => o.x)) - 14, right = Math.max(...hs.map((o) => o.r)) + 14, mid = (x1 + x2) / 2;
-        const wx = Math.abs(mid - left) < Math.abs(mid - right) ? left : right, ym = (y1 + y2) / 2, j = 14;
-        return { d: `M${x1},${y1} L${x1},${y1 + j} L${wx},${y1 + j} L${wx},${y2 - j} L${x2},${y2 - j} L${x2},${y2}`, lx: wx + (wx === right ? 6 : -6), ly: ym, anchor: wx === right ? "start" : "end", ex: x2, ey: y2 };
-      }
-      return { d: `M${x1},${y1} C${x1},${y1 + k} ${x2},${y2 - k} ${x2},${y2}`, lx: (x1 + x2) / 2 + 4, ly: (y1 + y2) / 2, ex: x2, ey: y2 };
+      if (!hs.length) return { d: `M${x1},${y1} C${x1},${y1 + k} ${x2},${y2 - k} ${x2},${y2}`, lx: (x1 + x2) / 2 + 4, ly: (y1 + y2) / 2, ex: x2, ey: y2 };
+      // Detour: a vertical lane beside the obstacles, reached from the side of the step when the way is free.
+      const left = Math.min(...hs.map((o) => o.x)) - 14, right = Math.max(...hs.map((o) => o.r)) + 14, mid = (x1 + x2) / 2;
+      const wx = Math.abs(mid - left) < Math.abs(mid - right) ? left : right, dir = wx === right ? 1 : -1, j = 14;
+      const [pa, pb] = sides(dir, dir), free = ([x, y]) => dir * (wx - x) > 0 && !hits(x, y, wx, y).length;
+      const pts = [...(free(pa) ? [pa, [wx, pa[1]]] : [[x1, y1], [x1, y1 + j], [wx, y1 + j]]),
+        ...(free(pb) ? [[wx, pb[1]], pb] : [[wx, y2 - j], [x2, y2 - j], [x2, y2]])];
+      const [ex, ey] = pts[pts.length - 1];
+      return { d: rounded(pts), lx: wx + dir * 6, ly: (y1 + y2) / 2, anchor: dir > 0 ? "start" : "end", ex, ey };
     }
-    const x1 = a.x + za.w, y1 = a.y + za.h / 2, x2 = b.x + zb.w, y2 = b.y + zb.h / 2;
-    let o = 60 + Math.abs(x1 - x2) / 4;
-    const ys = [Math.min(y1, y2), Math.max(y1, y2)], far = Math.max(x1, x2) + o;
-    for (const ob of obs) if (ob.b >= ys[0] && ob.y <= ys[1] && ob.r + 14 > far - o) o = Math.max(o, ob.r + 14 - Math.max(x1, x2));
-    return { d: `M${x1},${y1} C${x1 + o},${y1} ${x2 + o},${y2} ${x2},${y2}`, lx: Math.max(x1, x2) + o * 0.75 + 6, ly: (y1 + y2) / 2, ex: x2, ey: y2 };
+    // Target beside the source: from the side facing it to the side facing back.
+    const gap = 30, dir = b.x >= a.x + za.w + gap ? 1 : b.x + zb.w <= a.x - gap ? -1 : 0;
+    if (dir) {
+      const [[x1, y1], [x2, y2]] = sides(dir, -dir), k = Math.max(30, Math.abs(x2 - x1) / 2);
+      return { d: `M${x1},${y1} C${x1 + dir * k},${y1} ${x2 - dir * k},${y2} ${x2},${y2}`, lx: (x1 + x2) / 2, ly: (y1 + y2) / 2 - 8, ex: x2, ey: y2 };
+    }
+    // Target above (or overlapping): loop through a vertical lane on the left or on the right, whichever is closer.
+    const loop = (dir) => {
+      const [[x1, y1], [x2, y2]] = sides(dir, dir), far = Math.max(dir * x1, dir * x2);
+      let lane = far + 14;  // in a mirrored space when dir is -1, so that "further out" is always "greater"
+      for (const o of obs) {
+        const lo = Math.min(dir * o.x, dir * o.r) + 12, hi = lo + o.r - o.x - 24;  // the obstacle without its margin
+        if (o.b >= Math.min(y1, y2) && o.y <= Math.max(y1, y2) && lo < lane && hi > far) lane = hi + 14;
+      }
+      return { out: lane - far, d: rounded([[x1, y1], [dir * lane, y1], [dir * lane, y2], [x2, y2]]),
+        lx: dir * (lane + 6), ly: (y1 + y2) / 2, anchor: dir > 0 ? "start" : "end", ex: x2, ey: y2 };
+    };
+    const r = loop(1), l = loop(-1);
+    return l.out < r.out ? l : r;
   };
 
   // Renders one level (edges + nodes); boxes recursively render their own level inside.

@@ -135,6 +135,11 @@ class HistoryTest(unittest.TestCase):
         self.assertEqual(wf.steps["answer"].questions, "ask.questions")
         self.assertIn("answer", wf.steps["compile"].references())
 
+    def test_ticket_example_loads(self):
+        wf = Workflow.load("examples/ticket.json")
+        self.assertEqual(wf.steps["implement"].kind, "box")
+        self.assertEqual(wf.to_dict()["transitions"]["approval"]["respec"], "spec")
+
 
 class WorkflowReferencesTest(unittest.TestCase):
     def test_run_with_loop(self):
