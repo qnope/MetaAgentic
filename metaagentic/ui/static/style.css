@@ -60,3 +60,12 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .refitem .info { color: var(--dim); font-family: system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hint { color: var(--dim); font-size: 11px; margin-top: 2px; }
 .hint code { color: var(--text); }
+.schhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.schhead button { padding: 1px 8px; font-size: 12px; }
+.schema { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.schema .schema { margin-left: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
+.schfield { display: flex; flex-direction: column; gap: 4px; width: 100%; }
+.schrow { display: flex; gap: 6px; align-items: center; }
+.schrow .field { flex: 1; min-width: 80px; } .schrow select { width: 100px; }
+.schrow .of, .schrow .req { color: var(--dim); font-size: 12px; margin: 0; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
+.schrow input[type=checkbox] { width: auto; }

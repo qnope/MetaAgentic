@@ -18,7 +18,7 @@ async function api(method, path, body) {
 // Kind-specific fields (JSON-typed when `json`), mirroring the step constructors.
 const FIELDS = {
   agentic: [["client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
-            ["json_schema", "json"], ["client_options", "json"]],
+            ["json_schema", "schema"], ["client_options", "json"]],
   script: [["language"], ["script", "text"]],
   human: [["prompt", "text"], ["questions"]],
   natural: [["function", "text"]],
@@ -367,6 +367,67 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
   </div>`;
 }
 
+// Visual editor for a JSON schema describing an object: one row per property (name, type,
+// required, description), nested for objects and arrays of objects. Keywords it does not
+// show (enum, ...) are kept as they are; the "JSON" toggle edits the raw schema.
+const TYPES = ["string", "number", "integer", "boolean", "array", "object"];
+const retype = (schema, type) => {
+  const { type: _t, items: _i, properties: _p, required: _r, ...rest } = schema;
+  return { ...rest, type, ...(type === "array" ? { items: { type: "string" } } : type === "object" ? { properties: {} } : {}) };
+};
+
+function TypeSelect({ schema, onChange }) {
+  const known = TYPES.includes(schema.type);
+  return html`<select value=${known ? schema.type : ""} onChange=${(e) => onChange(retype(schema, e.target.value))}>
+    ${!known && html`<option value="">autre</option>`}
+    ${TYPES.map((t) => html`<option key=${t}>${t}</option>`)}</select>`;
+}
+
+function SchemaProps({ schema, onChange }) {
+  const props = schema.properties || {}, req = schema.required || [];
+  const set = (properties, required) => { const { required: _r, ...rest } = schema;
+    onChange({ ...rest, properties, ...(required.length ? { required } : {}) }); };
+  const update = (name, sub) => set({ ...props, [name]: sub }, req);
+  const rename = (name, to) => { to = to.trim(); if (!to || to === name || to in props) return;
+    set(Object.fromEntries(Object.entries(props).map(([k, v]) => [k === name ? to : k, v])), req.map((r) => (r === name ? to : r))); };
+  const remove = (name) => { const { [name]: _, ...others } = props; set(others, req.filter((r) => r !== name)); };
+  const add = () => { let i = 1; while (`field${i}` in props) i++;
+    set({ ...props, [`field${i}`]: { type: "string" } }, [...req, `field${i}`]); };
+  return html`<div class="schema">
+    ${Object.entries(props).map(([name, sub]) => {
+      const isArray = sub.type === "array", items = sub.items || {};
+      const nested = sub.type === "object" ? sub : isArray && items.type === "object" ? items : null;
+      const describe = (v) => { const { description: _d, ...rest } = sub; update(name, v.trim() ? { ...rest, description: v.trim() } : rest); };
+      return html`<div key=${name} class="schfield">
+        <div class="schrow">
+          <${Field} label="" value=${name} placeholder="nom" onCommit=${(v) => rename(name, v)} />
+          <${TypeSelect} schema=${sub} onChange=${(s) => update(name, s)} />
+          ${isArray && html`<span class="of">de</span>`}
+          ${isArray && html`<${TypeSelect} schema=${items} onChange=${(s) => update(name, { ...sub, items: s })} />`}
+          <label class="req" title="champ obligatoire"><input type="checkbox" checked=${req.includes(name)}
+            onChange=${(e) => set(props, e.target.checked ? [...req, name] : req.filter((r) => r !== name))} /> requis</label>
+          <button title="supprimer le champ" onClick=${() => remove(name)}>×</button>
+        </div>
+        <${Field} label="" value=${sub.description || ""} placeholder="description (optionnelle)" onCommit=${describe} />
+        ${nested && html`<${SchemaProps} schema=${nested} onChange=${(s) => update(name, nested === sub ? s : { ...sub, items: s })} />`}
+      </div>`; })}
+    <button onClick=${add}>+ Champ</button>
+  </div>`;
+}
+
+function SchemaEditor({ label, value, onCommit }) {
+  const [raw, setRaw] = useState(false);
+  const visual = value == null || value.type === "object";
+  return html`<div>
+    <div class="schhead"><label>${label}</label>
+      <button disabled=${!visual} title=${visual ? "" : "Ce schéma n'est pas un objet : édition en JSON uniquement"}
+        onClick=${() => setRaw(!raw)}>${raw || !visual ? "Visuel" : "JSON"}</button></div>
+    ${raw || !visual ? html`<${Field} label="" kind="json" value=${value} onCommit=${onCommit} />`
+      : html`<${SchemaProps} schema=${value || { type: "object", properties: {} }}
+          onChange=${(s) => onCommit(Object.keys(s.properties).length ? s : null)} />`}
+  </div>`;
+}
+
 function EdgeSettings({ wf, edge, run, setEdgeSel }) {
   const target = wf.transitions[edge.src]?.[edge.label];
   if (target === undefined) return null;
@@ -404,7 +465,7 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
     <div><label>kind</label><select value=${step.kind}
       onChange=${(e) => run({ op: "change_step_kind", step: step.id, kind: e.target.value, fields: defaults(e.target.value) })}>
       ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select></div>
-    ${(FIELDS[step.kind] || []).map(([f, t]) => html`<${Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
+    ${(FIELDS[step.kind] || []).map(([f, t]) => html`<${t === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
       refs=${REF_FIELDS[f] && (REF_FIELDS[f] === "expr" ? refs.condition : refs.prompt)} refMode=${REF_FIELDS[f]}
       onCommit=${(v, err) => err ? setError(err) : run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`)}
     ${step.kind !== "final" && html`<div><label>transitions</label>
