@@ -137,6 +137,9 @@ class UiTest(unittest.TestCase):
         self.assertIn("max", clients["claude"]["efforts"])
         self.assertTrue(clients["cursor"]["effort_requires_model"])
         self.assertTrue(clients["cursor"]["mcp"])
+        self.assertEqual(clients["claude"]["flags"],
+                         {"auto-edit": ["--permission-mode", "acceptEdits"]})
+        self.assertEqual(clients["cursor"]["flags"], {"auto-edit": ["--force"]})
         status, r = self.call("GET", "/api/clients/claude/models")
         self.assertEqual((status, r["models"][:1]), (200, ["fable"]))
 

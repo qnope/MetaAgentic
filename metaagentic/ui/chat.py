@@ -27,7 +27,9 @@ References (in prompts as {{{{plan}}}}, {{{{review.score}}}}, {{{{input.x}}}}, {
 output; a dict with "output" renders as that text), "input" (workflow input), "previous"
 (the step's own input) or "history.<step id>" (list of all that step's outputs, oldest first,
 e.g. len(history.answer) >= 5 in a condition). "agentic" steps: client ("claude"), system_prompt, prompt (with
-references; without any, the input is appended as JSON), optional model/effort/json_schema.
+references; without any, the input is appended as JSON), optional model/effort/json_schema
+and client_options (e.g. {{"flags": ["auto-edit"]}}: the agent may edit files without asking;
+without it, it cannot write any file).
 "script" steps: script, language. "human" steps: prompt, optional questions (an expression like a condition, e.g.
 "ask.questions", giving a list asked one at a time; output adds "answers":
 [{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "natural": function. "workflow": path (JSON file of another workflow). "box": workflow
