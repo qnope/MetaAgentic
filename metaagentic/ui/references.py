@@ -3,7 +3,8 @@
 For each step: `previous`, `input`, then the steps that can run before it (those from which it
 is reachable through transitions, nearest first), each as `{{id}}`, one `{{id.field}}` per field
 it is known to output and `{{history.id}}`. A step's fields come from its `json_schema` when it
-has one (top-level properties, the reserved `transition` excepted), else `output` (plus
+has one (top-level properties, also those of its `allOf`/`oneOf`/`anyOf` branches, the reserved
+`transition` excepted), else `output` (plus
 `prompt`/`answers` for a human step). In a condition, the step's own id is its current output,
 so it is always offered there; in a prompt, only when the step is in a loop.
 
@@ -25,11 +26,26 @@ def fields(step: dict) -> list[str]:
     if kind in ("initial", "final"):
         return []
     schema = step.get("json_schema")
-    if isinstance(schema, dict) and isinstance(schema.get("properties"), dict):
-        return [k for k in schema["properties"] if k != TRANSITION_KEY]
+    if isinstance(schema, dict):
+        keys = [k for k in _schema_properties(schema) if k != TRANSITION_KEY]
+        if keys or isinstance(schema.get("properties"), dict):
+            return list(dict.fromkeys(keys))
     if kind == "human":
         return [OUTPUT_KEY, PROMPT_KEY] + ([ANSWERS_KEY] if step.get("questions") else [])
     return [OUTPUT_KEY]
+
+
+def _schema_properties(schema) -> list[str]:
+    """Property names of an object schema, including those of its allOf/oneOf/anyOf branches."""
+    if not isinstance(schema, dict):
+        return []
+    props = schema.get("properties")
+    keys = list(props) if isinstance(props, dict) else []
+    for group in ("allOf", "oneOf", "anyOf"):
+        branches = schema.get(group)
+        for branch in branches if isinstance(branches, list) else []:
+            keys += _schema_properties(branch)
+    return keys
 
 
 def _predecessors(wf: dict, target: str) -> list[str]:
