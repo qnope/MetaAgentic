@@ -2,7 +2,7 @@
 // layers are ordered by barycenter to reduce crossings.
 export const NODE_W = 170, NODE_H = 64;
 const GAP_X = 50, GAP_Y = 70, MARGIN = 40;
-export const PAD = 20, HEADER = 34;
+export const PAD = 28, HEADER = 34;
 
 // Size of a step: boxes grow to contain their children (positions are relative to the box's content area).
 export function stepSize(step, prefix, positions) {

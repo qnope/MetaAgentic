@@ -1,0 +1,171 @@
+{
+  "name": "ticket",
+  "max_steps": 200,
+  "steps": [
+    {"kind": "initial", "id": "start", "transitions": ["next"]},
+    {
+      "kind": "agentic", "id": "triage", "client": "claude",
+      "transitions": ["bug", "feature", "question"],
+      "system_prompt": "You triage incoming tickets of a software project.",
+      "prompt": "Ticket: {{input}}\n\nClassify it: set `transition` to bug, feature or question and summarize it in `summary`.",
+      "json_schema": {
+        "type": "object",
+        "required": ["transition", "summary"],
+        "properties": {
+          "transition": {"enum": ["bug", "feature", "question"]},
+          "summary": {"type": "string"}
+        }
+      }
+    },
+    {
+      "kind": "agentic", "id": "reply", "client": "claude", "transitions": ["next"],
+      "system_prompt": "You answer questions about the project, briefly.",
+      "prompt": "Answer this question: {{input}}"
+    },
+    {
+      "kind": "agentic", "id": "reproduce", "client": "claude",
+      "client_options": {"flags": ["auto-edit"]},
+      "transitions": ["reproduced", "unclear"],
+      "conditions": {"reproduced": "reproduce.reproduced or len(history.details) >= 3"},
+      "system_prompt": "You reproduce bugs with a failing test.",
+      "prompt": "Bug: {{triage.summary}}\n\nDetails given by the reporter so far:\n{{history.details}}\n\nWrite a failing test reproducing it. If you cannot, set reproduced=false and say what is missing in `missing`.",
+      "json_schema": {
+        "type": "object",
+        "required": ["reproduced"],
+        "properties": {
+          "reproduced": {"type": "boolean"},
+          "missing": {"type": "string"}
+        }
+      }
+    },
+    {"kind": "human", "id": "details", "prompt": "The bug could not be reproduced: {{reproduce.missing?}}\nCan you give more details?", "transitions": ["next"]},
+    {
+      "kind": "box", "id": "spec", "transitions": ["next"],
+      "workflow": {
+        "name": "spec",
+        "max_steps": 30,
+        "steps": [
+          {"kind": "initial", "id": "start", "transitions": ["next"]},
+          {
+            "kind": "agentic", "id": "draft", "client": "claude", "transitions": ["next"],
+            "system_prompt": "You write short, testable specifications.",
+            "prompt": "Write a specification for: {{input.summary}}\n\nPrevious draft and feedback, if any:\n{{draft?}}\n{{feedback?}}"
+          },
+          {
+            "kind": "agentic", "id": "critique", "client": "claude",
+            "transitions": ["ready", "rework", "ask"],
+            "conditions": {"ready": "critique.score >= 8 or len(history.draft) >= 4", "ask": "critique.question"},
+            "system_prompt": "You review specifications: ambiguities, missing cases, testability.",
+            "prompt": "Review this specification and score it from 0 to 10. If only the requester can settle a point, put it in `question`.\n\n{{draft}}",
+            "json_schema": {
+              "type": "object",
+              "required": ["score"],
+              "properties": {
+                "score": {"type": "integer"},
+                "question": {"type": "string"}
+              }
+            }
+          },
+          {"kind": "human", "id": "feedback", "prompt": "{{critique.question}}", "transitions": ["next"]},
+          {"kind": "final", "id": "end"}
+        ],
+        "transitions": {
+          "start": {"next": "draft"},
+          "draft": {"next": "critique"},
+          "critique": {"ready": "end", "rework": "draft", "ask": "feedback"},
+          "feedback": {"next": "draft"}
+        }
+      }
+    },
+    {
+      "kind": "box", "id": "implement", "transitions": ["next"],
+      "workflow": {
+        "name": "implement",
+        "max_steps": 60,
+        "steps": [
+          {"kind": "initial", "id": "start", "transitions": ["next"]},
+          {
+            "kind": "agentic", "id": "plan", "client": "claude", "transitions": ["next"],
+            "system_prompt": "You plan code changes as a short list of steps.",
+            "prompt": "Plan the change for:\n{{input}}"
+          },
+          {
+            "kind": "agentic", "id": "code", "client": "claude",
+            "client_options": {"flags": ["auto-edit"]},
+            "transitions": ["next"],
+            "system_prompt": "You implement code changes, with tests.",
+            "prompt": "Implement this plan:\n{{plan}}\n\nFailing tests to fix, if any:\n{{tests?}}\n\nReview comments to address, if any:\n{{checks?}}"
+          },
+          {
+            "kind": "script", "id": "tests", "transitions": ["pass", "fail"],
+            "script": "import json, subprocess, sys\np = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-t', '.'], capture_output=True, text=True)\nprint(json.dumps({'transition': 'fail' if p.returncode else 'pass', 'output': p.stderr[-3000:]}))"
+          },
+          {
+            "kind": "box", "id": "checks", "transitions": ["approved", "changes"],
+            "conditions": {"approved": "not checks.blockers"},
+            "workflow": {
+              "name": "checks",
+              "max_steps": 10,
+              "steps": [
+                {"kind": "initial", "id": "start", "transitions": ["next"]},
+                {
+                  "kind": "script", "id": "diff", "language": "bash", "transitions": ["next"],
+                  "script": "git diff HEAD"
+                },
+                {
+                  "kind": "agentic", "id": "review", "client": "claude", "transitions": ["next"],
+                  "system_prompt": "You review diffs for bugs. Report blockers only.",
+                  "prompt": "Review this diff:\n{{diff}}",
+                  "json_schema": {
+                    "type": "object",
+                    "required": ["blockers"],
+                    "properties": {"blockers": {"type": "array", "items": {"type": "string"}}}
+                  }
+                },
+                {"kind": "final", "id": "end"}
+              ],
+              "transitions": {
+                "start": {"next": "diff"},
+                "diff": {"next": "review"},
+                "review": {"next": "end"}
+              }
+            }
+          },
+          {"kind": "final", "id": "end"}
+        ],
+        "transitions": {
+          "start": {"next": "plan"},
+          "plan": {"next": "code"},
+          "code": {"next": "tests"},
+          "tests": {"pass": "checks", "fail": "code"},
+          "checks": {"approved": "end", "changes": "code"}
+        }
+      }
+    },
+    {
+      "kind": "human", "id": "approval",
+      "prompt": "The change is ready. Type `ok` to merge it, `spec` to rewrite the specification, or what should change.",
+      "transitions": ["merge", "respec", "rework"],
+      "conditions": {"merge": "approval.output == 'ok'", "respec": "approval.output == 'spec'"}
+    },
+    {"kind": "script", "id": "merge", "language": "bash", "transitions": ["next"], "script": "git commit -am 'ticket' && git push"},
+    {
+      "kind": "agentic", "id": "notify", "client": "claude", "transitions": ["next"],
+      "system_prompt": "You write short, friendly status messages.",
+      "prompt": "Tell the reporter how their ticket was handled.\n\nTicket: {{input}}\nOutcome: {{previous}}"
+    },
+    {"kind": "final", "id": "end"}
+  ],
+  "transitions": {
+    "start": {"next": "triage"},
+    "triage": {"feature": "spec", "bug": "reproduce", "question": "reply"},
+    "reply": {"next": "notify"},
+    "reproduce": {"reproduced": "implement", "unclear": "details"},
+    "details": {"next": "reproduce"},
+    "spec": {"next": "implement"},
+    "implement": {"next": "approval"},
+    "approval": {"merge": "merge", "respec": "spec", "rework": "implement"},
+    "merge": {"next": "notify"},
+    "notify": {"next": "end"}
+  }
+}
