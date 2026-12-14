@@ -14,6 +14,7 @@ class ClaudeClient(CliClient):
     name = "claude"
     default_executable = "claude"
     native_json_schema = True  # --json-schema
+    supports_mcp = True
     FLAGS = {"auto-edit": ["--permission-mode", "acceptEdits"]}
 
     def validate_effort(self, effort):
@@ -31,4 +32,11 @@ class ClaudeClient(CliClient):
             argv += ["--json-schema", json.dumps(json_schema)]
         if system_prompt:
             argv += ["--append-system-prompt", system_prompt]
-        return argv + self.flag_args() + self.extra_args
+        return argv + self.mcp_args() + self.flag_args() + self.extra_args
+
+    def mcp_args(self):
+        if not self.mcp_servers:
+            return []
+        # Tools of these servers are pre-approved: `-p` cannot ask for permission.
+        return ["--mcp-config", json.dumps({"mcpServers": self.mcp_servers}),
+                "--allowedTools", *(f"mcp__{name}" for name in self.mcp_servers)]

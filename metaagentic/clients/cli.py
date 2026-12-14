@@ -29,13 +29,16 @@ class CliClient(Client):
     #: Executable run when none is given.
     default_executable: str = ""
     native_json_schema = False
+    #: Whether `mcp_servers` can be passed to this harness (see `mcp_args`).
+    supports_mcp = False
     #: Harness-independent flags (e.g. "auto-edit") -> this harness's command-line args.
     FLAGS: dict[str, list[str]] = {}
 
     def __init__(self, executable: str | None = None, model: str | None = None,
                  effort: str | None = None, timeout: float | None = None,
                  runner: Runner | None = None, extra_args: Sequence[str] = (),
-                 max_attempts: int = 3, flags: Sequence[str] = ()):
+                 max_attempts: int = 3, flags: Sequence[str] = (),
+                 mcp_servers: dict[str, dict] | None = None):
         self.executable = executable or self.default_executable
         self.model = model
         self.effort = effort
@@ -45,6 +48,10 @@ class CliClient(Client):
             raise ValueError(f"{self.name}: unknown flags {unknown} "
                              f"(supported: {', '.join(self.FLAGS) or 'none'})")
         self.flags = list(flags)
+        #: MCP servers the harness may use: {name: {"command", "args", "env"}}.
+        self.mcp_servers = dict(mcp_servers or {})
+        if self.mcp_servers and not self.supports_mcp:
+            raise ValueError(f"{self.name}: `mcp_servers` is not supported")
         self.timeout = timeout
         self.max_attempts = max_attempts
         self.extra_args = list(extra_args)
@@ -58,6 +65,10 @@ class CliClient(Client):
                       effort: str | None,
                       json_schema: dict | None = None) -> list[str]:
         """Return argv; the prompt is sent on stdin."""
+
+    def mcp_args(self) -> list[str]:
+        """Args giving `mcp_servers` to the harness (and allowing their tools)."""
+        return []
 
     def flag_args(self) -> list[str]:
         return [a for f in self.flags for a in self.FLAGS[f]]

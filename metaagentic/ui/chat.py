@@ -1,22 +1,21 @@
 """Chat with an AI that edits a workflow."""
 from __future__ import annotations
 
-import json
+from pathlib import Path
 from typing import Callable
 
+from ..ai_tools.mcp_server import SERVER_NAME, command
 from ..clients import Client, create_client
 from ..steps import available_steps
 from ..workflow import Workflow
 
-SCHEMA = {
-    "type": "object",
-    "properties": {
-        "reply": {"type": "string", "description": "Message shown to the user."},
-        "workflow": {"type": ["object", "null"],
-                     "description": "The complete updated workflow JSON, or null if unchanged."},
-    },
-    "required": ["reply", "workflow"],
-}
+#: Builds the chat client from its `mcp_servers` option.
+ClientFactory = Callable[[dict], Client]
+
+
+def default_client(mcp_servers: dict) -> Client:
+    return create_client("claude", mcp_servers=mcp_servers)
+
 
 SYSTEM_PROMPT = """You help a user design MetaAgentic workflows (agentic workflows as JSON).
 Workflow format: {{"name", "max_steps", "steps": [{{"kind", "id", "transitions": [labels], ...}}],
@@ -36,10 +35,13 @@ references; without any, the input is appended as JSON), optional model/effort/j
 "ask.questions", giving a list asked one at a time; output adds "answers":
 [{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "natural": function. "workflow": path (JSON file of another workflow). "box": workflow
 (a complete inline workflow object, with its own initial and final steps).
-Answer with JSON {{"reply": ..., "workflow": ...}}. When the user asks for a change, return the
-COMPLETE updated workflow in `workflow`; otherwise null. Answer in the user's language.
+To change the workflow, use the tools of the "metaagentic" MCP server (add_step,
+update_step, add_transition, set_condition, ...): each edit is checked and saved at once, and an
+invalid edit returns its error without changing anything, so fix it and try again. Do not edit
+files any other way. {target} Call get_workflow to see the workflow after your edits. Your final answer is
+plain text shown to the user: say briefly what you changed. Answer in the user's language.
 
-Current workflow:
+Workflow at the start of this message:
 {workflow}"""
 
 
@@ -49,23 +51,22 @@ def _format_history(history: list[dict], message: str) -> str:
     return "\n\n".join(lines + [f"User: {message}"])
 
 
-def chat(workflow: Workflow, history: list[dict], message: str,
-         client_factory: Callable[[], Client] = lambda: create_client("claude"),
-         ) -> tuple[str, Workflow | None]:
-    """Returns (reply, new workflow or None when unchanged). The new workflow is validated;
-    the client retries with the error when the AI proposes an invalid one."""
-    def validator(output: str) -> list[str]:
+def chat(path: str | Path, history: list[dict], message: str,
+         client_factory: ClientFactory = default_client, mcp_url: str | None = None) -> str:
+    """Runs the chat AI on the workflow file `path` and returns its reply. The AI edits the
+    file itself through the ai_tools MCP server: the one the UI serves at `mcp_url` (tools
+    take the workflow name), else a stdio server launched by the harness, bound to `path`."""
+    if mcp_url:
+        server = {"type": "http", "url": mcp_url}
+        target = (f'The workflow you edit is named "{Path(path).stem}": pass it as `workflow` '
+                  "to every tool, and never edit another one.")
+    else:
         try:
-            data = json.loads(output)
-            if data.get("workflow") is not None:
-                Workflow.from_dict(data["workflow"])
-        except Exception as e:  # invalid JSON, workflow or step
-            return [str(e)]
-        return []
-
-    system = SYSTEM_PROMPT.format(kinds=", ".join(available_steps()),
-                                  workflow=workflow.to_json())
-    out = json.loads(client_factory().run(
-        _format_history(history, message), system, json_schema=SCHEMA, validator=validator))
-    new = Workflow.from_dict(out["workflow"]) if out.get("workflow") is not None else None
-    return out["reply"], new
+            import mcp  # noqa: F401  (needed by the MCP server the harness launches)
+        except ImportError:
+            raise RuntimeError("the chat needs the `mcp` package: pip install -e .[mcp]") from None
+        server, target = command(path), "The tools edit the current workflow (omit `workflow`)."
+    system = SYSTEM_PROMPT.format(kinds=", ".join(available_steps()), target=target,
+                                  workflow=Workflow.load(path).to_json())
+    client = client_factory({SERVER_NAME: server})
+    return client.run(_format_history(history, message), system).strip()

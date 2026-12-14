@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 from ..clients import available_clients
 from ..steps import StepError, available_steps, create_step
 from ..workflow import Workflow, WorkflowError, descend, move_step
+from ..ai_tools.mcp_server import start_http
 from .chat import chat
 from .references import all_references
 from .scxml import to_scxml
@@ -113,8 +114,10 @@ def apply_op(wf: Workflow, op: dict) -> None:
 
 
 class App:
-    def __init__(self, store: Store, chat_fn: Callable = chat):
-        self.store, self.chat_fn = store, chat_fn
+    def __init__(self, store: Store, chat_fn: Callable = chat, mcp_url: str | None = None):
+        """`mcp_url`: the ai_tools MCP server serving the store's directory (see `main`);
+        without it, the chat lets the harness launch its own stdio server."""
+        self.store, self.chat_fn, self.mcp_url = store, chat_fn, mcp_url
 
     def state(self, name: str, wf: Workflow | None = None) -> dict:
         wf = wf or self.store.load(name)
@@ -139,7 +142,8 @@ class App:
             raise ApiError("not found", 404)
         parts = parts[1:]
         if parts == ["meta"]:
-            return {"steps": available_steps(), "clients": available_clients()}
+            return {"steps": available_steps(), "clients": available_clients(),
+                    "mcp_url": self.mcp_url}
         if parts == ["workflows"]:
             if method == "POST":
                 s.create(body.get("name", ""))
@@ -177,17 +181,14 @@ class App:
                 s.save_side(name, side)
                 return {"ok": True}
             if rest == ["chat"] and method == "POST":
-                wf, side = s.load(name), s.side(name)
+                s.load(name)
+                side = s.side(name)
                 message = body["message"]
-                reply, new = self.chat_fn(wf, side["chat"], message)
+                reply = self.chat_fn(s._path(name), side["chat"], message, mcp_url=self.mcp_url)
                 side["chat"] += [{"role": "user", "content": message},
                                  {"role": "assistant", "content": reply}]
-                if new is not None:
-                    new.name = new.name or wf.name
-                    s.save(name, new)
-                    wf = new
                 s.save_side(name, side)
-                return self.state(name, wf)
+                return self.state(name)  # reloaded: the AI edited the file through its tools
             if rest == ["chat"] and method == "DELETE":
                 side = s.side(name)
                 side["chat"] = []
@@ -241,9 +242,21 @@ def main(argv=None) -> int:
     parser.add_argument("directory", nargs="?", default="workflows",
                         help="directory holding the workflow JSON files (default: workflows)")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--mcp-port", type=int, default=None,
+                        help="port of the ai_tools MCP server started with the UI "
+                             "(default: --port + 1; 0: do not start it)")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(App(Store(args.directory))))
+    store = Store(args.directory)
+    mcp_port = args.port + 1 if args.mcp_port is None else args.mcp_port
+    mcp_url, stop_mcp = None, lambda: None
+    if mcp_port:
+        try:
+            mcp_url, stop_mcp = start_http(store.root, mcp_port)
+            print(f"ai_tools MCP server on {mcp_url}")
+        except ImportError:
+            print("ai_tools MCP server not started: pip install -e .[mcp] (needed by the chat)")
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(App(store, mcp_url=mcp_url)))
     url = f"http://127.0.0.1:{args.port}"
     print(f"MetaAgentic UI on {url} (workflows: {args.directory})")
     if not args.no_browser:
@@ -252,4 +265,6 @@ def main(argv=None) -> int:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        stop_mcp()
     return 0
