@@ -1,4 +1,4 @@
-from .base import OUTPUT_KEY, TRANSITION_KEY, Data, Step, StepError
+from .base import DEBUG_KEY, OUTPUT_KEY, TRANSITION_KEY, Data, Step, StepError
 from .registry import available_steps, create_step, register_step
 from .agentic import AgenticStep
 from .box import BoxStep, WorkflowStep
@@ -8,7 +8,7 @@ from .initial import InitialStep
 from .natural import NaturalStep
 from .script import ScriptStep
 
-__all__ = ["Data", "OUTPUT_KEY", "TRANSITION_KEY", "Step", "StepError",
+__all__ = ["Data", "DEBUG_KEY", "OUTPUT_KEY", "TRANSITION_KEY", "Step", "StepError",
            "available_steps", "create_step", "register_step",
            "AgenticStep", "BoxStep", "WorkflowStep", "FinalStep", "HumanStep", "InitialStep",
            "NaturalStep", "ScriptStep"]

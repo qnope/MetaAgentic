@@ -10,6 +10,9 @@ from metaagentic.workflow import Workflow, WorkflowError
 def log_event(event, step_id, label, target):
     if event == "enter":
         print(f"[step] {step_id}", file=sys.stderr, flush=True)
+    elif event == "debug":
+        text = target if isinstance(target, str) else json.dumps(target, ensure_ascii=False)
+        print(f"[debug] {step_id}: {text}", file=sys.stderr, flush=True)
     else:
         print(f"[transition] {step_id} --{label}--> {target}", file=sys.stderr, flush=True)
 

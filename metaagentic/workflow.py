@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .steps import OUTPUT_KEY, TRANSITION_KEY, Data, FinalStep, InitialStep, Step, StepError, create_step
+from .steps import DEBUG_KEY, OUTPUT_KEY, TRANSITION_KEY, Data, FinalStep, InitialStep, Step, StepError, create_step
 from .steps import condition
 from .steps.template import HISTORY_REF, INPUT_REF, PREVIOUS_REF, RESERVED
 
@@ -300,6 +300,8 @@ class Workflow:
                 on_event("enter", step.id, None, None)
             context[PREVIOUS_REF] = data
             data = step.run(data, context)
+            if on_event and isinstance(data, dict) and data.get(DEBUG_KEY):
+                on_event("debug", step.id, None, data[DEBUG_KEY])
             if isinstance(step, FinalStep):
                 return data
             label, data = self.resolve_transition(step, data, context)

@@ -14,6 +14,7 @@ OUTPUT_KEY = "output"
 #: Key a step sets in its output to pick which of its `transitions` to emit (removed before
 #: the output is passed on). Optional when the step has a single transition.
 TRANSITION_KEY = "transition"
+DEBUG_KEY = "debug"  # shown by the runner while executing; stays in the output
 
 
 class StepError(RuntimeError):
