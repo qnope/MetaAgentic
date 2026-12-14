@@ -290,20 +290,83 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
   </div>`;
 }
 
-function Field({ label, value, kind, onCommit, placeholder }) {
+// Partial reference being typed before the caret: after an unclosed `{{` in a prompt
+// ("template"), or the identifier under the caret in a condition ("expr").
+const refToken = (text, caret, mode) => {
+  const before = text.slice(0, caret);
+  if (mode === "template") {
+    const open = before.lastIndexOf("{{");
+    if (open < 0 || before.indexOf("}}", open) >= 0) return null;
+    const part = before.slice(open + 2);
+    const m = /^\s*([\w.-]*)$/.exec(part);
+    return m ? { start: caret - m[1].length, word: m[1] } : null;
+  }
+  const m = /[A-Za-z_][\w.-]*$/.exec(before);
+  return m ? { start: caret - m[0].length, word: m[0] } : { start: caret, word: "" };
+};
+
+const matchRefs = (refs, word) => {
+  const w = word.toLowerCase();
+  const head = refs.filter((r) => r.ref.toLowerCase().startsWith(w));
+  const rest = w ? refs.filter((r) => !head.includes(r) && r.ref.toLowerCase().includes(w)) : [];
+  return [...head, ...rest];
+};
+
+// Text field; with `refs` ([{ref, info}]) it suggests references to step outputs
+// (`{{` in a prompt, any identifier in a condition, Ctrl+Space to force).
+function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "template" }) {
   const asText = kind === "json" ? JSON.stringify(value ?? null, null, 2) : value ?? "";
   const [v, setV] = useState(asText);
+  const [menu, setMenu] = useState(null);
+  const el = useRef();
+  const caret = useRef(null);
   useEffect(() => setV(asText), [asText]);
+  useEffect(() => { if (caret.current != null && el.current) { el.current.setSelectionRange(caret.current, caret.current); caret.current = null; } }, [v]);
   const commit = () => {
+    setMenu(null);
     if (v === asText) return;
     if (kind === "json") { try { onCommit(JSON.parse(v)); } catch { onCommit(undefined, "JSON invalide"); } }
     else onCommit(v);
   };
-  return html`<div><label>${label}</label>
-    ${kind ? html`<textarea rows=${kind === "json" ? 4 : 5} value=${v} onInput=${(e) => setV(e.target.value)} onBlur=${commit}
-        onKeyDown=${(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); } }} />`
-      : html`<input value=${v} placeholder=${placeholder || ""} onInput=${(e) => setV(e.target.value)} onBlur=${commit}
-        onKeyDown=${(e) => { if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") setV(asText); }} />`}</div>`;
+  const suggest = (text, pos, force) => {
+    if (!refs?.length) return;
+    const t = refToken(text, pos, refMode);
+    if (!t || (refMode === "expr" && !t.word && !force)) return setMenu(null);
+    const items = matchRefs(refs, t.word).slice(0, 12);
+    setMenu(items.length ? { ...t, items, i: 0 } : null);
+  };
+  const pick = (r) => {
+    const end = menu.start + menu.word.length;
+    let after = v.slice(end);
+    const tail = /^[\w.-]*/.exec(after)[0]; after = after.slice(tail.length);
+    let ins = r.ref;
+    if (refMode === "template" && !/^\s*\??\s*\}\}/.test(after)) ins += "}}";
+    caret.current = menu.start + ins.length;
+    setV(v.slice(0, menu.start) + ins + after); setMenu(null);
+  };
+  const onKey = (e) => {
+    if (menu) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = menu.items.length;
+        setMenu({ ...menu, i: (menu.i + (e.key === "ArrowDown" ? 1 : n - 1)) % n }); return; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(menu.items[menu.i]); return; }
+      if (e.key === "Escape") { e.preventDefault(); setMenu(null); return; }
+    }
+    if (e.key === " " && e.ctrlKey && refs?.length) { e.preventDefault(); suggest(v, e.target.selectionStart, true); return; }
+    if (kind) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); } }
+    else if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") setV(asText);
+  };
+  const onInput = (e) => { setV(e.target.value); suggest(e.target.value, e.target.selectionStart); };
+  const common = { ref: el, value: v, onInput, onBlur: commit, onKeyDown: onKey,
+    onClick: (e) => menu && suggest(v, e.target.selectionStart) };
+  return html`<div class="field"><label>${label}</label>
+    ${kind ? html`<textarea rows=${kind === "json" ? 4 : 5} ...${common} />`
+      : html`<input placeholder=${placeholder || ""} ...${common} />`}
+    ${menu && html`<div class="refmenu">${menu.items.map((r, i) => html`
+      <div key=${r.ref} class=${"refitem" + (i === menu.i ? " on" : "")}
+        onMouseDown=${(e) => { e.preventDefault(); pick(r); }} onMouseEnter=${() => setMenu({ ...menu, i })}>
+        <span>${r.ref}</span><span class="info">${r.info}</span></div>`)}</div>`}
+    ${refs?.length && refMode === "template" ? html`<div class="hint">Tape <code>{{</code> pour insérer une variable (Ctrl+Espace).</div>` : null}
+  </div>`;
 }
 
 function EdgeSettings({ wf, edge, run, setEdgeSel }) {
@@ -322,7 +385,10 @@ function EdgeSettings({ wf, edge, run, setEdgeSel }) {
   </div>`;
 }
 
-function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel }) {
+// Fields holding a template (`{{ref}}`) or an expression over references.
+const REF_FIELDS = { prompt: "template", system_prompt: "template", questions: "expr" };
+
+function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel, refKey }) {
   const wf = state.workflow;
   if (edgeSel) return html`<${EdgeSettings} wf=${wf} edge=${edgeSel} run=${run} setEdgeSel=${setEdgeSel} />`;
   const step = wf.steps.find((s) => s.id === selected);
@@ -332,6 +398,7 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
     <${Field} label="max_steps" value=${String(wf.max_steps)} onCommit=${(v) => run({ op: "set_properties", max_steps: v })} />
     <div style=${{ color: "var(--dim)" }}>Sélectionne une étape pour éditer ses paramètres.</div></div>`;
   const wiring = wf.transitions[step.id] || {};
+  const refs = state.references?.[refKey] || { prompt: [], condition: [] };
   const ids = wf.steps.map((s) => s.id);
   return html`<div class="settings">
     <${Field} key=${"id" + step.id} label="id" value=${step.id}
@@ -340,6 +407,7 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
       onChange=${(e) => run({ op: "change_step_kind", step: step.id, kind: e.target.value, fields: defaults(e.target.value, step.id) })}>
       ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select></div>
     ${(FIELDS[step.kind] || []).map(([f, t]) => html`<${Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
+      refs=${REF_FIELDS[f] && (REF_FIELDS[f] === "expr" ? refs.condition : refs.prompt)} refMode=${REF_FIELDS[f]}
       onCommit=${(v, err) => err ? setError(err) : run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`)}
     ${step.kind !== "final" && html`<div><label>transitions</label>
       ${Object.entries(wiring).map(([label, target]) => html`<div class="trrow" key=${label}>
@@ -348,7 +416,7 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
           ${ids.filter((i) => i !== wf.steps.find((s) => s.kind === "initial")?.id).map((i) => html`<option key=${i}>${i}</option>`)}</select>
         <button onClick=${() => run({ op: "remove_transition", step: step.id, label })}>×</button>
         <div class="trcond"><${Field} key=${"cond" + step.id + label} label="" value=${(step.conditions || {})[label] || ""}
-          placeholder="condition, ex. ${step.id}.score >= 7"
+          placeholder="condition, ex. ${step.id}.score >= 7" refs=${refs.condition} refMode="expr"
           onCommit=${(v) => run({ op: "set_condition", step: step.id, label, condition: v })} /></div></div>`)}
       <form class="trrow" onSubmit=${(e) => { e.preventDefault(); const t = ids.find((i) => i !== step.id && wf.steps.find((s) => s.id === i).kind !== "initial") || step.id;
         if (newLabel.trim()) run({ op: "add_transition", step: step.id, label: newLabel.trim(), target: t }).then(() => setNewLabel("")); }}>
@@ -408,7 +476,7 @@ function App() {
         ${lvWf && html`<${Settings} state=${{ ...state, workflow: lvWf }} selected=${selId}
           setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
           run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}
-          edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} />`}`
+          edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} refKey=${selId && selLevel + selId} />`}`
       : html`<div class="settings">Choisis ou crée un workflow.</div>`}
     </div>
   </div>`;

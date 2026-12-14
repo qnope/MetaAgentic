@@ -14,6 +14,7 @@ from ..clients import available_clients
 from ..steps import StepError, available_steps, create_step
 from ..workflow import Workflow, WorkflowError, descend, move_step
 from .chat import chat
+from .references import all_references
 from .scxml import to_scxml
 
 STATIC = Path(__file__).parent / "static"
@@ -117,8 +118,9 @@ class App:
 
     def state(self, name: str, wf: Workflow | None = None) -> dict:
         wf = wf or self.store.load(name)
-        return {"name": name, "workflow": wf.to_dict(), "scxml": to_scxml(wf),
-                **self.store.side(name)}
+        data = wf.to_dict()
+        return {"name": name, "workflow": data, "scxml": to_scxml(wf),
+                "references": all_references(data), **self.store.side(name)}
 
     def handle(self, method: str, path: str, body: dict) -> tuple[int, object]:
         parts = [p for p in path.split("/") if p]
