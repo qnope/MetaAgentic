@@ -69,5 +69,12 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .schrow .field { flex: 1; min-width: 80px; } .schrow select { width: 100px; }
 .schrow .of, .schrow .req { color: var(--dim); font-size: 12px; margin: 0; white-space: nowrap; display: flex; align-items: center; gap: 3px; }
 .schrow input[type=checkbox] { width: auto; }
+.schrow b { font: 600 12px ui-monospace, monospace; color: var(--accent); }
+.schgroup { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px dashed var(--line); border-radius: 6px; }
+.schgroup > .schrow { width: 100%; } .schgroup > .schrow > button { margin-left: auto; }
+.schouter { flex-wrap: wrap; } .schouter select { width: auto; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 8px; border: 1px solid var(--line); border-radius: 10px; font: 12px ui-monospace, monospace; }
+.chip button { padding: 0 6px; border: 0; background: none; }
+.schadd { display: flex; gap: 6px; flex-wrap: wrap; }
 .grip { fill: var(--accent); stroke: #fff; stroke-width: 1; cursor: move; opacity: 0; } .grip:hover, .grip.sel { opacity: 1; }
 .retarget .node:not(.initial):hover > .box { stroke: var(--accent); stroke-width: 2.5; } .retarget .grip { pointer-events: none; }
