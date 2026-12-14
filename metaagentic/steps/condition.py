@@ -67,10 +67,6 @@ def _path(node: ast.AST) -> str | None:
     return None
 
 
-def _is_reference(node: ast.Name) -> bool:
-    return node.id not in _CONSTANTS and node.id not in _FUNCTIONS
-
-
 def _is_history(node: ast.AST) -> bool:
     """`history.<step id>` node."""
     return (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
@@ -82,7 +78,7 @@ def references(expression: str) -> set[str]:
     `history.x`, the step id `x`."""
     refs = set()
     for n in ast.walk(parse(expression)):
-        if isinstance(n, ast.Name) and _is_reference(n):
+        if isinstance(n, ast.Name) and n.id not in _CONSTANTS and n.id not in _FUNCTIONS:
             refs.add(n.id)
         elif _is_history(n):
             refs.add(n.attr)
@@ -145,7 +141,5 @@ def value(expression: str, context: Context) -> Any:
 
     try:
         return ev(parse(expression))
-    except TemplateError as e:
-        raise ConditionError(f"condition {expression!r}: {e}") from None
-    except (TypeError, ValueError, ZeroDivisionError) as e:
+    except (TemplateError, TypeError, ValueError, ZeroDivisionError) as e:
         raise ConditionError(f"condition {expression!r}: {e}") from None

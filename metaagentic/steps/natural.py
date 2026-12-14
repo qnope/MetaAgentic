@@ -8,7 +8,6 @@ from .base import Data, Step, StepError
 from .registry import register_step
 
 
-
 @register_step
 class NaturalStep(Step):
     """Calls a Python function `(input: dict) -> dict`.

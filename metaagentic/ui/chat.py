@@ -6,7 +6,7 @@ from typing import Callable
 
 from ..clients import Client, create_client
 from ..steps import available_steps
-from ..workflow import Workflow, WorkflowError
+from ..workflow import Workflow
 
 SCHEMA = {
     "type": "object",
@@ -59,9 +59,7 @@ def chat(workflow: Workflow, history: list[dict], message: str,
             data = json.loads(output)
             if data.get("workflow") is not None:
                 Workflow.from_dict(data["workflow"])
-        except (WorkflowError, ValueError, TypeError, AttributeError) as e:
-            return [str(e)]
-        except Exception as e:  # step construction errors
+        except Exception as e:  # invalid JSON, workflow or step
             return [str(e)]
         return []
 

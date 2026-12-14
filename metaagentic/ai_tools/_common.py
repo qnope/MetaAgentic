@@ -27,22 +27,28 @@ def json_object(text: str) -> dict:
     return value
 
 
-def add_path_option(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--path", "-p", default="", metavar="BOX/BOX",
-                        help="edit the workflow nested in this chain of box ids (default: the top level)")
+def split_path(text: str) -> list[str]:
+    """`"box/inner"` -> `["box", "inner"]`."""
+    return [p for p in text.split("/") if p]
+
+
+def tool_parser(doc: str, path_help: str = "edit the workflow nested in this chain of box ids "
+                                           "(default: the top level)") -> argparse.ArgumentParser:
+    """Parser with what every tool takes: the workflow file and `--path`."""
+    parser = argparse.ArgumentParser(description=doc)
+    parser.add_argument("workflow", help="path of the workflow JSON file (edited in place)")
+    parser.add_argument("--path", "-p", default="", metavar="BOX/BOX", help=path_help)
+    return parser
 
 
 def run_tool(parser: argparse.ArgumentParser,
-             edit: Callable[[Workflow, argparse.Namespace], str]) -> None:
-    """`parser` must define a positional `workflow` (path). `edit` mutates the workflow and
-    returns a confirmation message; the file is saved only if the workflow stays valid."""
-    if not any(a.dest == "path" for a in parser._actions) and not getattr(parser, "no_path", False):
-        add_path_option(parser)
+             edit: Callable[[Workflow, argparse.Namespace], str], nested: bool = True) -> None:
+    """`edit` mutates the workflow selected by `--path` (the whole one when `nested` is
+    false) and returns a confirmation message; the file is saved only if it stays valid."""
     args = parser.parse_args()
     try:
         workflow = Workflow.load(args.workflow)
-        target = descend(workflow, [p for p in args.path.split("/") if p]) if getattr(args, "path", "") and not getattr(parser, "no_path", False) else workflow
-        message = edit(target, args)
+        message = edit(descend(workflow, split_path(args.path)) if nested else workflow, args)
         workflow.save(args.workflow)
     except (WorkflowError, StepError) as e:
         sys.exit(f"error: {e}")

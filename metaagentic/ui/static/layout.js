@@ -21,18 +21,17 @@ export function arrangeAll(wf, prefix = "", margin = MARGIN) {
   const pos = {};
   for (const s of wf.steps)
     if (s.kind === "box") Object.assign(pos, arrangeAll(s.workflow, prefix + s.id + "/", 0));
-  const local = arrange(wf, (s) => stepSize(s, prefix, { ...pos }), margin);
+  const local = arrange(wf, (s) => stepSize(s, prefix, pos), margin);
   for (const [k, v] of Object.entries(local)) pos[prefix + k] = v;
   return pos;
 }
 
 // Fills in the positions missing from `positions` at every level (keeps existing ones).
 export function fillMissing(wf, positions) {
-  const all = arrangeAll(wf);
-  return { ...all, ...positions };
+  return { ...arrangeAll(wf), ...positions };
 }
 
-export function arrange(wf, sizeOf = () => ({ w: NODE_W, h: NODE_H }), margin = MARGIN) {
+function arrange(wf, sizeOf, margin) {
   const ids = wf.steps.map((s) => s.id);
   const out = Object.fromEntries(ids.map((i) => [i, []]));
   for (const [src, labels] of Object.entries(wf.transitions))

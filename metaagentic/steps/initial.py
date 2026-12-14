@@ -5,7 +5,6 @@ from .base import Data, Step
 from .registry import register_step
 
 
-
 @register_step
 class InitialStep(Step):
     """Entry point of a workflow or box: forwards its input."""

@@ -26,14 +26,16 @@ class CliClient(Client):
     it appended to the prompt. Validation and retries live in `Client.run`.
     """
 
+    #: Executable run when none is given.
+    default_executable: str = ""
     native_json_schema = False
     #: Harness-independent flags (e.g. "auto-edit") -> this harness's command-line args.
     FLAGS: dict[str, list[str]] = {}
 
     def __init__(self, executable: str | None = None, model: str | None = None,
-                 effort: str | None = None, timeout: float | None = None, runner: Runner | None = None,
-                 extra_args: Sequence[str] = (), max_attempts: int = 3,
-                 flags: Sequence[str] = ()):
+                 effort: str | None = None, timeout: float | None = None,
+                 runner: Runner | None = None, extra_args: Sequence[str] = (),
+                 max_attempts: int = 3, flags: Sequence[str] = ()):
         self.executable = executable or self.default_executable
         self.model = model
         self.effort = effort
@@ -50,10 +52,6 @@ class CliClient(Client):
 
     def validate_effort(self, effort: str | None) -> None:
         """Hook: raise ValueError if this harness cannot honour `effort`."""
-
-    @property
-    @abstractmethod
-    def default_executable(self) -> str: ...
 
     @abstractmethod
     def build_command(self, system_prompt: str | None, model: str | None,
