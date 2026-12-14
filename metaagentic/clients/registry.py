@@ -15,13 +15,16 @@ def register_client(cls: type[Client]) -> type[Client]:
     return cls
 
 
-def create_client(name: str, **options) -> Client:
+def client_class(name: str) -> type[Client]:
     try:
-        cls = _REGISTRY[name]
+        return _REGISTRY[name]
     except KeyError:
         raise ValueError(
             f"unknown client {name!r} (known: {', '.join(sorted(_REGISTRY))})") from None
-    return cls(**options)
+
+
+def create_client(name: str, **options) -> Client:
+    return client_class(name)(**options)
 
 
 def available_clients() -> list[str]:

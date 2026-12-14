@@ -15,6 +15,8 @@ class ClaudeClient(CliClient):
     default_executable = "claude"
     native_json_schema = True  # --json-schema
     supports_mcp = True
+    models = ("fable", "opus", "sonnet", "haiku")  # aliases of the latest models
+    effort_levels = EFFORT_LEVELS
     FLAGS = {"auto-edit": ["--permission-mode", "acceptEdits"]}
 
     def validate_effort(self, effort):

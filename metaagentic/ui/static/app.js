@@ -53,9 +53,48 @@ function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
   </div>`;
 }
 
-function Chat({ state, onUpdate, setError }) {
+// Chat harness settings ({client, model, effort}), kept in the browser across workflows.
+function useChatSettings(clients) {
+  const [cfg, setCfg] = useState(() => {
+    try { return { client: "claude", model: "", effort: "", ...JSON.parse(localStorage.getItem("chatClient") || "{}") }; }
+    catch { return { client: "claude", model: "", effort: "" }; }
+  });
+  const [listed, setListed] = useState({});
+  useEffect(() => { localStorage.setItem("chatClient", JSON.stringify(cfg)); }, [cfg]);
+  useEffect(() => {
+    if (!cfg.client || listed[cfg.client]) return;
+    api("GET", `/clients/${cfg.client}/models`)
+      .then((r) => setListed((l) => ({ ...l, [cfg.client]: r.models })))
+      .catch(() => setListed((l) => ({ ...l, [cfg.client]: [] })));
+  }, [cfg.client]);
+  const info = clients.find((c) => c.name === cfg.client) || { models: [], efforts: [] };
+  const models = [...new Set([...(listed[cfg.client] || []), ...info.models])];
+  return { cfg, setCfg, info, models };
+}
+
+function ChatSettings({ clients, cfg, setCfg, info, models }) {
+  const set = (k) => (e) => setCfg((c) => ({ ...c, [k]: e.target.value }));
+  const effortOff = !info.efforts.length || (info.effort_requires_model && !cfg.model);
+  return html`<div class="row chatcfg">
+    <label>Client
+      <select value=${cfg.client} onChange=${(e) => setCfg({ client: e.target.value, model: "", effort: "" })}>
+        ${clients.map((c) => html`<option key=${c.name} value=${c.name}>${c.name}</option>`)}
+      </select></label>
+    <label>Modèle
+      <input list="chat-models" placeholder="par défaut" value=${cfg.model} onInput=${set("model")} />
+      <datalist id="chat-models">${models.map((m) => html`<option key=${m} value=${m} />`)}</datalist></label>
+    <label title=${effortOff && info.efforts.length ? "choisis d'abord un modèle" : ""}>Effort
+      <select value=${effortOff ? "" : cfg.effort} disabled=${effortOff} onChange=${set("effort")}>
+        <option value="">${info.efforts.length ? "par défaut" : "non supporté"}</option>
+        ${info.efforts.map((x) => html`<option key=${x} value=${x}>${x}</option>`)}
+      </select></label>
+  </div>`;
+}
+
+function Chat({ state, onUpdate, setError, clients }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const settings = useChatSettings(clients);
   const end = useRef();
   useEffect(() => { end.current?.scrollIntoView(); }, [state?.chat, busy]);
   const send = async (e) => {
@@ -63,12 +102,15 @@ function Chat({ state, onUpdate, setError }) {
     if (!text.trim() || busy) return;
     const message = text; setText(""); setBusy(true); setError("");
     onUpdate({ ...state, chat: [...state.chat, { role: "user", content: message }] });
-    try { onUpdate(await api("POST", `/workflows/${state.name}/chat`, { message })); }
+    const { client, model, effort } = settings.cfg;
+    const effortOn = settings.info.efforts.length && !(settings.info.effort_requires_model && !model);
+    try { onUpdate(await api("POST", `/workflows/${state.name}/chat`, { message, client, model, effort: effortOn ? effort : "" })); }
     catch (err) { setError(err.message); }
     setBusy(false);
   };
   return html`<div class="pane">
     <h2>Conversation</h2>
+    <${ChatSettings} clients=${clients} ...${settings} />
     <div class="msgs">
       ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>${m.content}</div>`)}
       ${busy && html`<div class="msg assistant pending">…</div>`}
@@ -603,6 +645,7 @@ function App() {
   const [edgeSel, setEdgeSel] = useState(null);
   const [error, setError] = useState("");
   const [kinds, setKinds] = useState([]);
+  const [chatClients, setChatClients] = useState([]);
   const savePositions = (p) => api("PUT", `/workflows/${state.name}/positions`, { positions: p }).catch(() => {});
 
   // Level the settings pane works on: the selected edge's, else the selected step's.
@@ -616,7 +659,7 @@ function App() {
     setPositions((old) => fillMissing(s.workflow, { ...s.positions, ...old }));
   }, []);
   const refresh = () => api("GET", "/workflows").then((r) => setNames(r.workflows));
-  useEffect(() => { refresh(); api("GET", "/meta").then((m) => setKinds(m.steps)); }, []);
+  useEffect(() => { refresh(); api("GET", "/meta").then((m) => { setKinds(m.steps); setChatClients(m.chat_clients || []); }); }, []);
 
   const select = async (n) => {
     setError(""); setSelected(null); setEdgeSel(null); setPositions({});
@@ -634,7 +677,7 @@ function App() {
   return html`<div class="app">
     <${WorkflowList} names=${names} current=${state?.name} onSelect=${select} onCreate=${create} onDelete=${del} />
     <div class="pane" style=${{ minHeight: 0 }}>
-      <${Chat} state=${state} onUpdate=${onChat} setError=${setError} />
+      <${Chat} state=${state} onUpdate=${onChat} setError=${setError} clients=${chatClients} />
       ${error && html`<div class="err">${error}</div>`}
     </div>
     <div class="pane right">

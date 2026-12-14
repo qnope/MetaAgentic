@@ -79,3 +79,6 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .grip { cursor: move; } .griphit { fill: transparent; } .gripdot { fill: var(--accent); stroke: #fff; stroke-width: 1; opacity: 0; }
 .grip:hover .gripdot, .grip.sel .gripdot { opacity: 1; }
 .retarget .node:not(.initial):hover > .box { stroke: var(--accent); stroke-width: 2.5; } .retarget .grip { pointer-events: none; }
+.chatcfg { border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim); }
+.chatcfg label { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.chatcfg select:disabled { opacity: .5; }

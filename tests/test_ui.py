@@ -84,7 +84,7 @@ class UiTest(unittest.TestCase):
         path = Path(self.tmp.name) / "w.json"
         seen = {}
 
-        def factory(mcp_servers):
+        def factory(name, mcp_servers, model=None, effort=None):
             seen.update(mcp_servers)
             return FakeClient(["  ok  "])
         try:
@@ -105,7 +105,7 @@ class UiTest(unittest.TestCase):
                 prompts.append(system_prompt)
                 return super().complete(prompt, system_prompt)
 
-        def factory(mcp_servers):
+        def factory(name, mcp_servers, model=None, effort=None):
             seen.update(mcp_servers)
             return Recorder(["ok"])
         url = "http://127.0.0.1:9/mcp"
@@ -113,6 +113,32 @@ class UiTest(unittest.TestCase):
         self.assertEqual(reply, "ok")
         self.assertEqual(seen, {"metaagentic": {"type": "http", "url": url}})
         self.assertIn('named "w"', prompts[0])
+
+    def test_chat_passes_client_model_and_effort(self):
+        self.call("POST", "/api/workflows", {"name": "w"})
+        seen = {}
+
+        def factory(name, mcp_servers, model=None, effort=None):
+            seen.update(name=name, model=model, effort=effort)
+            return FakeClient(["ok"])
+        self.app.chat_fn = lambda *a, **kw: chat(*a, client_factory=factory, **kw)
+        self.app.mcp_url = "http://127.0.0.1:9/mcp"
+        status, _ = self.call("POST", "/api/workflows/w/chat", {
+            "message": "hi", "client": "cursor", "model": "gpt-5", "effort": "high"})
+        self.assertEqual(status, 200)
+        self.assertEqual(seen, {"name": "cursor", "model": "gpt-5", "effort": "high"})
+        self.call("POST", "/api/workflows/w/chat", {"message": "hi", "model": "", "effort": ""})
+        self.assertEqual(seen, {"name": "claude", "model": None, "effort": None})
+
+    def test_meta_lists_chat_clients(self):
+        status, meta = self.call("GET", "/api/meta")
+        clients = {c["name"]: c for c in meta["chat_clients"]}
+        self.assertIn("opus", clients["claude"]["models"])
+        self.assertIn("max", clients["claude"]["efforts"])
+        self.assertTrue(clients["cursor"]["effort_requires_model"])
+        self.assertTrue(clients["cursor"]["mcp"])
+        status, r = self.call("GET", "/api/clients/claude/models")
+        self.assertEqual((status, r["models"][:1]), (200, ["fable"]))
 
     def test_ops_inside_box_and_nested_scxml(self):
         self.call("POST", "/api/workflows", {"name": "w"})
