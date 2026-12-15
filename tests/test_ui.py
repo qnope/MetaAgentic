@@ -82,6 +82,23 @@ class UiTest(unittest.TestCase):
         self.assertEqual([m["role"] for m in state["chat"]], ["user", "assistant"])
         self.assertEqual(state["workflow"]["steps"][0]["id"], "s")
 
+    def test_clearing_the_chat_starts_a_fresh_conversation(self):
+        histories = []
+
+        def fake_chat(path, history, msg, mcp_url=None):
+            histories.append(list(history))
+            return "ok"
+        self.app.chat_fn = fake_chat
+        self.call("POST", "/api/workflows", {"name": "w"})
+        self.call("POST", "/api/workflows/w/chat", {"message": "hi"})
+        workflow = self.call("GET", "/api/workflows/w")[1]["workflow"]
+        status, state = self.call("DELETE", "/api/workflows/w/chat")
+        self.assertEqual(status, 200)
+        self.assertEqual(state["chat"], [])
+        self.assertEqual(state["workflow"], workflow)  # the workflow is untouched
+        self.call("POST", "/api/workflows/w/chat", {"message": "again"})
+        self.assertEqual(histories[-1], [])  # the agent gets no earlier messages
+
     def test_chat_gives_the_client_the_mcp_server(self):
         self.call("POST", "/api/workflows", {"name": "w"})
         path = Path(self.tmp.name) / "w.json"
