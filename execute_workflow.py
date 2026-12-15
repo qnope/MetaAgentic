@@ -1,6 +1,8 @@
-"""Run a workflow JSON file: python execute_workflow.py workflow.json [--input JSON|TEXT]."""
+"""Run a workflow JSON file:
+python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]."""
 import argparse
 import json
+import os
 import sys
 
 from metaagentic.steps import StepError
@@ -32,13 +34,26 @@ def main(argv=None) -> int:
     parser.add_argument("--input", default="{}",
                         help="initial input: a JSON object, or any other text, passed as a "
                              "string ({{input}} renders it) (default: {})")
+    parser.add_argument("--directory", "-C", metavar="DIR",
+                        help="directory the workflow runs in: agents, scripts and relative "
+                             "workflow-step paths use it as their current directory "
+                             "(default: the current directory)")
     args = parser.parse_args(argv)
+    if args.directory is not None and not os.path.isdir(args.directory):
+        print(f"error: directory {args.directory!r} does not exist", file=sys.stderr)
+        return 1
+    previous_cwd = os.getcwd()
     try:
         initial = parse_input(args.input)
-        result = Workflow.load(args.workflow).run(initial, on_event=log_event)
+        workflow = Workflow.load(args.workflow)  # the workflow path is relative to the caller's cwd
+        if args.directory is not None:
+            os.chdir(args.directory)
+        result = workflow.run(initial, on_event=log_event)
     except (WorkflowError, StepError, ValueError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1
+    finally:
+        os.chdir(previous_cwd)
     print(json.dumps(result, indent=2, ensure_ascii=False))
     return 0
 
