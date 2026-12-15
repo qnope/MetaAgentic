@@ -3,6 +3,7 @@ import unittest
 from metaagentic.agent import Agent
 from metaagentic.steps import (AgenticStep, FinalStep, HumanStep, InitialStep, NaturalStep,
                                StepError)
+from metaagentic.steps.human import ANSWER_HELP
 from metaagentic.steps.template import references, rename, render
 from metaagentic.workflow import Workflow, WorkflowError
 from tests.test_steps import Echo
@@ -45,7 +46,7 @@ class TemplateTest(unittest.TestCase):
         asked = []
         step = HumanStep("h", "Approve {{previous.plan}}?", ask=lambda m: asked.append(m) or "y")
         step.run({"plan": "p"})
-        self.assertEqual(asked, ["Approve p?\n> "])
+        self.assertEqual(asked, ["Approve p?\n" + ANSWER_HELP + "\n> "])
 
 
 def loop_workflow(client):
@@ -101,7 +102,7 @@ class HistoryTest(unittest.TestCase):
         client = Echo()
         wf, asked = interview_workflow(["1. a?\n2. b?", "3. c?"], ["A, B", "C"], client)
         self.assertEqual(wf.run({"request": "r"}), {"output": "answer"})
-        self.assertEqual(asked, ["1. a?\n2. b?\n> ", "3. c?\n> "])
+        self.assertEqual(asked, ["1. a?\n2. b?\n" + ANSWER_HELP + "\n> ", "3. c?\n> "])
         pairs = [{"prompt": "1. a?\n2. b?", "output": "A, B"}, {"prompt": "3. c?", "output": "C"}]
         self.assertEqual(client.prompts,
                          [render("{{x}}", {"x": pairs})[0] + "|1. a?\n2. b?"])
@@ -126,7 +127,7 @@ class HistoryTest(unittest.TestCase):
         answer = wf.steps["answer"]
         answer.prompt, answer.questions = "", "ask.questions"
         wf.run({})
-        self.assertEqual(asked, ["(1/2) a?\n> ", "(2/2) b?\n> ", "(1/1) c?\n> "])
+        self.assertEqual(asked, ["(1/2) a?\n" + ANSWER_HELP + "\n> ", "(2/2) b?\n> ", "(1/1) c?\n> "])
         wf.rename_step("ask", "asker")
         self.assertEqual(answer.questions, "asker.questions")
 

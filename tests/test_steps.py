@@ -11,6 +11,7 @@ from metaagentic.clients import Client
 from metaagentic.steps import (AgenticStep, FinalStep, HumanStep, InitialStep,
                                NaturalStep, ScriptStep, Step, StepError,
                                available_steps, create_step, register_step)
+from metaagentic.steps.human import ANSWER_HELP
 from metaagentic.steps.script import CONTEXT_ENV
 from metaagentic.workflow import Workflow
 
@@ -129,14 +130,14 @@ class StepsTest(unittest.TestCase):
         step = HumanStep("h", "Approve?", ask=lambda m: asked.append(m) or "yes")
         self.assertEqual(step.run({"plan": "p"}),
                          {"prompt": 'Approve?\n\n{\n  "plan": "p"\n}', "output": "yes"})
-        self.assertEqual(asked, ['Approve?\n\n{\n  "plan": "p"\n}\n> '])
+        self.assertEqual(asked, ['Approve?\n\n{\n  "plan": "p"\n}\n' + ANSWER_HELP + '\n> '])
 
     def test_human_questions_one_by_one(self):
         asked, replies = [], iter(["A1", "A2"])
         step = HumanStep("h", "Intro", questions="previous.qs",
                          ask=lambda m: asked.append(m) or next(replies))
         out = step.run({"qs": ["Q1?", "Q2?"]})
-        self.assertEqual(asked, ["Intro\n\n(1/2) Q1?\n> ", "(2/2) Q2?\n> "])
+        self.assertEqual(asked, ["Intro\n\n(1/2) Q1?\n" + ANSWER_HELP + "\n> ", "(2/2) Q2?\n> "])
         self.assertEqual(out, {"prompt": "Intro", "output": "Q1?\nA1\n\nQ2?\nA2",
                                "answers": [{"question": "Q1?", "answer": "A1"},
                                            {"question": "Q2?", "answer": "A2"}]})
@@ -149,6 +150,38 @@ class StepsTest(unittest.TestCase):
             HumanStep("h", questions="previous.n").run({"n": 3})
         with self.assertRaises(StepError):
             HumanStep("h", questions="import os")
+
+    def test_human_multiline_answer(self):
+        replies = iter(['"""', "line 1", "", "line 3", '"""'])
+        asked = []
+        step = HumanStep("h", "Spec?", ask=lambda m: asked.append(m) or next(replies))
+        self.assertEqual(step.run({})["output"], "line 1\n\nline 3")
+        self.assertEqual(asked[1:], ["... "] * 4)
+
+    def test_human_multiline_answer_ends_at_eof(self):
+        replies = iter(['"""', "a", "b"])
+
+        def ask(_):
+            try:
+                return next(replies)
+            except StopIteration:
+                raise EOFError from None
+        self.assertEqual(HumanStep("h", "Spec?", ask=ask).run({})["output"], "a\nb")
+
+    def test_human_answer_from_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "spec.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("# Spec\n\nContenu complet é\n")
+            replies = iter([f"@{path}"])
+            step = HumanStep("h", "Spec?", ask=lambda m: next(replies))
+            self.assertEqual(step.run({})["output"], "# Spec\n\nContenu complet é\n")
+            asked, replies = [], iter(["@" + os.path.join(tmp, "missing"), f"@ {path}"])
+            step = HumanStep("h", "Spec?", ask=lambda m: asked.append(m) or next(replies))
+            self.assertEqual(step.run({})["output"], "# Spec\n\nContenu complet é\n")
+            self.assertTrue(asked[1].startswith("cannot read"))
+        literal = HumanStep("h", "Who?", ask=lambda m: "@@alice")
+        self.assertEqual(literal.run({})["output"], "@alice")
 
     def test_natural_callable_and_reference(self):
         self.assertEqual(NaturalStep("n", upper).run({"k": "a"}), {"k": "A"})
