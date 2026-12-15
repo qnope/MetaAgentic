@@ -448,9 +448,16 @@ const matchRefs = (refs, word) => {
   return [...head, ...rest];
 };
 
+// How a field using references is read: a template is text where `{{ref}}` is replaced, an
+// expression is evaluated as a whole (references without braces, gives a value, not text).
+const REF_MODES = {
+  template: { badge: "texte {{ }}", title: "Texte : seules les variables entre {{ }} sont remplacées, le reste est gardé tel quel." },
+  expr: { badge: "ƒx expression", title: "Expression évaluée : tout le champ est calculé (références sans {{ }}, comparaisons, and/or/not, len())." },
+};
+
 // Text field; with `refs` ([{ref, info}]) it suggests references to step outputs
 // (`{{` in a prompt, any identifier in a condition, Ctrl+Space to force).
-function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "template" }) {
+function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "template", hint = true }) {
   const asText = kind === "json" ? JSON.stringify(value ?? null, null, 2) : value ?? "";
   const [v, setV] = useState(asText);
   const [menu, setMenu] = useState(null);
@@ -494,14 +501,17 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
   const onInput = (e) => { setV(e.target.value); suggest(e.target.value, e.target.selectionStart); };
   const common = { ref: el, value: v, onInput, onBlur: commit, onKeyDown: onKey,
     onClick: (e) => menu && suggest(v, e.target.selectionStart) };
-  return html`<div class="field"><label>${label}</label>
+  const mode = refs ? REF_MODES[refMode] : null;
+  return html`<div class=${"field" + (mode ? " " + refMode : "")}><label>${label}
+      ${mode && html` <span class=${"mode " + refMode} title=${mode.title}>${mode.badge}</span>`}</label>
     ${kind ? html`<textarea rows=${kind === "json" ? 4 : 5} ...${common} />`
       : html`<input placeholder=${placeholder || ""} ...${common} />`}
     ${menu && html`<div class="refmenu">${menu.items.map((r, i) => html`
       <div key=${r.ref} class=${"refitem" + (i === menu.i ? " on" : "")}
         onMouseDown=${(e) => { e.preventDefault(); pick(r); }} onMouseEnter=${() => setMenu({ ...menu, i })}>
         <span>${r.ref}</span><span class="info">${r.info}</span></div>`)}</div>`}
-    ${refs?.length && refMode === "template" ? html`<div class="hint">Tape <code>{{</code> pour insérer une variable (Ctrl+Espace).</div>` : null}
+    ${refs && hint && refMode === "template" ? html`<div class="hint">Texte : les variables s'écrivent <code>{{plan}}</code> (tape <code>{{</code> ou Ctrl+Espace).</div>` : null}
+    ${refs && hint && refMode === "expr" ? html`<div class="hint">Expression évaluée : variables sans <code>{{ }}</code>, ex. <code>review.score >= 7 and not review.blockers</code> (Ctrl+Espace).</div>` : null}
   </div>`;
 }
 
@@ -717,8 +727,8 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
           onChange=${(e) => run({ op: "retarget_transition", step: step.id, label, target: e.target.value })}>
           ${ids.filter((i) => i !== wf.steps.find((s) => s.kind === "initial")?.id).map((i) => html`<option key=${i}>${i}</option>`)}</select>
         <button onClick=${() => run({ op: "remove_transition", step: step.id, label })}>×</button>
-        <div class="trcond"><${Field} key=${"cond" + step.id + label} label="" value=${(step.conditions || {})[label] || ""}
-          placeholder="condition, ex. ${step.id}.score >= 7" refs=${refs.condition} refMode="expr"
+        <div class="trcond"><${Field} key=${"cond" + step.id + label} label="condition" value=${(step.conditions || {})[label] || ""}
+          placeholder="condition, ex. ${step.id}.score >= 7" refs=${refs.condition} refMode="expr" hint=${false}
           onCommit=${(v) => run({ op: "set_condition", step: step.id, label, condition: v })} /></div></div>`)}
       <form class="trrow" onSubmit=${(e) => { e.preventDefault(); const t = ids.find((i) => i !== step.id && wf.steps.find((s) => s.id === i).kind !== "initial") || step.id;
         if (newLabel.trim()) run({ op: "add_transition", step: step.id, label: newLabel.trim(), target: t }).then(() => setNewLabel("")); }}>
