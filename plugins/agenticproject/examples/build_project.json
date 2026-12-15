@@ -1,0 +1,75 @@
+{
+  "name": "build_project",
+  "max_steps": 200,
+  "steps": [
+    {"kind": "initial", "id": "start", "transitions": ["next"]},
+    {
+      "kind": "project", "id": "state", "project": "{{input.project}}", "action": "status",
+      "transitions": ["resume", "new"],
+      "conditions": {"resume": "state.spec_state == 'Approved'"}
+    },
+    {
+      "kind": "agentic", "id": "write_spec", "client": "claude", "transitions": ["next"],
+      "system_prompt": "You write concise, precise software specifications in Markdown.",
+      "prompt": "Write the specification of this project: {{input.request}}\n\nPrevious draft and the user's remarks on it, if any:\n{{history.review}}\n\nAnswer with the specification only."
+    },
+    {
+      "kind": "human", "id": "review", "transitions": ["approved", "changes"],
+      "conditions": {"approved": "review.output in ['ok', 'yes', 'y', 'oui', 'o']"},
+      "prompt": "{{write_spec}}\n\nApprove this specification? Answer ok, or write your remarks:"
+    },
+    {"kind": "project", "id": "save_spec", "project": "{{input.project}}", "action": "create_spec",
+     "content": "{{write_spec}}", "transitions": ["next"]},
+    {"kind": "project", "id": "approve", "project": "{{input.project}}", "action": "approve_spec",
+     "transitions": ["next"]},
+    {
+      "kind": "agentic", "id": "plan", "client": "claude", "transitions": ["next"],
+      "system_prompt": "You split a software specification into small tasks, each one doable by an AI coding agent in a single session.",
+      "prompt": "Split this specification into tasks:\n\n{{approve}}\n\nEach task has a short name, a self-contained Markdown content (what to do, how to check it is done) and depends_on: the 0-based positions, in your list, of the tasks it needs to be done first.",
+      "json_schema": {
+        "type": "object",
+        "required": ["tasks"],
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["name", "content", "depends_on"],
+              "properties": {
+                "name": {"type": "string"},
+                "content": {"type": "string"},
+                "depends_on": {"type": "array", "items": {"type": "integer"}}
+              }
+            }
+          }
+        }
+      }
+    },
+    {"kind": "project", "id": "add_tasks", "project": "{{input.project}}", "action": "create_tasks",
+     "tasks": "plan.tasks", "transitions": ["next"]},
+    {"kind": "project", "id": "pick", "project": "{{input.project}}", "action": "next_task",
+     "transitions": ["task", "done"]},
+    {
+      "kind": "agentic", "id": "implement", "client": "claude", "transitions": ["next"],
+      "client_options": {"flags": ["auto-edit"]},
+      "system_prompt": "You are a software engineer implementing one task of a project in the current directory.",
+      "prompt": "Project specification:\n\n{{state.specification}}\n\nYour task ({{pick.name}}):\n\n{{pick.content}}\n\nImplement it, check it works, then summarize what you did."
+    },
+    {"kind": "project", "id": "finish", "project": "{{input.project}}", "action": "mark_done",
+     "task": "pick", "transitions": ["next"]},
+    {"kind": "final", "id": "end"}
+  ],
+  "transitions": {
+    "start": {"next": "state"},
+    "state": {"resume": "pick", "new": "write_spec"},
+    "write_spec": {"next": "review"},
+    "review": {"approved": "save_spec", "changes": "write_spec"},
+    "save_spec": {"next": "approve"},
+    "approve": {"next": "plan"},
+    "plan": {"next": "add_tasks"},
+    "add_tasks": {"next": "state"},
+    "pick": {"task": "implement", "done": "end"},
+    "implement": {"next": "finish"},
+    "finish": {"next": "pick"}
+  }
+}

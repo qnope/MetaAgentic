@@ -23,3 +23,7 @@ jobs:
           cache-dependency-path: pyproject.toml
       - run: python -m pip install -e ".[mcp]"
       - run: python -m unittest discover -s tests -t . -v
+      - name: AgenticProject plugin
+        run: |
+          python -m pip install -e plugins/agenticproject
+          python -m unittest discover -s plugins/agenticproject/tests -t plugins/agenticproject -v
