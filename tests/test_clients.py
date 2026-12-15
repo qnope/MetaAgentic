@@ -1,10 +1,9 @@
 import json
 import subprocess
 import unittest
-from unittest import mock
 from pathlib import Path
 
-from metaagentic.clients import (ClaudeClient, Client, ClientError, CursorClient,
+from metaagentic.clients import (ClaudeClient, Client, ClientError, CursorClient, GrokClient,
                                  available_clients, create_client, register_client)
 
 
@@ -76,27 +75,15 @@ class CursorClientTest(unittest.TestCase):
     def test_system_prompt_prepended(self):
         r = FakeRunner()
         CursorClient(runner=r).run("hi", "sys")
-        self.assertEqual(r.calls[0][0], ["agent", "-p"])
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p"])
         self.assertEqual(r.calls[0][1], "sys\n\nhi")
-
-
-    def test_executable_falls_back_to_cursor_agent(self):
-        found = lambda names: (lambda cmd: f"/bin/{cmd}" if cmd in names else None)
-        with mock.patch("metaagentic.clients.cursor.shutil.which", found({"cursor-agent"})):
-            self.assertEqual(CursorClient().executable, "cursor-agent")
-        with mock.patch("metaagentic.clients.cursor.shutil.which", found({"agent", "cursor-agent"})):
-            self.assertEqual(CursorClient().executable, "agent")
-        with mock.patch("metaagentic.clients.cursor.shutil.which", found(set())):
-            self.assertEqual(CursorClient().executable, "agent")
-        with mock.patch("metaagentic.clients.cursor.shutil.which", found({"cursor-agent"})):
-            self.assertEqual(CursorClient(executable="mine").executable, "mine")
 
 
 class CursorEffortTest(unittest.TestCase):
     def test_effort_in_model_name(self):
         r = FakeRunner()
         CursorClient(model="gpt-5", effort="high", runner=r).run("hi")
-        self.assertEqual(r.calls[0][0], ["agent", "-p", "--model", "gpt-5[high]"])
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--model", "gpt-5[high]"])
 
     def test_per_call_override(self):
         r = FakeRunner()
@@ -108,10 +95,75 @@ class CursorEffortTest(unittest.TestCase):
             CursorClient(effort="high", runner=FakeRunner()).run("hi")
 
 
+class GrokClientTest(unittest.TestCase):
+    def runner(self, seen, stdout="ok"):
+        def run(argv, input=None, timeout=None):
+            argv = list(argv)
+            seen["argv"], seen["input"] = argv, input
+            seen["prompt"] = Path(argv[argv.index("--prompt-file") + 1]).read_text(encoding="utf-8")
+            if "--cwd" in argv:
+                ws = Path(argv[argv.index("--cwd") + 1])
+                seen["config"] = (ws / ".grok" / "config.toml").read_text(encoding="utf-8")
+            seen["tmp"] = Path(argv[argv.index("--prompt-file") + 1]).parent
+            return subprocess.CompletedProcess(argv, 0, stdout, "")
+        return run
+
+    def test_command(self):
+        seen = {}
+        out = GrokClient(model="grok-build", effort="high", runner=self.runner(seen)).run("hi", "sys")
+        self.assertEqual(out, "ok")
+        argv = seen["argv"]
+        self.assertEqual(argv[0], "grok")
+        self.assertEqual(argv[argv.index("--model") + 1], "grok-build")
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
+        self.assertEqual(argv[argv.index("--rules") + 1], "sys")
+        self.assertEqual(argv[argv.index("--output-format") + 1], "plain")
+        self.assertEqual(seen["prompt"], "hi")
+        self.assertIsNone(seen["input"])
+        self.assertNotIn("--cwd", argv)
+        self.assertFalse(seen["tmp"].exists())  # removed after the call
+
+    def test_schema_appended_to_prompt(self):
+        seen = {}
+        GrokClient(runner=self.runner(seen, '{"a": 1}')).run(
+            "hi", json_schema={"type": "object"})
+        self.assertIn('"type": "object"', seen["prompt"])
+
+    def test_invalid_effort(self):
+        with self.assertRaisesRegex(ValueError, "invalid effort"):
+            GrokClient(effort="huge")
+
+    def test_auto_edit(self):
+        seen = {}
+        GrokClient(flags=["auto-edit"], runner=self.runner(seen)).run("hi")
+        self.assertEqual(seen["argv"][-4:], ["--allow", "Edit", "--allow", "Write"])
+
+    def test_mcp_servers_through_a_temporary_workspace(self):
+        seen = {}
+        servers = {"tools": {"command": "py", "args": ["-m", "srv"], "env": {"K": "v\"q"}},
+                   "web": {"type": "http", "url": "http://127.0.0.1:9/mcp"}}
+        GrokClient(mcp_servers=servers, runner=self.runner(seen)).run("hi")
+        self.assertIn("MCPTool", seen["argv"])
+        try:
+            import tomllib
+        except ImportError:  # Python 3.10
+            return
+        self.assertEqual(tomllib.loads(seen["config"]), {"mcp_servers": {
+            "tools": {"command": "py", "args": ["-m", "srv"], "env": {"K": 'v"q'}},
+            "web": {"url": "http://127.0.0.1:9/mcp"}}})
+
+    def test_list_models(self):
+        out = "grok-build - Grok Build (default)\ngrok-4\n"
+        r = lambda argv, input=None, timeout=None: subprocess.CompletedProcess(argv, 0, out, "")
+        self.assertEqual(GrokClient(runner=r).list_models(), ["grok-build", "grok-4"])
+        self.assertEqual(GrokClient(executable="/nonexistent/grok").list_models(), [])
+
+
 class RegistryTest(unittest.TestCase):
     def test_builtins(self):
         self.assertIn("claude", available_clients())
         self.assertIsInstance(create_client("cursor"), CursorClient)
+        self.assertIsInstance(create_client("grok"), GrokClient)
 
     def test_unknown(self):
         with self.assertRaisesRegex(ValueError, "unknown client"):
@@ -146,7 +198,7 @@ class FlagsTest(unittest.TestCase):
     def test_cursor_auto_edit(self):
         r = FakeRunner()
         CursorClient(flags=["auto-edit"], runner=r).run("hi")
-        self.assertEqual(r.calls[0][0], ["agent", "-p", "--force"])
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--force"])
 
     def test_unknown_flag(self):
         for cls in (ClaudeClient, CursorClient):
@@ -185,5 +237,5 @@ class McpServersTest(unittest.TestCase):
         out = "\x1b[1mAvailable models\x1b[0m\n\nauto - Auto\ngpt-5 - GPT-5 (default)\nsonnet-4.5\n"
         r = lambda argv, input=None, timeout=None: subprocess.CompletedProcess(argv, 0, out, "")
         self.assertEqual(CursorClient(runner=r).list_models(), ["auto", "gpt-5", "sonnet-4.5"])
-        missing = CursorClient(executable="/nonexistent/agent")
+        missing = CursorClient(executable="/nonexistent/cursor-agent")
         self.assertEqual(missing.list_models(), [])

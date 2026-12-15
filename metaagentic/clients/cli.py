@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from abc import abstractmethod
 from typing import Callable, Sequence
@@ -10,6 +11,20 @@ from .base import Client, ClientError
 
 # (argv, stdin_text, timeout) -> CompletedProcess
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_MODEL_ID = re.compile(r"^[a-z0-9][\w.:/\[\]-]*$")
+
+
+def parse_model_list(text: str) -> list[str]:
+    """Model ids of a CLI's model listing: the first word of each line that looks like one."""
+    models = []
+    for line in _ANSI.sub("", text).splitlines():
+        token = line.strip().lstrip("-*• ").split(" ", 1)[0].rstrip(":,")
+        if _MODEL_ID.match(token) and token not in models:
+            models.append(token)
+    return models
 
 
 def _default_runner(argv, input=None, timeout=None):
@@ -69,6 +84,14 @@ class CliClient(Client):
     def mcp_args(self) -> list[str]:
         """Args giving `mcp_servers` to the harness (and allowing their tools)."""
         return []
+
+    def run_list_models(self, *args: str) -> list[str]:
+        """Models printed by `<executable> *args` (empty if the CLI is missing or fails)."""
+        try:
+            proc = self._runner([self.executable, *args], input=None, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            return []
+        return parse_model_list(proc.stdout) if proc.returncode == 0 else []
 
     def flag_args(self) -> list[str]:
         return [a for f in self.flags for a in self.FLAGS[f]]

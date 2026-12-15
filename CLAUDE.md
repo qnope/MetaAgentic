@@ -9,11 +9,11 @@ The core idea: successively call `claude -p` (or an equivalent harness), feeding
 
 ## Status
 
-Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and `CursorClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. `Workflow` (validation, execution) with transition labels declared by steps and wired by the workflow. Workflow save/load (`Workflow.save`/`load`, `Step.to_dict`) and `execute_workflow.py`. References to step outputs (`{{plan}}`, `steps/template.py`) and transition conditions (`steps/condition.py`). The designer web UI (`metaagentic/ui/`, first version), with autocompletion of references in prompts and conditions. `WorkflowStep` and `BoxStep` (`steps/box.py`). Step history (`{{history.answer}}`) and the question/answer example `examples/interview.json`. The ai_tools MCP server, used by the designer chat.
+Early stage. Implemented so far: the `Client` interface with `ClaudeClient`, `CursorClient` and `GrokClient`, the client registry, `Agent`, and the steps (`Initial`, `Final`, `Agentic`, `Script`, `Human`, `Natural`) with their registry. `Workflow` (validation, execution) with transition labels declared by steps and wired by the workflow. Workflow save/load (`Workflow.save`/`load`, `Step.to_dict`) and `execute_workflow.py`. References to step outputs (`{{plan}}`, `steps/template.py`) and transition conditions (`steps/condition.py`). The designer web UI (`metaagentic/ui/`, first version), with autocompletion of references in prompts and conditions. `WorkflowStep` and `BoxStep` (`steps/box.py`). Step history (`{{history.answer}}`) and the question/answer example `examples/interview.json`. The ai_tools MCP server, used by the designer chat.
 
 ### Layout
 
-- `metaagentic/clients/`: `Client` (base, retry/validation loop in `run`), `CliClient` (CLI harnesses), `ClaudeClient`, `CursorClient`, `registry.py` (plugin extension point).
+- `metaagentic/clients/`: `Client` (base, retry/validation loop in `run`), `CliClient` (CLI harnesses), `ClaudeClient`, `CursorClient`, `GrokClient`, `registry.py` (plugin extension point).
 - `metaagentic/agent.py`: `Agent` (name, system prompt, client, optional model, effort, json_schema).
 - `metaagentic/schema.py`: `extract_json` and `validate` (built on `jsonschema`).
 - `metaagentic/ai_tools/`: scripts to edit workflows (add/update/remove steps and transitions), the same operations as functions (`tools.py`, `WorkflowTools`) and an MCP server exposing them (`mcp_server.py`: `python -m metaagentic.ai_tools.mcp_server [--workflow FILE | --directory DIR] [--http PORT]`, stdio by default or streamable HTTP at `/mcp`, built on the `mcp` SDK, optional extra `[mcp]`; with `--workflow` every tool edits only that file, with `--directory` tools take a workflow name; `start_http` runs it in a background thread).
@@ -28,16 +28,16 @@ Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and 
 
 - Implementations provide `complete(...)`, a single harness call. `Client.run(...)` wraps it: it validates the output (`json_schema` and/or a `validator` function returning a list of errors) and retries, feeding errors back, up to `max_attempts`.
 - `model` and `effort` can be set on the client (defaults) and overridden per call (e.g. by an `Agent`).
-- Flags (client option, e.g. `"client_options": {"flags": ["auto-edit"]}`): harness-independent names mapped by each client (`FLAGS`) to its own args; unknown flags are rejected. Without `auto-edit`, `-p` refuses every write. `auto-edit`: Claude -> `--permission-mode acceptEdits`; Cursor -> `--force` (also allows shell).
+- Flags (client option, e.g. `"client_options": {"flags": ["auto-edit"]}`): harness-independent names mapped by each client (`FLAGS`) to its own args; unknown flags are rejected. Without `auto-edit`, `-p` refuses every write. `auto-edit`: Claude -> `--permission-mode acceptEdits`; Cursor -> `--force` (also allows shell); Grok -> `--allow Edit --allow Write`.
 - MCP servers (client option `mcp_servers`: `{name: {"command", "args", "env"}}` or `{name: {"type": "http", "url"}}`): Claude -> `--mcp-config` + `--allowedTools mcp__<name>` (pre-approved, `-p` cannot ask); Cursor -> its CLI has no option taking an MCP config and only reads `.cursor/mcp.json` from its workspace, so each call runs in a temporary workspace holding that file (`--workspace <tmp> --trust --approve-mcps`; remote servers keep only `url`): the agent then works on that empty folder, not on the cwd; clients with `supports_mcp = False` reject the option.
-- Designer metadata (class attributes): `models` (suggested names), `effort_levels` (empty = no effort), `effort_requires_model`; `list_models()` returns the models the harness offers (Cursor: `agent --list-models`, empty if missing).
-- Harness specifics: the Cursor CLI runs as `agent` (falls back to its former name `cursor-agent` when `agent` is not on PATH). Claude uses `--effort` and the native `--json-schema` (schema not added to the prompt); Cursor encodes effort as `--model model[effort]` and gets the schema appended to the prompt.
+- Designer metadata (class attributes): `models` (suggested names), `effort_levels` (empty = no effort), `effort_requires_model`; `list_models()` returns the models the harness offers (Cursor: `cursor-agent --list-models`, Grok: `grok models`, empty if missing).
+- Harness specifics: Claude uses `--effort` and the native `--json-schema` (schema not added to the prompt); Cursor (`cursor-agent`) encodes effort as `--model model[effort]` and gets the schema appended to the prompt. Grok (`grok`, Grok Build CLI) gets the prompt through a temporary `--prompt-file` (headless mode does not read stdin), the system prompt through `--rules`, `--effort` (`none`...`max`) and the schema appended to the prompt; `auto-edit` -> `--allow Edit --allow Write`; MCP servers go into `.grok/config.toml` of a temporary workspace (`--cwd <tmp>`, tools allowed by `--allow MCPTool`), with the same caveat as Cursor.
 
 ## Core concepts
 
 ### Client
 
-A wrapper around a harness (claude, cursor, ...). A Client takes a prompt and a system prompt, runs the harness, and returns its answer. New harnesses are added by implementing this interface, not by changing steps.
+A wrapper around a harness (claude, cursor, grok, ...). A Client takes a prompt and a system prompt, runs the harness, and returns its answer. New harnesses are added by implementing this interface, not by changing steps.
 
 ### Step
 
