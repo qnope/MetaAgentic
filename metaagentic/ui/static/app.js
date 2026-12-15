@@ -37,13 +37,6 @@ const DEFAULTS = {
   workflow: () => ({ path: "" }),
   box: () => ({ workflow: { steps: [{ kind: "initial", id: "start", transitions: ["next"] }, { kind: "final", id: "end" }], transitions: { start: { next: "end" } } } }),
 };
-// Plugin kinds describe their fields themselves (`step_ui` of /api/meta).
-const addStepUi = (stepUi) => {
-  for (const [kind, ui] of Object.entries(stepUi || {})) {
-    if (!(kind in FIELDS)) FIELDS[kind] = ui.fields;
-    if (!(kind in DEFAULTS)) DEFAULTS[kind] = () => structuredClone(ui.defaults);
-  }
-};
 const defaults = (kind) => (DEFAULTS[kind] ? DEFAULTS[kind]() : {});
 
 function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
@@ -724,7 +717,7 @@ function App() {
     setPositions((old) => fillMissing(s.workflow, { ...s.positions, ...old }));
   }, []);
   const refresh = () => api("GET", "/workflows").then((r) => setNames(r.workflows));
-  useEffect(() => { refresh(); api("GET", "/meta").then((m) => { addStepUi(m.step_ui); setKinds(m.steps); setChatClients(m.chat_clients || []); }); }, []);
+  useEffect(() => { refresh(); api("GET", "/meta").then((m) => { setKinds(m.steps); setChatClients(m.chat_clients || []); }); }, []);
 
   const select = async (n) => {
     setError(""); setSelected(null); setEdgeSel(null); setPositions({});

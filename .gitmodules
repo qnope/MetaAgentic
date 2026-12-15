@@ -1,0 +1,3 @@
+[submodule "vendor/AgenticProject"]
+	path = vendor/AgenticProject
+	url = https://github.com/qnope/AgenticProject
