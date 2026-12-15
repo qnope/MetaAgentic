@@ -1,9 +1,12 @@
+import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from metaagentic.clients import Client
-from metaagentic.ui.chat import chat
+from metaagentic.agent import Agent
+from metaagentic.clients import Client, create_client
+from metaagentic.ui.chat import chat, chat_agent
 from metaagentic.ui.scxml import to_scxml
 from metaagentic.ui.server import App, Store
 from metaagentic.workflow import Workflow
@@ -84,7 +87,7 @@ class UiTest(unittest.TestCase):
         path = Path(self.tmp.name) / "w.json"
         seen = {}
 
-        def factory(name, mcp_servers, model=None, effort=None):
+        def factory(name, mcp_servers):
             seen.update(mcp_servers)
             return FakeClient(["  ok  "])
         try:
@@ -105,7 +108,7 @@ class UiTest(unittest.TestCase):
                 prompts.append(system_prompt)
                 return super().complete(prompt, system_prompt)
 
-        def factory(name, mcp_servers, model=None, effort=None):
+        def factory(name, mcp_servers):
             seen.update(mcp_servers)
             return Recorder(["ok"])
         url = "http://127.0.0.1:9/mcp"
@@ -118,9 +121,14 @@ class UiTest(unittest.TestCase):
         self.call("POST", "/api/workflows", {"name": "w"})
         seen = {}
 
-        def factory(name, mcp_servers, model=None, effort=None):
-            seen.update(name=name, model=model, effort=effort)
-            return FakeClient(["ok"])
+        class Recorder(FakeClient):
+            def complete(self, prompt, system_prompt=None, model=None, effort=None, *args):
+                seen.update(model=model, effort=effort)
+                return super().complete(prompt, system_prompt)
+
+        def factory(name, mcp_servers):
+            seen.update(name=name)
+            return Recorder(["ok"])
         self.app.chat_fn = lambda *a, **kw: chat(*a, client_factory=factory, **kw)
         self.app.mcp_url = "http://127.0.0.1:9/mcp"
         status, _ = self.call("POST", "/api/workflows/w/chat", {
@@ -129,6 +137,28 @@ class UiTest(unittest.TestCase):
         self.assertEqual(seen, {"name": "cursor", "model": "gpt-5", "effort": "high"})
         self.call("POST", "/api/workflows/w/chat", {"message": "hi", "model": "", "effort": ""})
         self.assertEqual(seen, {"name": "claude", "model": None, "effort": None})
+
+    def test_chat_runs_an_agent_on_the_real_client(self):
+        self.call("POST", "/api/workflows", {"name": "w"})
+        calls = []
+
+        def runner(argv, input=None, timeout=None):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "ok", "")
+        agent = chat_agent("sys", "claude", "opus", "high",
+                           client_options={"runner": runner})
+        self.assertIsInstance(agent, Agent)
+        url = "http://127.0.0.1:9/mcp"
+        reply = chat(Path(self.tmp.name) / "w.json", [], "go", mcp_url=url, model="opus",
+                     effort="high",
+                     client_factory=lambda name, **o: create_client(name, runner=runner, **o))
+        self.assertEqual(reply, "ok")
+        argv = calls[0]
+        self.assertEqual(argv[argv.index("--model") + 1], "opus")
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
+        self.assertEqual(json.loads(argv[argv.index("--mcp-config") + 1]),
+                         {"mcpServers": {"metaagentic": {"type": "http", "url": url}}})
+        self.assertIn("mcp__metaagentic", argv)
 
     def test_meta_lists_chat_clients(self):
         status, meta = self.call("GET", "/api/meta")

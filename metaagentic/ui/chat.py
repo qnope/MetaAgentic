@@ -4,12 +4,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
+from ..agent import Agent
 from ..ai_tools.mcp_server import SERVER_NAME, command
 from ..clients import Client, create_client
 from ..steps import available_steps
 from ..workflow import Workflow
 
-#: Builds the chat client: `factory(name, mcp_servers=..., model=..., effort=...)`.
+#: Builds the chat agent's client: `factory(name, **client_options)`, the same options as an
+#: agentic step's `client_options` (the chat passes `mcp_servers`).
 ClientFactory = Callable[..., Client]
 default_client: ClientFactory = create_client
 
@@ -48,6 +50,15 @@ def _format_history(history: list[dict], message: str) -> str:
     return "\n\n".join(lines + [f"User: {message}"])
 
 
+def chat_agent(system_prompt: str, client: str = "claude", model: str | None = None,
+               effort: str | None = None, client_options: dict | None = None,
+               client_factory: ClientFactory = default_client) -> Agent:
+    """The chat's Agent: built like an agentic step's (client by name + `client_options`,
+    model and effort on the agent)."""
+    return Agent("designer-chat", system_prompt, client_factory(client, **(client_options or {})),
+                 model=model or None, effort=effort or None)
+
+
 def chat(path: str | Path, history: list[dict], message: str,
          client_factory: ClientFactory = default_client, mcp_url: str | None = None,
          client: str = "claude", model: str | None = None, effort: str | None = None) -> str:
@@ -67,6 +78,7 @@ def chat(path: str | Path, history: list[dict], message: str,
         server, target = command(path), "The tools edit the current workflow (omit `workflow`)."
     system = SYSTEM_PROMPT.format(kinds=", ".join(available_steps()), target=target,
                                   workflow=Workflow.load(path).to_json())
-    harness = client_factory(client, mcp_servers={SERVER_NAME: server},
-                             model=model or None, effort=effort or None)
-    return harness.run(_format_history(history, message), system).strip()
+    agent = chat_agent(system, client, model, effort,
+                       client_options={"mcp_servers": {SERVER_NAME: server}},
+                       client_factory=client_factory)
+    return agent.run(_format_history(history, message)).strip()
