@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 
 from .cli import CliClient
+from .tool_calls import parse_cursor_stream
 
 
 class CursorClient(CliClient):
@@ -26,6 +27,8 @@ class CursorClient(CliClient):
     supports_mcp = True
     effort_levels = ("low", "medium", "high")
     effort_requires_model = True
+    # Tool calls are `tool_call` events (MCP ones `mcpToolCall`).
+    trace_args = ["--output-format", "stream-json"]
     _workspace: str | None = None
 
     def build_command(self, system_prompt, model, effort, json_schema=None):
@@ -37,6 +40,9 @@ class CursorClient(CliClient):
         if model:
             argv += ["--model", model]
         return argv + self.mcp_args() + self.flag_args() + self.extra_args
+
+    def parse_trace(self, stdout):
+        return parse_cursor_stream(stdout, self.mcp_servers)
 
     def build_input(self, prompt, system_prompt):
         return f"{system_prompt}\n\n{prompt}" if system_prompt else prompt

@@ -18,6 +18,8 @@ class ClaudeClient(CliClient):
     models = ("fable", "opus", "sonnet", "haiku")  # aliases of the latest models
     effort_levels = EFFORT_LEVELS
     FLAGS = {"auto-edit": ["--permission-mode", "acceptEdits"]}
+    # Tool calls are `tool_use` blocks (MCP ones named `mcp__<server>__<tool>`).
+    trace_args = ["--output-format", "stream-json", "--verbose"]
 
     def validate_effort(self, effort):
         if effort is not None and effort not in EFFORT_LEVELS:

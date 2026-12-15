@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import argparse
 import functools
+import json
 import sys
 from pathlib import Path
+from typing import Callable
 
 from ..steps import StepError
 from ..workflow import WorkflowError
@@ -27,7 +29,15 @@ file only if the workflow stays valid; otherwise it returns the error and nothin
 Call get_workflow to see the current state."""
 
 
-def build_server(workflow: str | Path | None = None, directory: str | Path | None = None):
+def _summary(kwargs: dict, width: int = 120) -> str:
+    text = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False, default=str)}"
+                     for k, v in kwargs.items() if v is not None)
+    return text if len(text) <= width else text[:width - 1] + "…"
+
+
+def build_server(workflow: str | Path | None = None, directory: str | Path | None = None,
+                 log: Callable[[str], None] | None = None):
+    """`log`, if given, receives one line per tool call (name, arguments, outcome)."""
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
 
@@ -35,10 +45,18 @@ def build_server(workflow: str | Path | None = None, directory: str | Path | Non
         """Invalid edits come back to the agent as the error message (not a bare failure)."""
         @functools.wraps(fn)
         def call(*args, **kwargs):
+            outcome = "ok"
             try:
                 return fn(*args, **kwargs)
             except (WorkflowError, StepError, ValueError, KeyError, TypeError, OSError) as e:
+                outcome = f"error: {e}"
                 raise ToolError(f"error: {e}") from e
+            except Exception as e:
+                outcome = f"error: {e!r}"
+                raise
+            finally:
+                if log:
+                    log(f"[mcp {SERVER_NAME}] {fn.__name__}({_summary(kwargs)}) -> {outcome}")
         return call
 
     tools = WorkflowTools(workflow, directory)
@@ -58,20 +76,26 @@ def command(workflow: str | Path | None = None) -> dict:
     return {"command": sys.executable, "args": args, "env": {"PYTHONPATH": root}}
 
 
-def http_app(directory: str | Path, host: str = "127.0.0.1"):
+def http_app(directory: str | Path, host: str = "127.0.0.1",
+             log: Callable[[str], None] | None = None):
     """ASGI app serving the tools over streamable HTTP at `/mcp`, for the workflows of
     `directory`."""
-    return build_server(directory=directory).streamable_http_app(host=host)
+    return build_server(directory=directory, log=log).streamable_http_app(host=host)
 
 
-def start_http(directory: str | Path, port: int, host: str = "127.0.0.1"):
-    """Serve the tools over HTTP in a background thread (used by the designer UI). Returns
-    `(url, stop)`; `stop()` shuts the server down."""
+def _print(line: str) -> None:
+    print(line, flush=True)
+
+
+def start_http(directory: str | Path, port: int, host: str = "127.0.0.1",
+               log: Callable[[str], None] | None = _print):
+    """Serve the tools over HTTP in a background thread (used by the designer UI), printing
+    each tool call (`log`). Returns `(url, stop)`; `stop()` shuts the server down."""
     import threading
 
     import uvicorn
 
-    server = uvicorn.Server(uvicorn.Config(http_app(directory, host), host=host, port=port,
+    server = uvicorn.Server(uvicorn.Config(http_app(directory, host, log), host=host, port=port,
                                            log_level="warning"))
     server.install_signal_handlers = lambda: None  # not the main thread
     thread = threading.Thread(target=server.run, name="mcp-http", daemon=True)

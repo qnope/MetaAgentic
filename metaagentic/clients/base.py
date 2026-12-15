@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from typing import Callable
 
 from ..schema import extract_json, validate
+from .tool_calls import ToolCallback
 
 #: Takes the harness output, returns a list of error messages (empty = valid).
 Validator = Callable[[str], "list[str]"]
@@ -39,6 +40,9 @@ class Client(ABC):
     effort_levels: tuple[str, ...] = ()
     #: Whether an effort can only be given together with a model.
     effort_requires_model = False
+    #: Called with each `ToolCall` the harness reports (tools it used, MCP or built-in), when
+    #: this client can report them (`CliClient.trace_args`); None: tool calls are not traced.
+    on_tool_call: "ToolCallback | None" = None
 
     def list_models(self) -> list[str]:
         """Models this harness can use (by default the `models` suggestions)."""
