@@ -54,8 +54,11 @@ def resolve_command(argv: Sequence[str], which: Callable[[str], str | None] = sh
 
 
 def _default_runner(argv, input=None, timeout=None):
+    # Harnesses speak UTF-8 on every OS: without an explicit encoding Python would use
+    # the locale's (cp1252 on Windows), garbling accents both ways ("Ã©" for "é").
     return subprocess.run(
-        resolve_command(argv), input=input, capture_output=True, text=True, timeout=timeout
+        resolve_command(argv), input=input, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=timeout
     )
 
 
