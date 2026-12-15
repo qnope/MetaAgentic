@@ -48,6 +48,18 @@ class Client(ABC):
         """Models this harness can use (by default the `models` suggestions)."""
         return list(self.models)
 
+    @classmethod
+    def effort_variants(cls, models: list[str]) -> dict[str, dict[str, str]]:
+        """For harnesses whose model listing names one variant per effort:
+        `{model: {effort: listed name}}`; empty: every model takes `effort_levels`."""
+        return {}
+
+    @classmethod
+    def model_efforts(cls, models: list[str]) -> dict[str, list[str]]:
+        """Effort levels each model of the listing accepts (see `effort_variants`)."""
+        return {model: [e for e in cls.effort_levels if e in efforts]
+                for model, efforts in cls.effort_variants(models).items()}
+
     @abstractmethod
     def complete(self, prompt: str, system_prompt: str | None = None,
                  model: str | None = None, effort: str | None = None,

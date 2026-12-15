@@ -55,6 +55,12 @@ function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
   </div>`;
 }
 
+// Whether the effort picker is off: no effort for this client/model, or a client that needs
+// a model first.
+function effortDisabled(info, cfg, efforts) {
+  return !efforts.length || (info.effort_requires_model && !cfg.model);
+}
+
 // Chat harness settings ({client, model, effort}), kept in the browser across workflows.
 function useChatSettings(clients) {
   const [cfg, setCfg] = useState(() => {
@@ -66,17 +72,23 @@ function useChatSettings(clients) {
   useEffect(() => {
     if (!cfg.client || listed[cfg.client]) return;
     api("GET", `/clients/${cfg.client}/models`)
-      .then((r) => setListed((l) => ({ ...l, [cfg.client]: r.models })))
-      .catch(() => setListed((l) => ({ ...l, [cfg.client]: [] })));
+      .then((r) => setListed((l) => ({ ...l, [cfg.client]: r })))
+      .catch(() => setListed((l) => ({ ...l, [cfg.client]: { models: [], efforts: {} } })));
   }, [cfg.client]);
   const info = clients.find((c) => c.name === cfg.client) || { models: [], efforts: [] };
-  const models = [...new Set([...(listed[cfg.client] || []), ...info.models])];
-  return { cfg, setCfg, info, models };
+  const { models: listedModels = [], efforts: byModel = {} } = listed[cfg.client] || {};
+  const models = [...new Set([...listedModels, ...info.models])];
+  // Efforts of the chosen model: a harness listing one model per effort (Cursor) gives them
+  // per model; a listed model without variants takes none; otherwise the client's levels.
+  const perModel = Object.keys(byModel).length > 0;
+  const efforts = !perModel || !cfg.model ? info.efforts
+    : byModel[cfg.model] || (listedModels.includes(cfg.model) ? [] : info.efforts);
+  return { cfg, setCfg, info, models, efforts };
 }
 
-function ChatSettings({ clients, cfg, setCfg, info, models }) {
+function ChatSettings({ clients, cfg, setCfg, info, models, efforts }) {
   const set = (k) => (e) => setCfg((c) => ({ ...c, [k]: e.target.value }));
-  const effortOff = !info.efforts.length || (info.effort_requires_model && !cfg.model);
+  const effortOff = effortDisabled(info, cfg, efforts);
   return html`<div class="row chatcfg">
     <label>Client
       <select value=${cfg.client} onChange=${(e) => setCfg({ client: e.target.value, model: "", effort: "" })}>
@@ -85,10 +97,11 @@ function ChatSettings({ clients, cfg, setCfg, info, models }) {
     <label>Modèle
       <input list="chat-models" placeholder="par défaut" value=${cfg.model} onInput=${set("model")} />
       <datalist id="chat-models">${models.map((m) => html`<option key=${m} value=${m} />`)}</datalist></label>
-    <label title=${effortOff && info.efforts.length ? "choisis d'abord un modèle" : ""}>Effort
+    <label title=${effortOff && efforts.length ? "choisis d'abord un modèle" : ""}>Effort
       <select value=${effortOff ? "" : cfg.effort} disabled=${effortOff} onChange=${set("effort")}>
-        <option value="">${info.efforts.length ? "par défaut" : "non supporté"}</option>
-        ${info.efforts.map((x) => html`<option key=${x} value=${x}>${x}</option>`)}
+        <option value="">${efforts.length ? "par défaut"
+          : info.efforts.length ? "non supporté par ce modèle" : "non supporté"}</option>
+        ${efforts.map((x) => html`<option key=${x} value=${x}>${x}</option>`)}
       </select></label>
   </div>`;
 }
@@ -136,7 +149,8 @@ function Chat({ state, onUpdate, setError, clients }) {
     const message = text; setText(""); setBusy(true); setError("");
     onUpdate({ ...state, chat: [...state.chat, { role: "user", content: message }] });
     const { client, model, effort } = settings.cfg;
-    const effortOn = settings.info.efforts.length && !(settings.info.effort_requires_model && !model);
+    const effortOn = !effortDisabled(settings.info, settings.cfg, settings.efforts)
+      && settings.efforts.includes(effort);
     try { onUpdate(await api("POST", `/workflows/${state.name}/chat`, { message, client, model, effort: effortOn ? effort : "" })); }
     catch (err) { setError(err.message); }
     setBusy(false);
