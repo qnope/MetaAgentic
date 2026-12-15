@@ -102,7 +102,7 @@ Plugin rules:
 ```bash
 python -m venv .venv && .venv/bin/pip install -e .[mcp]   # install (Windows: .venv\Scripts\pip); [mcp]: MCP server, needed by the designer chat
 .venv/bin/python -m unittest discover -s tests -t .  # run tests
-python execute_workflow.py <workflow.json> [--input JSON|TEXT]  # run a workflow (plain text input: {"output": text}, {{input}} renders it)
+python execute_workflow.py <workflow.json> [--input JSON|TEXT] [--directory DIR]  # run a workflow (plain text input: {"output": text}, {{input}} renders it; --directory/-C: folder it runs in, default the cwd: agents, scripts and relative WorkflowStep paths use it, the workflow file path stays relative to the caller)
 ```
 
 ## AI tools
