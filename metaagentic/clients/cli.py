@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from abc import abstractmethod
 from typing import Callable, Sequence
@@ -27,9 +28,34 @@ def parse_model_list(text: str) -> list[str]:
     return models
 
 
+# Characters cmd.exe interprets in the arguments of a batch file (.cmd/.bat) it runs.
+_BATCH_UNSAFE = re.compile(r'[\r\n"%!&|<>^]')
+
+
+def resolve_command(argv: Sequence[str], which: Callable[[str], str | None] = shutil.which
+                    ) -> list[str]:
+    """`argv` with its executable looked up on PATH, so that a wrapper such as
+    `cursor-agent.cmd` is found on Windows (PATHEXT), not only an `.exe`.
+
+    A batch file runs through cmd.exe, which would rewrite or cut some arguments
+    (newlines, quotes, `%`, `&`...): those are refused with a clear error.
+    """
+    path = which(argv[0])
+    if path is None:
+        return list(argv)  # left to subprocess: FileNotFoundError
+    if path.lower().endswith((".cmd", ".bat")):
+        unsafe = [a for a in argv[1:] if _BATCH_UNSAFE.search(a)]
+        if unsafe:
+            raise ClientError(
+                f"{path} is a batch file: cmd.exe cannot pass arguments holding newlines, "
+                f"quotes or {'%!&|<>^'} unchanged ({unsafe[0][:60]!r}); install the "
+                f"harness as an executable or pass `executable` pointing to one")
+    return [path, *argv[1:]]
+
+
 def _default_runner(argv, input=None, timeout=None):
     return subprocess.run(
-        argv, input=input, capture_output=True, text=True, timeout=timeout
+        resolve_command(argv), input=input, capture_output=True, text=True, timeout=timeout
     )
 
 
