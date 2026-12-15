@@ -84,16 +84,67 @@ class CursorClientTest(unittest.TestCase):
         self.assertEqual(r.calls[0][1], "sys\n\nhi")
 
 
+LISTING = ("Available models\n\nauto - Auto\nclaude-opus-5-5-low\nclaude-opus-5-5-high\n"
+           "claude-opus-5-5-max\ngpt-5.5-none\ngpt-5.5-high\ngpt-5.5-high-fast\n"
+           "gpt-5.5-extra-high\nclaude-sonnet-5-thinking-high\ngemini-3.1-pro\n")
+
+
+class ListingRunner(FakeRunner):
+    """`--list-models` prints LISTING (`listing` None: the CLI fails), other calls answer."""
+    def __init__(self, listing=LISTING):
+        super().__init__()
+        self.listing = listing
+
+    def __call__(self, argv, input=None, timeout=None):
+        if "--list-models" in argv:
+            self.calls.append((argv, input, timeout))
+            ok = self.listing is not None
+            return subprocess.CompletedProcess(argv, 0 if ok else 1, self.listing or "", "")
+        return super().__call__(argv, input, timeout)
+
+
 class CursorEffortTest(unittest.TestCase):
-    def test_effort_in_model_name(self):
-        r = FakeRunner()
-        CursorClient(model="gpt-5", effort="high", runner=r).run("hi")
-        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--model", "gpt-5[high]"])
+    def run_argv(self, runner=None, **kw):
+        r = runner or ListingRunner()
+        effort = kw.pop("call_effort", None)
+        CursorClient(runner=r, **kw).run("hi", effort=effort)
+        return [argv for argv, *_ in r.calls if "--list-models" not in argv][0]
+
+    def test_effort_selects_the_listed_variant(self):
+        # Cursor lists one model per effort: `<model>-<effort>`, not `model[effort]`.
+        self.assertEqual(self.run_argv(model="claude-opus-5-5", effort="high"),
+                         ["cursor-agent", "-p", "--model", "claude-opus-5-5-high"])
+        self.assertEqual(self.run_argv(model="claude-sonnet-5-thinking", effort="high")[-1],
+                         "claude-sonnet-5-thinking-high")
+
+    def test_xhigh_found_as_extra_high(self):
+        self.assertEqual(self.run_argv(model="gpt-5.5", effort="xhigh")[-1], "gpt-5.5-extra-high")
 
     def test_per_call_override(self):
-        r = FakeRunner()
-        CursorClient(model="gpt-5", runner=r).run("hi", effort="low")
-        self.assertEqual(r.calls[0][0][-1], "gpt-5[low]")
+        self.assertEqual(self.run_argv(model="gpt-5.5", call_effort="none")[-1], "gpt-5.5-none")
+
+    def test_unavailable_effort_is_refused_with_the_available_ones(self):
+        with self.assertRaisesRegex(ValueError, r"no 'medium' effort \(available: low, high, max\)"):
+            self.run_argv(model="claude-opus-5-5", effort="medium")
+        with self.assertRaisesRegex(ValueError, "no effort variants"):
+            self.run_argv(model="gemini-3.1-pro", effort="high")
+
+    def test_listing_unavailable_falls_back_to_the_usual_naming(self):
+        self.assertEqual(self.run_argv(ListingRunner(None), model="gpt-6", effort="low")[-1],
+                         "gpt-6-low")
+
+    def test_listing_read_once_per_client(self):
+        r = ListingRunner()
+        client = CursorClient(model="claude-opus-5-5", effort="low", runner=r)
+        client.run("a")
+        client.run("b")
+        self.assertEqual(sum("--list-models" in argv for argv, *_ in r.calls), 1)
+
+    def test_model_efforts(self):
+        from metaagentic.clients.cli import parse_model_list
+        self.assertEqual(CursorClient.model_efforts(parse_model_list(LISTING)), {
+            "claude-opus-5-5": ["low", "high", "max"], "gpt-5.5": ["none", "high", "xhigh"],
+            "claude-sonnet-5-thinking": ["high"]})
 
     def test_effort_requires_model(self):
         with self.assertRaisesRegex(ValueError, "requires a `model`"):

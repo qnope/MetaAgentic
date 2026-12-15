@@ -13,7 +13,10 @@ class CursorClient(CliClient):
 
     No system-prompt flag: it is prepended to the prompt.
     Flags: `auto-edit` -> `--force`.
-    Effort is part of the model name: `--model model[effort]`.
+    Effort is part of the model name: Cursor lists one model per effort
+    (`claude-opus-5-5-high`, `gpt-5.5-extra-high`...), so `model` + `effort` are sent as the
+    listed variant `--model <model>-<effort>` (`xhigh` is also found as `extra-high`). A model
+    the listing has no such variant for is refused with the efforts it has.
     MCP: the CLI has no option taking an MCP config, it reads `.cursor/mcp.json` from its
     workspace. With `mcp_servers`, each call therefore runs in a temporary workspace holding
     only that file (`--workspace <tmp> --trust --approve-mcps`): the agent then works on that
@@ -29,21 +32,52 @@ class CursorClient(CliClient):
     FLAGS = {"auto-edit": ["--force"]}
     default_executable = "cursor-agent"
     supports_mcp = True
-    effort_levels = ("low", "medium", "high")
+    effort_levels = ("none", "low", "medium", "high", "xhigh", "max")
+    # Model-name suffix -> effort; longest first, so `-extra-high` is not read as `-high`.
+    EFFORT_SUFFIXES = {"extra-high": "xhigh", "xhigh": "xhigh", "medium": "medium",
+                       "none": "none", "high": "high", "low": "low", "max": "max"}
     effort_requires_model = True
     # Tool calls are `tool_call` events (MCP ones `mcpToolCall`).
     trace_args = ["--output-format", "stream-json"]
     _workspace: str | None = None
+    _listing: list[str] | None = None
 
     def build_command(self, system_prompt, model, effort, json_schema=None):
         argv = [self.executable, "-p"]
         if effort:
-            if not model:
-                raise ValueError("cursor: `effort` requires a `model` (sent as model[effort])")
-            model = f"{model}[{effort}]"
+            model = self.effort_model(model, effort)
         if model:
             argv += ["--model", model]
         return argv + self.mcp_args() + self.flag_args() + self.extra_args
+
+    @classmethod
+    def effort_variants(cls, models: list[str]) -> dict[str, dict[str, str]]:
+        """`{model: {effort: listed name}}`: `<model>-<effort suffix>` names of the listing."""
+        variants: dict[str, dict[str, str]] = {}
+        for name in models:
+            for suffix, effort in cls.EFFORT_SUFFIXES.items():
+                if name.endswith(f"-{suffix}") and len(name) > len(suffix) + 1:
+                    variants.setdefault(name[:-len(suffix) - 1], {}).setdefault(effort, name)
+                    break
+        return variants
+
+    def effort_model(self, model: str | None, effort: str) -> str:
+        """The listed model name running `model` at `effort`."""
+        if not model:
+            raise ValueError("cursor: `effort` requires a `model` (sent as <model>-<effort>)")
+        if self._listing is None:
+            self._listing = self.list_models()
+        if not self._listing:  # listing unavailable: Cursor's usual naming
+            return f"{model}-{effort}"
+        variants = self.effort_variants(self._listing).get(model, {})
+        if effort in variants:
+            return variants[effort]
+        available = [e for e in self.effort_levels if e in variants]
+        raise ValueError(
+            f"cursor: model {model!r} has no {effort!r} effort " + (
+                f"(available: {', '.join(available)})" if available else
+                "(it has no effort variants: give a full model name of "
+                "`cursor-agent --list-models` without effort)"))
 
     def parse_trace(self, stdout):
         return parse_cursor_stream(stdout, self.mcp_servers)

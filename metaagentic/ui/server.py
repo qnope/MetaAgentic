@@ -133,6 +133,16 @@ class App:
             self._models[name] = create_client(name).list_models()
         return self._models[name]
 
+    def model_choices(self, name: str) -> dict:
+        """Models offered by the chat's picker and, per model, the efforts it accepts
+        (`efforts`; a model missing from it takes the client's `efforts`). When the harness
+        lists one variant per effort, the picker offers the base model instead of the variants."""
+        listed, cls = self.models(name), client_class(name)
+        variants = {v for names in cls.effort_variants(listed).values() for v in names.values()}
+        efforts = cls.model_efforts(listed)
+        models = [*efforts, *[m for m in listed if m not in variants and m not in efforts]]
+        return {"models": models, "efforts": efforts}
+
     def state(self, name: str, wf: Workflow | None = None) -> dict:
         wf = wf or self.store.load(name)
         data = wf.to_dict()
@@ -160,7 +170,7 @@ class App:
                     "chat_clients": [self.client_info(c) for c in available_clients()],
                     "mcp_url": self.mcp_url}
         if len(parts) == 3 and parts[0] == "clients" and parts[2] == "models":
-            return {"models": self.models(parts[1])}
+            return self.model_choices(parts[1])
         if parts == ["workflows"]:
             if method == "POST":
                 s.create(body.get("name", ""))

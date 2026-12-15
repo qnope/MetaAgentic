@@ -225,6 +225,18 @@ class UiTest(unittest.TestCase):
         self.assertTrue(clients["cursor"]["mcp"])
         status, r = self.call("GET", "/api/clients/claude/models")
         self.assertEqual((status, r["models"][:1]), (200, ["fable"]))
+        self.assertEqual(r["efforts"], {})
+
+    def test_cursor_models_offered_without_their_effort_variants(self):
+        # Cursor lists one model per effort: the picker offers the model and its efforts.
+        self.app._models["cursor"] = ["auto", "claude-opus-5-5-low", "claude-opus-5-5-high",
+                                      "gpt-5.5-high", "gpt-5.5-high-fast", "gpt-5.5-extra-high",
+                                      "gemini-3.1-pro"]
+        status, r = self.call("GET", "/api/clients/cursor/models")
+        self.assertEqual(r["models"], ["claude-opus-5-5", "gpt-5.5", "auto", "gpt-5.5-high-fast",
+                                       "gemini-3.1-pro"])
+        self.assertEqual(r["efforts"], {"claude-opus-5-5": ["low", "high"],
+                                        "gpt-5.5": ["high", "xhigh"]})
 
     def test_ops_inside_box_and_nested_scxml(self):
         self.call("POST", "/api/workflows", {"name": "w"})
