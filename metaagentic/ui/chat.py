@@ -7,6 +7,7 @@ from typing import Callable
 from ..agent import Agent
 from ..ai_tools.mcp_server import SERVER_NAME, command
 from ..clients import Client, create_client
+from ..clients.tool_calls import ToolCallback
 from ..steps import available_steps
 from ..workflow import Workflow
 
@@ -61,11 +62,14 @@ def chat_agent(system_prompt: str, client: str = "claude", model: str | None = N
 
 def chat(path: str | Path, history: list[dict], message: str,
          client_factory: ClientFactory = default_client, mcp_url: str | None = None,
-         client: str = "claude", model: str | None = None, effort: str | None = None) -> str:
+         client: str = "claude", model: str | None = None, effort: str | None = None,
+         on_tool_call: ToolCallback | None = None) -> str:
     """Runs the chat AI on the workflow file `path` and returns its reply. The AI edits the
     file itself through the ai_tools MCP server: the one the UI serves at `mcp_url` (tools
     take the workflow name), else a stdio server launched by the harness, bound to `path`.
-    `client` names the harness (see `available_clients`); `model`/`effort` are its options."""
+    `client` names the harness (see `available_clients`); `model`/`effort` are its options.
+    `on_tool_call` receives each tool the agent used (`ToolCall`: MCP or built-in), when the
+    harness reports them (`Client.on_tool_call`)."""
     if mcp_url:
         server = {"type": "http", "url": mcp_url}
         target = (f'The workflow you edit is named "{Path(path).stem}": pass it as `workflow` '
@@ -81,4 +85,6 @@ def chat(path: str | Path, history: list[dict], message: str,
     agent = chat_agent(system, client, model, effort,
                        client_options={"mcp_servers": {SERVER_NAME: server}},
                        client_factory=client_factory)
+    if on_tool_call:
+        agent.client.on_tool_call = on_tool_call
     return agent.run(_format_history(history, message)).strip()

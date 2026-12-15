@@ -91,6 +91,24 @@ function ChatSettings({ clients, cfg, setCfg, info, models }) {
   </div>`;
 }
 
+// Tools the agent used for one reply: MCP ones (e.g. the metaagentic server) or built into the harness.
+function ToolCalls({ tools }) {
+  if (!tools.length) return html`<div class="tools none">Aucun outil utilisé</div>`;
+  const mcp = tools.filter((t) => t.server).length;
+  const counts = [mcp && `${mcp} MCP`, tools.length - mcp && `${tools.length - mcp} intégré${tools.length - mcp > 1 ? "s" : ""}`].filter(Boolean);
+  const failed = tools.filter((t) => t.error).length;
+  return html`<details class="tools">
+    <summary>${tools.length} outil${tools.length > 1 ? "s" : ""} utilisé${tools.length > 1 ? "s" : ""} (${counts.join(", ")})${failed ? html` · <span class="bad">${failed} en erreur</span>` : ""}</summary>
+    <ul>${tools.map((t, i) => {
+      const args = JSON.stringify(t.input || {});
+      return html`<li key=${i} class=${t.error ? "bad" : ""} title=${t.error || JSON.stringify(t.input || {}, null, 2)}>
+        <span class=${"src " + (t.server ? "mcp" : "builtin")}>${t.server ? `MCP ${t.server}` : "intégré"}</span>
+        <b>${t.name}</b> <span class="args">${args.length > 80 ? args.slice(0, 79) + "…" : args}</span>
+        ${t.error && html`<div class="bad">${t.error}</div>`}</li>`;
+    })}</ul>
+  </details>`;
+}
+
 function Chat({ state, onUpdate, setError, clients }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -121,7 +139,8 @@ function Chat({ state, onUpdate, setError, clients }) {
         onClick=${clear}>Vider</button></h2>
     <${ChatSettings} clients=${clients} ...${settings} />
     <div class="msgs">
-      ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>${m.content}</div>`)}
+      ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>${m.content}</div>
+        ${m.tools && html`<${ToolCalls} key=${"tools" + i} tools=${m.tools} />`}`)}
       ${busy && html`<div class="msg assistant pending">…</div>`}
       <div ref=${end}></div>
     </div>

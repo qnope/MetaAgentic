@@ -44,6 +44,8 @@ class GrokClient(CliClient):
     supports_mcp = True
     effort_levels = EFFORT_LEVELS
     FLAGS = {"auto-edit": ["--allow", "Edit", "--allow", "Write"]}
+    # Messages `stream-json` wire format: tool calls are `tool_use` blocks.
+    trace_args = ["--output-format", "streaming-messages-json"]
     _tmp: str | None = None
 
     def validate_effort(self, effort):
@@ -60,8 +62,9 @@ class GrokClient(CliClient):
         return Path(self._tmp) / "workspace"
 
     def build_command(self, system_prompt, model, effort, json_schema=None):
-        argv = [self.executable, "--prompt-file", str(self._prompt_file),
-                "--output-format", "plain", "--no-auto-update"]
+        argv = [self.executable, "--prompt-file", str(self._prompt_file), "--no-auto-update"]
+        if not self.tracing:
+            argv += ["--output-format", "plain"]
         if model:
             argv += ["--model", model]
         if effort:

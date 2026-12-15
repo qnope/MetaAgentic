@@ -202,10 +202,15 @@ class App:
                 side = s.side(name)
                 message = body["message"]
                 options = {k: body[k] for k in ("client", "model", "effort") if body.get(k)}
+                tools = []
+
+                def on_tool_call(call):  # tools the agent used, MCP or built into the harness
+                    tools.append(call.to_dict())
+                    print(f"[chat {name}] tool: {call}", flush=True)
                 reply = self.chat_fn(s._path(name), side["chat"], message,
-                                     mcp_url=self.mcp_url, **options)
+                                     mcp_url=self.mcp_url, on_tool_call=on_tool_call, **options)
                 side["chat"] += [{"role": "user", "content": message},
-                                 {"role": "assistant", "content": reply}]
+                                 {"role": "assistant", "content": reply, "tools": tools}]
                 s.save_side(name, side)
                 return self.state(name)  # reloaded: the AI edited the file through its tools
             if rest == ["chat"] and method == "DELETE":

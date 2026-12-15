@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import subprocess
 import tempfile
@@ -5,7 +7,7 @@ import unittest
 from pathlib import Path
 
 from metaagentic.agent import Agent
-from metaagentic.clients import Client, create_client
+from metaagentic.clients import Client, ToolCall, create_client
 from metaagentic.ui.chat import chat, chat_agent
 from metaagentic.ui.scxml import to_scxml
 from metaagentic.ui.server import App, Store
@@ -69,7 +71,7 @@ class UiTest(unittest.TestCase):
         self.assertNotIn("conditions", state["workflow"]["steps"][0])
 
     def test_chat_reloads_workflow_edited_by_the_ai(self):
-        def fake_chat(path, history, msg, mcp_url=None):
+        def fake_chat(path, history, msg, mcp_url=None, **kw):
             # What the AI does through the MCP tools: edit the file in place.
             wf = Workflow.load(path)
             wf.rename_step("start", "s")
@@ -82,10 +84,46 @@ class UiTest(unittest.TestCase):
         self.assertEqual([m["role"] for m in state["chat"]], ["user", "assistant"])
         self.assertEqual(state["workflow"]["steps"][0]["id"], "s")
 
+    def test_chat_records_the_tools_the_agent_used(self):
+        def fake_chat(path, history, msg, mcp_url=None, on_tool_call=None, **kw):
+            on_tool_call(ToolCall("add_step", "metaagentic", {"workflow": "w"}))
+            on_tool_call(ToolCall("Read", None, {"file_path": "x"}, error="denied"))
+            return "done"
+        self.app.chat_fn = fake_chat
+        self.call("POST", "/api/workflows", {"name": "w"})
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            status, state = self.call("POST", "/api/workflows/w/chat", {"message": "hi"})
+        self.assertEqual(status, 200)
+        self.assertEqual(state["chat"][-1]["tools"], [
+            {"name": "add_step", "server": "metaagentic", "input": {"workflow": "w"}, "error": None},
+            {"name": "Read", "server": None, "input": {"file_path": "x"}, "error": "denied"}])
+        self.assertIn("[chat w] tool: add_step (MCP metaagentic)", out.getvalue())
+        self.assertIn("Read (built-in) failed: denied", out.getvalue())
+
+    def test_chat_traces_the_tools_of_the_real_client(self):
+        self.call("POST", "/api/workflows", {"name": "w"})
+        stream = "\n".join(json.dumps(e) for e in [
+            {"type": "system", "subtype": "init"},
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "mcp__metaagentic__get_workflow",
+                 "input": {"workflow": "w"}}]}},
+            {"type": "result", "subtype": "success", "result": "Rien à changer."}])
+        calls, tools = [], []
+
+        def runner(argv, input=None, timeout=None):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stream, "")
+        reply = chat(Path(self.tmp.name) / "w.json", [], "go", mcp_url="http://127.0.0.1:9/mcp",
+                     on_tool_call=tools.append,
+                     client_factory=lambda name, **o: create_client(name, runner=runner, **o))
+        self.assertEqual(reply, "Rien à changer.")
+        self.assertEqual(calls[0][calls[0].index("--output-format") + 1], "stream-json")
+        self.assertEqual([(t.server, t.name) for t in tools], [("metaagentic", "get_workflow")])
+
     def test_clearing_the_chat_starts_a_fresh_conversation(self):
         histories = []
 
-        def fake_chat(path, history, msg, mcp_url=None):
+        def fake_chat(path, history, msg, mcp_url=None, **kw):
             histories.append(list(history))
             return "ok"
         self.app.chat_fn = fake_chat

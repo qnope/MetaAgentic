@@ -9,6 +9,7 @@ from abc import abstractmethod
 from typing import Callable, Sequence
 
 from .base import Client, ClientError
+from .tool_calls import ToolCall, ToolCallback, parse_messages_stream
 
 # (argv, stdin_text, timeout) -> CompletedProcess
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
@@ -74,12 +75,16 @@ class CliClient(Client):
     supports_mcp = False
     #: Harness-independent flags (e.g. "auto-edit") -> this harness's command-line args.
     FLAGS: dict[str, list[str]] = {}
+    #: Args making the harness stream JSON events that report its tool calls (parsed by
+    #: `parse_trace`); used only when `on_tool_call` is set. Empty: no tracing.
+    trace_args: list[str] = []
 
     def __init__(self, executable: str | None = None, model: str | None = None,
                  effort: str | None = None, timeout: float | None = None,
                  runner: Runner | None = None, extra_args: Sequence[str] = (),
                  max_attempts: int = 3, flags: Sequence[str] = (),
-                 mcp_servers: dict[str, dict] | None = None):
+                 mcp_servers: dict[str, dict] | None = None,
+                 on_tool_call: ToolCallback | None = None):
         self.executable = executable or self.default_executable
         self.model = model
         self.effort = effort
@@ -97,6 +102,7 @@ class CliClient(Client):
         self.max_attempts = max_attempts
         self.extra_args = list(extra_args)
         self._runner = runner or _default_runner
+        self.on_tool_call = on_tool_call
 
     def validate_effort(self, effort: str | None) -> None:
         """Hook: raise ValueError if this harness cannot honour `effort`."""
@@ -119,6 +125,19 @@ class CliClient(Client):
             return []
         return parse_model_list(proc.stdout) if proc.returncode == 0 else []
 
+    @property
+    def tracing(self) -> bool:
+        """Whether this call reports tool calls (`on_tool_call` set and supported)."""
+        return bool(self.on_tool_call and self.trace_args)
+
+    def output_args(self) -> list[str]:
+        """Args selecting the output format (`trace_args` when tracing)."""
+        return list(self.trace_args) if self.tracing else []
+
+    def parse_trace(self, stdout: str) -> tuple[str, list[ToolCall]] | None:
+        """`(answer, tool calls)` of a traced run's output; None if it is not in that format."""
+        return parse_messages_stream(stdout, self.mcp_servers)
+
     def flag_args(self) -> list[str]:
         return [a for f in self.flags for a in self.FLAGS[f]]
 
@@ -135,7 +154,7 @@ class CliClient(Client):
             # No native option: the harness can only learn the schema from the prompt.
             prompt = (f"{prompt}\n\nAnswer with JSON only (no prose, no code fence) "
                       f"matching this JSON Schema:\n{json.dumps(json_schema)}")
-        argv = self.build_command(system_prompt, model, effort, json_schema)
+        argv = self.build_command(system_prompt, model, effort, json_schema) + self.output_args()
         try:
             proc = self._runner(argv, input=self.build_input(prompt, system_prompt),
                                 timeout=self.timeout)
@@ -143,7 +162,15 @@ class CliClient(Client):
             raise ClientError(f"{self.name}: executable not found: {argv[0]}") from e
         except subprocess.TimeoutExpired as e:
             raise ClientError(f"{self.name}: timed out after {self.timeout}s") from e
+        traced = self.parse_trace(proc.stdout) if self.tracing else None
         if proc.returncode != 0:
-            raise ClientError(
-                f"{self.name}: exit code {proc.returncode}: {proc.stderr.strip()}")
-        return proc.stdout.strip()
+            # Some harnesses report their error on stdout (in the traced answer, if traced).
+            detail = (proc.stderr.strip() or (traced[0].strip() if traced else "")
+                      or proc.stdout.strip()[-1000:])
+            raise ClientError(f"{self.name}: exit code {proc.returncode}: {detail}")
+        if traced is None:
+            return proc.stdout.strip()
+        answer, calls = traced
+        for call in calls:
+            self.on_tool_call(call)
+        return answer.strip()
