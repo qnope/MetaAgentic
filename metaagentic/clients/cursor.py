@@ -13,13 +13,15 @@ class CursorClient(CliClient):
 
     No system-prompt flag: it is prepended to the prompt.
     Flags: `auto-edit` -> `--force`.
+    Every call gets `--trust`: print mode cannot show the "Workspace Trust Required" prompt
+    and exits on an untrusted folder (e.g. a workflow run with `--directory`).
     Effort is part of the model name: Cursor lists one model per effort
     (`claude-opus-5-5-high`, `gpt-5.5-extra-high`...), so `model` + `effort` are sent as the
     listed variant `--model <model>-<effort>` (`xhigh` is also found as `extra-high`). A model
     the listing has no such variant for is refused with the efforts it has.
     MCP: the CLI has no option taking an MCP config, it reads `.cursor/mcp.json` from its
     workspace. With `mcp_servers`, each call therefore runs in a temporary workspace holding
-    only that file (`--workspace <tmp> --trust --approve-mcps`): the agent then works on that
+    only that file (`--workspace <tmp> --approve-mcps`): the agent then works on that
     empty folder, not on the current directory.
     `--approve-mcps` only approves loading the servers: in print mode every tool call that
     needs approval is rejected. The workspace's `.cursor/cli.json` allows `Mcp(<server>:*)`,
@@ -45,7 +47,7 @@ class CursorClient(CliClient):
     _listing: list[str] | None = None
 
     def build_command(self, system_prompt, model, effort, json_schema=None):
-        argv = [self.executable, "-p"]
+        argv = [self.executable, "-p", "--trust"]
         if effort:
             model = self.effort_model(model, effort)
         if model:
@@ -104,7 +106,7 @@ class CursorClient(CliClient):
         if not self._workspace:
             return []
         force = [] if "auto-edit" in self.flags else ["--force"]  # auto-edit adds it
-        return ["--workspace", self._workspace, "--trust", "--approve-mcps", *force]
+        return ["--workspace", self._workspace, "--approve-mcps", *force]
 
     def complete(self, prompt, system_prompt=None, model=None, effort=None, json_schema=None):
         if not self.mcp_servers:
