@@ -1,23 +1,14 @@
 from __future__ import annotations
 
 import json
-import re
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 
 from .cli import CliClient
 
-_ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-_MODEL_ID = re.compile(r"^[a-z0-9][\w.:/\[\]-]*$")
-
 
 class CursorClient(CliClient):
-    """Harness: `agent -p` (Cursor CLI).
-
-    The CLI's command is `agent`; its installer also adds the older name `cursor-agent`,
-    used when `agent` is not on PATH.
+    """Harness: `cursor-agent -p` (Cursor CLI).
 
     No system-prompt flag: it is prepended to the prompt.
     Flags: `auto-edit` -> `--force`.
@@ -31,19 +22,11 @@ class CursorClient(CliClient):
     name = "cursor"
     # Cursor has no "edits only" level: `--force` also lets the agent run shell commands.
     FLAGS = {"auto-edit": ["--force"]}
-    default_executable = "agent"
-    #: Former name of the CLI, used when `agent` is not on PATH.
-    legacy_executable = "cursor-agent"
+    default_executable = "cursor-agent"
     supports_mcp = True
     effort_levels = ("low", "medium", "high")
     effort_requires_model = True
     _workspace: str | None = None
-
-    def __init__(self, executable: str | None = None, **kwargs):
-        if (executable is None and not shutil.which(self.default_executable)
-                and shutil.which(self.legacy_executable)):
-            executable = self.legacy_executable
-        super().__init__(executable, **kwargs)
 
     def build_command(self, system_prompt, model, effort, json_schema=None):
         argv = [self.executable, "-p"]
@@ -83,16 +66,5 @@ class CursorClient(CliClient):
                 self._workspace = None
 
     def list_models(self):
-        """Models of `agent --list-models` (empty if the CLI is missing or fails)."""
-        try:
-            proc = self._runner([self.executable, "--list-models"], input=None, timeout=30)
-        except (OSError, subprocess.TimeoutExpired):
-            return []
-        if proc.returncode != 0:
-            return []
-        models = []
-        for line in _ANSI.sub("", proc.stdout).splitlines():
-            token = line.strip().lstrip("-*• ").split(" ", 1)[0].rstrip(":,")
-            if _MODEL_ID.match(token) and token not in models:
-                models.append(token)
-        return models
+        """Models of `cursor-agent --list-models` (empty if the CLI is missing or fails)."""
+        return self.run_list_models("--list-models")

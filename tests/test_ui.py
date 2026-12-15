@@ -183,6 +183,7 @@ class UiTest(unittest.TestCase):
         self.assertIn("opus", clients["claude"]["models"])
         self.assertIn("max", clients["claude"]["efforts"])
         self.assertTrue(clients["cursor"]["effort_requires_model"])
+        self.assertEqual(clients["grok"]["efforts"][-1], "max")
         self.assertTrue(clients["cursor"]["mcp"])
         status, r = self.call("GET", "/api/clients/claude/models")
         self.assertEqual((status, r["models"][:1]), (200, ["fable"]))
