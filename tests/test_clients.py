@@ -342,11 +342,24 @@ class McpServersTest(unittest.TestCase):
             "tools": {"command": "x", "args": ["y"]}, "web": {"url": "http://127.0.0.1:9/mcp"}}})
         self.assertIn("--approve-mcps", seen["argv"])
         self.assertIn("--trust", seen["argv"])
-        # Print mode rejects tool calls needing approval: the servers' tools are allowlisted,
-        # without --force (which would also allow shell commands).
-        self.assertEqual(seen["cli"]["permissions"]["allow"], ["Mcp(tools:*)", "Mcp(web:*)"])
-        self.assertNotIn("--force", seen["argv"])
+        # Print mode rejects tool calls needing approval and Enterprise accounts ignore the
+        # local allowlist: --force, with the shell and writes denied.
+        self.assertEqual(seen["cli"]["permissions"], {
+            "allow": ["Mcp(tools:*)", "Mcp(web:*)"], "deny": ["Shell(*)", "Write(**)"]})
+        self.assertEqual(seen["argv"].count("--force"), 1)
         self.assertFalse(Path(seen["ws"]).exists())  # removed after the call
+
+    def test_cursor_mcp_with_auto_edit_denies_nothing(self):
+        seen = {}
+
+        def runner(argv, input=None, timeout=None):
+            ws = argv[argv.index("--workspace") + 1]
+            seen["cli"] = json.loads((Path(ws) / ".cursor" / "cli.json").read_text())
+            seen["argv"] = argv
+            return subprocess.CompletedProcess(argv, 0, "ok", "")
+        CursorClient(mcp_servers={"t": {"command": "x"}}, flags=["auto-edit"], runner=runner).run("hi")
+        self.assertEqual(seen["cli"]["permissions"]["deny"], [])
+        self.assertEqual(seen["argv"].count("--force"), 1)
 
     def test_cursor_list_models(self):
         out = "\x1b[1mAvailable models\x1b[0m\n\nauto - Auto\ngpt-5 - GPT-5 (default)\nsonnet-4.5\n"

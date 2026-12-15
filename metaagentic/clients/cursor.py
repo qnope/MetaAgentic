@@ -22,9 +22,11 @@ class CursorClient(CliClient):
     only that file (`--workspace <tmp> --trust --approve-mcps`): the agent then works on that
     empty folder, not on the current directory.
     `--approve-mcps` only approves loading the servers: in print mode every tool call that
-    needs approval is rejected. The workspace therefore also holds `.cursor/cli.json`, whose
-    `permissions.allow` lists `Mcp(<server>:*)` for each server, so their tools run without
-    `--force` (which would also allow shell commands).
+    needs approval is rejected. The workspace's `.cursor/cli.json` allows `Mcp(<server>:*)`,
+    but Cursor ignores that local allowlist on accounts whose team manages MCP (Enterprise).
+    So the call also gets `--force`, and `cli.json` denies the shell and file writes
+    (`Shell(*)`, `Write(**)`), which `--force` keeps refusing; with the `auto-edit` flag
+    they are not denied.
     """
 
     name = "cursor"
@@ -92,14 +94,17 @@ class CursorClient(CliClient):
         return {"mcpServers": servers}
 
     def cli_config(self) -> dict:
-        """`.cursor/cli.json` content: pre-approves every tool of the given MCP servers."""
+        """`.cursor/cli.json` content: allows the MCP servers' tools and, unless `auto-edit`,
+        denies the shell and writes (the call runs with `--force`)."""
+        deny = [] if "auto-edit" in self.flags else ["Shell(*)", "Write(**)"]
         return {"permissions": {"allow": [f"Mcp({name}:*)" for name in self.mcp_servers],
-                                "deny": []}}
+                                "deny": deny}}
 
     def mcp_args(self):
         if not self._workspace:
             return []
-        return ["--workspace", self._workspace, "--trust", "--approve-mcps"]
+        force = [] if "auto-edit" in self.flags else ["--force"]  # auto-edit adds it
+        return ["--workspace", self._workspace, "--trust", "--approve-mcps", *force]
 
     def complete(self, prompt, system_prompt=None, model=None, effort=None, json_schema=None):
         if not self.mcp_servers:
