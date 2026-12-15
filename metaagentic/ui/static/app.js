@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import htm from "htm";
+import { marked } from "marked";
+import DOMPurify from "dompurify";
 import { arrangeAll, fillMissing, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
 
 const html = htm.bind(React.createElement);
@@ -91,6 +93,19 @@ function ChatSettings({ clients, cfg, setCfg, info, models }) {
   </div>`;
 }
 
+// Assistant replies are Markdown; the HTML marked produces is sanitized (no raw HTML,
+// scripts or event handlers from the reply reach the page).
+// Links open in a new tab, so that clicking one does not leave the designer.
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A" && node.hasAttribute("href")) {
+    node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer");
+  }
+});
+function Markdown({ text }) {
+  const __html = DOMPurify.sanitize(marked.parse(text || "", { gfm: true, breaks: true }));
+  return html`<div class="md" dangerouslySetInnerHTML=${{ __html }} />`;
+}
+
 // Tools the agent used for one reply: MCP ones (e.g. the metaagentic server) or built into the harness.
 function ToolCalls({ tools }) {
   if (!tools.length) return html`<div class="tools none">Aucun outil utilisé</div>`;
@@ -139,7 +154,8 @@ function Chat({ state, onUpdate, setError, clients }) {
         onClick=${clear}>Vider</button></h2>
     <${ChatSettings} clients=${clients} ...${settings} />
     <div class="msgs">
-      ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>${m.content}</div>
+      ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>
+        ${m.role === "assistant" ? html`<${Markdown} text=${m.content} />` : m.content}</div>
         ${m.tools && html`<${ToolCalls} key=${"tools" + i} tools=${m.tools} />`}`)}
       ${busy && html`<div class="msg assistant pending">…</div>`}
       <div ref=${end}></div>
