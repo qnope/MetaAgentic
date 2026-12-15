@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -13,7 +14,10 @@ _MODEL_ID = re.compile(r"^[a-z0-9][\w.:/\[\]-]*$")
 
 
 class CursorClient(CliClient):
-    """Harness: `cursor-agent -p`.
+    """Harness: `agent -p` (Cursor CLI).
+
+    The CLI's command is `agent`; its installer also adds the older name `cursor-agent`,
+    used when `agent` is not on PATH.
 
     No system-prompt flag: it is prepended to the prompt.
     Flags: `auto-edit` -> `--force`.
@@ -27,11 +31,19 @@ class CursorClient(CliClient):
     name = "cursor"
     # Cursor has no "edits only" level: `--force` also lets the agent run shell commands.
     FLAGS = {"auto-edit": ["--force"]}
-    default_executable = "cursor-agent"
+    default_executable = "agent"
+    #: Former name of the CLI, used when `agent` is not on PATH.
+    legacy_executable = "cursor-agent"
     supports_mcp = True
     effort_levels = ("low", "medium", "high")
     effort_requires_model = True
     _workspace: str | None = None
+
+    def __init__(self, executable: str | None = None, **kwargs):
+        if (executable is None and not shutil.which(self.default_executable)
+                and shutil.which(self.legacy_executable)):
+            executable = self.legacy_executable
+        super().__init__(executable, **kwargs)
 
     def build_command(self, system_prompt, model, effort, json_schema=None):
         argv = [self.executable, "-p"]
@@ -71,7 +83,7 @@ class CursorClient(CliClient):
                 self._workspace = None
 
     def list_models(self):
-        """Models of `cursor-agent --list-models` (empty if the CLI is missing or fails)."""
+        """Models of `agent --list-models` (empty if the CLI is missing or fails)."""
         try:
             proc = self._runner([self.executable, "--list-models"], input=None, timeout=30)
         except (OSError, subprocess.TimeoutExpired):

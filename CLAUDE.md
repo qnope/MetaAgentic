@@ -30,8 +30,8 @@ Early stage. Implemented so far: the `Client` interface with `ClaudeClient` and 
 - `model` and `effort` can be set on the client (defaults) and overridden per call (e.g. by an `Agent`).
 - Flags (client option, e.g. `"client_options": {"flags": ["auto-edit"]}`): harness-independent names mapped by each client (`FLAGS`) to its own args; unknown flags are rejected. Without `auto-edit`, `-p` refuses every write. `auto-edit`: Claude -> `--permission-mode acceptEdits`; Cursor -> `--force` (also allows shell).
 - MCP servers (client option `mcp_servers`: `{name: {"command", "args", "env"}}` or `{name: {"type": "http", "url"}}`): Claude -> `--mcp-config` + `--allowedTools mcp__<name>` (pre-approved, `-p` cannot ask); Cursor -> its CLI has no option taking an MCP config and only reads `.cursor/mcp.json` from its workspace, so each call runs in a temporary workspace holding that file (`--workspace <tmp> --trust --approve-mcps`; remote servers keep only `url`): the agent then works on that empty folder, not on the cwd; clients with `supports_mcp = False` reject the option.
-- Designer metadata (class attributes): `models` (suggested names), `effort_levels` (empty = no effort), `effort_requires_model`; `list_models()` returns the models the harness offers (Cursor: `cursor-agent --list-models`, empty if missing).
-- Harness specifics: Claude uses `--effort` and the native `--json-schema` (schema not added to the prompt); Cursor encodes effort as `--model model[effort]` and gets the schema appended to the prompt.
+- Designer metadata (class attributes): `models` (suggested names), `effort_levels` (empty = no effort), `effort_requires_model`; `list_models()` returns the models the harness offers (Cursor: `agent --list-models`, empty if missing).
+- Harness specifics: the Cursor CLI runs as `agent` (falls back to its former name `cursor-agent` when `agent` is not on PATH). Claude uses `--effort` and the native `--json-schema` (schema not added to the prompt); Cursor encodes effort as `--model model[effort]` and gets the schema appended to the prompt.
 
 ## Core concepts
 

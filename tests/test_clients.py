@@ -1,6 +1,7 @@
 import json
 import subprocess
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from metaagentic.clients import (ClaudeClient, Client, ClientError, CursorClient,
@@ -75,15 +76,27 @@ class CursorClientTest(unittest.TestCase):
     def test_system_prompt_prepended(self):
         r = FakeRunner()
         CursorClient(runner=r).run("hi", "sys")
-        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p"])
+        self.assertEqual(r.calls[0][0], ["agent", "-p"])
         self.assertEqual(r.calls[0][1], "sys\n\nhi")
+
+
+    def test_executable_falls_back_to_cursor_agent(self):
+        found = lambda names: (lambda cmd: f"/bin/{cmd}" if cmd in names else None)
+        with mock.patch("metaagentic.clients.cursor.shutil.which", found({"cursor-agent"})):
+            self.assertEqual(CursorClient().executable, "cursor-agent")
+        with mock.patch("metaagentic.clients.cursor.shutil.which", found({"agent", "cursor-agent"})):
+            self.assertEqual(CursorClient().executable, "agent")
+        with mock.patch("metaagentic.clients.cursor.shutil.which", found(set())):
+            self.assertEqual(CursorClient().executable, "agent")
+        with mock.patch("metaagentic.clients.cursor.shutil.which", found({"cursor-agent"})):
+            self.assertEqual(CursorClient(executable="mine").executable, "mine")
 
 
 class CursorEffortTest(unittest.TestCase):
     def test_effort_in_model_name(self):
         r = FakeRunner()
         CursorClient(model="gpt-5", effort="high", runner=r).run("hi")
-        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--model", "gpt-5[high]"])
+        self.assertEqual(r.calls[0][0], ["agent", "-p", "--model", "gpt-5[high]"])
 
     def test_per_call_override(self):
         r = FakeRunner()
@@ -133,7 +146,7 @@ class FlagsTest(unittest.TestCase):
     def test_cursor_auto_edit(self):
         r = FakeRunner()
         CursorClient(flags=["auto-edit"], runner=r).run("hi")
-        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--force"])
+        self.assertEqual(r.calls[0][0], ["agent", "-p", "--force"])
 
     def test_unknown_flag(self):
         for cls in (ClaudeClient, CursorClient):
@@ -172,5 +185,5 @@ class McpServersTest(unittest.TestCase):
         out = "\x1b[1mAvailable models\x1b[0m\n\nauto - Auto\ngpt-5 - GPT-5 (default)\nsonnet-4.5\n"
         r = lambda argv, input=None, timeout=None: subprocess.CompletedProcess(argv, 0, out, "")
         self.assertEqual(CursorClient(runner=r).list_models(), ["auto", "gpt-5", "sonnet-4.5"])
-        missing = CursorClient(executable="/nonexistent/cursor-agent")
+        missing = CursorClient(executable="/nonexistent/agent")
         self.assertEqual(missing.list_models(), [])
