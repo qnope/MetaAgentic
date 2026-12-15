@@ -80,7 +80,7 @@ class CursorClientTest(unittest.TestCase):
     def test_system_prompt_prepended(self):
         r = FakeRunner()
         CursorClient(runner=r).run("hi", "sys")
-        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p"])
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--trust"])
         self.assertEqual(r.calls[0][1], "sys\n\nhi")
 
 
@@ -113,7 +113,7 @@ class CursorEffortTest(unittest.TestCase):
     def test_effort_selects_the_listed_variant(self):
         # Cursor lists one model per effort: `<model>-<effort>`, not `model[effort]`.
         self.assertEqual(self.run_argv(model="claude-opus-5-5", effort="high"),
-                         ["cursor-agent", "-p", "--model", "claude-opus-5-5-high"])
+                         ["cursor-agent", "-p", "--trust", "--model", "claude-opus-5-5-high"])
         self.assertEqual(self.run_argv(model="claude-sonnet-5-thinking", effort="high")[-1],
                          "claude-sonnet-5-thinking-high")
 
@@ -308,7 +308,7 @@ class FlagsTest(unittest.TestCase):
     def test_cursor_auto_edit(self):
         r = FakeRunner()
         CursorClient(flags=["auto-edit"], runner=r).run("hi")
-        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--force"])
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--trust", "--force"])
 
     def test_unknown_flag(self):
         for cls in (ClaudeClient, CursorClient):
