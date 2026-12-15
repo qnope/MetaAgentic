@@ -1,0 +1,174 @@
+{
+  "name": "build_project",
+  "max_steps": 200,
+  "steps": [
+    {
+      "kind": "initial",
+      "id": "start",
+      "transitions": [
+        "next"
+      ]
+    },
+    {
+      "kind": "script",
+      "id": "state",
+      "transitions": [
+        "resume",
+        "new"
+      ],
+      "script": "p = create_or_get_project(context['input']['project'])\nprint(json.dumps({'transition': 'resume' if p.spec_state == 'Approved' else 'new',\n                  'spec_state': p.spec_state, 'specification': p.specification or ''}))"
+    },
+    {
+      "kind": "agentic",
+      "id": "write_spec",
+      "client": "claude",
+      "transitions": [
+        "next"
+      ],
+      "system_prompt": "You write concise, precise software specifications in Markdown.",
+      "prompt": "Write the specification of this project: {{input.request}}\n\nPrevious drafts and the user's remarks on them, if any:\n{{history.review}}\n\nAnswer with the specification only."
+    },
+    {
+      "kind": "human",
+      "id": "review",
+      "transitions": [
+        "approved",
+        "changes"
+      ],
+      "conditions": {
+        "approved": "review.output in ['ok', 'yes', 'y', 'oui', 'o']"
+      },
+      "prompt": "{{write_spec}}\n\nApprove this specification? Answer ok, or write your remarks:"
+    },
+    {
+      "kind": "script",
+      "id": "save_spec",
+      "transitions": [
+        "next"
+      ],
+      "script": "p = create_or_get_project(context['input']['project'])\np.create_specification(context['write_spec']['output'])\np.approve_specification()\nprint(p.specification)"
+    },
+    {
+      "kind": "agentic",
+      "id": "plan",
+      "client": "claude",
+      "transitions": [
+        "next"
+      ],
+      "system_prompt": "You split a software specification into small tasks, each one doable by an AI coding agent in a single session.",
+      "prompt": "Split this specification into tasks:\n\n{{save_spec}}\n\nEach task has a short name, a self-contained Markdown content (what to do, how to check it is done) and depends_on: the 0-based positions, in your list, of the tasks it needs to be done first.",
+      "json_schema": {
+        "type": "object",
+        "required": [
+          "tasks"
+        ],
+        "properties": {
+          "tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "content",
+                "depends_on"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                },
+                "depends_on": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "kind": "script",
+      "id": "add_tasks",
+      "transitions": [
+        "next"
+      ],
+      "script": "p = create_or_get_project(context['input']['project'])\nfor t in context['plan']['tasks']:\n    p.create_task(t['content'], t['depends_on'], name=t['name'])\nprint('\\n'.join(f'{t.index}. {t.name}' for t in p.tasks))"
+    },
+    {
+      "kind": "script",
+      "id": "pick",
+      "transitions": [
+        "task",
+        "done"
+      ],
+      "script": "p = create_or_get_project(context['input']['project'])\navailable = p.available_tasks\nif not available:\n    print(json.dumps({'transition': 'done', 'output': 'all tasks are done'}))\nelse:\n    t = available[0]\n    print(json.dumps({'transition': 'task', 'index': t.index, 'name': t.name,\n                      'content': t.content}))"
+    },
+    {
+      "kind": "agentic",
+      "id": "implement",
+      "client": "claude",
+      "transitions": [
+        "next"
+      ],
+      "client_options": {
+        "flags": [
+          "auto-edit"
+        ]
+      },
+      "system_prompt": "You are a software engineer implementing one task of a project in the current directory.",
+      "prompt": "Project specification:\n\n{{state.specification}}\n\nYour task ({{pick.name}}):\n\n{{pick.content}}\n\nImplement it, check it works, then summarize what you did."
+    },
+    {
+      "kind": "script",
+      "id": "finish",
+      "transitions": [
+        "next"
+      ],
+      "script": "p = create_or_get_project(context['input']['project'])\ntask = p.tasks[context['pick']['index']]\ntask.mark_as_done()\nprint(f'{task.index}. {task.name}: Done')"
+    },
+    {
+      "kind": "final",
+      "id": "end"
+    }
+  ],
+  "transitions": {
+    "start": {
+      "next": "state"
+    },
+    "state": {
+      "resume": "pick",
+      "new": "write_spec"
+    },
+    "write_spec": {
+      "next": "review"
+    },
+    "review": {
+      "approved": "save_spec",
+      "changes": "write_spec"
+    },
+    "save_spec": {
+      "next": "plan"
+    },
+    "plan": {
+      "next": "add_tasks"
+    },
+    "add_tasks": {
+      "next": "state"
+    },
+    "pick": {
+      "task": "implement",
+      "done": "end"
+    },
+    "implement": {
+      "next": "finish"
+    },
+    "finish": {
+      "next": "pick"
+    }
+  }
+}

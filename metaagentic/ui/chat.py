@@ -9,6 +9,7 @@ from ..ai_tools.mcp_server import SERVER_NAME, command
 from ..clients import Client, create_client
 from ..clients.tool_calls import ToolCallback
 from ..steps import available_steps
+from ..steps.script import SCRIPT_HELP
 from ..workflow import Workflow
 
 #: Builds the chat agent's client: `factory(name, **client_options)`, the same options as an
@@ -33,7 +34,9 @@ e.g. len(history.answer) >= 5 in a condition). "agentic" steps: client ("claude"
 references; without any, the input is appended as JSON), optional model/effort/json_schema
 and client_options (e.g. {{"flags": ["auto-edit"]}}: the agent may edit files without asking;
 without it, it cannot write any file).
-"script" steps: script, language. "human" steps: prompt, optional questions (an expression like a condition, e.g.
+"script" steps: script, language ("python" by default, "bash", ...).
+{script_help}
+"human" steps: prompt, optional questions (an expression like a condition, e.g.
 "ask.questions", giving a list asked one at a time; output adds "answers":
 [{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "natural": function. "workflow": path (JSON file of another workflow). "box": workflow
 (a complete inline workflow object, with its own initial and final steps).
@@ -83,6 +86,7 @@ def chat(path: str | Path, history: list[dict], message: str,
             raise RuntimeError("the chat needs the `mcp` package: pip install -e .[mcp]") from None
         server, target = command(path), "The tools edit the current workflow (omit `workflow`)."
     system = SYSTEM_PROMPT.format(kinds=", ".join(available_steps()), target=target,
+                                  script_help=SCRIPT_HELP,
                                   workflow=Workflow.load(path).to_json())
     agent = chat_agent(system, client, model, effort,
                        client_options={"mcp_servers": {SERVER_NAME: server}},

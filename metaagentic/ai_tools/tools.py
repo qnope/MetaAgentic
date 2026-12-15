@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..steps import available_steps, create_step
+from ..steps.script import SCRIPT_HELP
 from ..workflow import Workflow, descend, move_step
 
 
@@ -59,6 +60,12 @@ class WorkflowTools:
     def get_workflow(self, path: list[str] | None = None, workflow: str | None = None) -> str:
         """Return the workflow JSON (or the inline workflow of the box selected by `path`)."""
         return descend(Workflow.load(self._file(workflow)), path or []).to_json()
+
+    def script_help(self) -> str:
+        """Return what a Python script step can use without importing it: json, sys, the
+        workflow `context` and the AgenticProject library (create_or_get_project, create_task,
+        available_tasks, ...), with an example."""
+        return SCRIPT_HELP
 
     def list_step_kinds(self) -> str:
         """Return the available step kinds, comma separated."""
@@ -176,6 +183,6 @@ class WorkflowTools:
             return f"properties: name={wf.name!r} max_steps={wf.max_steps}"
         return self._edit(workflow, path, edit)
 
-    TOOLS = ("get_workflow", "list_step_kinds", "add_step", "update_step", "change_step_kind",
-             "rename_step", "remove_step", "move_step", "add_transition", "update_transition",
+    TOOLS = ("get_workflow", "list_step_kinds", "script_help", "add_step", "update_step",
+             "change_step_kind", "rename_step", "remove_step", "move_step", "add_transition", "update_transition",
              "remove_transition", "set_condition", "set_properties")

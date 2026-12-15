@@ -1,0 +1,754 @@
+import React, { useState, useEffect, useRef, useCallback } from "react";
+import { createRoot } from "react-dom/client";
+import htm from "htm";
+import { marked } from "marked";
+import DOMPurify from "dompurify";
+import { arrangeAll, fillMissing, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
+
+const html = htm.bind(React.createElement);
+
+async function api(method, path, body) {
+  const r = await fetch("/api" + path, {
+    method, headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+// Kind-specific fields (JSON-typed when `json`), mirroring the step constructors.
+const FIELDS = {
+  agentic: [["client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
+            ["json_schema", "schema"], ["client_options", "json"]],
+  script: [["language"], ["script", "text"]],
+  human: [["prompt", "text"], ["questions"]],
+  natural: [["function", "text"]],
+  workflow: [["path"]],
+  box: [],
+  initial: [], final: [],
+};
+
+const DEFAULTS = {
+  agentic: () => ({ client: "claude", system_prompt: "", prompt: "{{previous}}" }),
+  script: () => ({ script: "print('hello')" }),
+  natural: () => ({ function: "metaagentic.steps.natural:identity" }),
+  human: () => ({ prompt: "" }),
+  workflow: () => ({ path: "" }),
+  box: () => ({ workflow: { steps: [{ kind: "initial", id: "start", transitions: ["next"] }, { kind: "final", id: "end" }], transitions: { start: { next: "end" } } } }),
+};
+const defaults = (kind) => (DEFAULTS[kind] ? DEFAULTS[kind]() : {});
+
+function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
+  const [name, setName] = useState("");
+  return html`<div class="pane">
+    <h2>Workflows</h2>
+    <form class="row" onSubmit=${(e) => { e.preventDefault(); if (name.trim()) { onCreate(name.trim()); setName(""); } }}>
+      <input placeholder="nouveau workflow" value=${name} onInput=${(e) => setName(e.target.value)} />
+      <button>+</button>
+    </form>
+    <div class="grow">${names.map((n) => html`
+      <div key=${n} class=${"wf" + (n === current ? " on" : "")} onClick=${() => onSelect(n)}>
+        <span>${n}</span>
+        <span class="x" title="supprimer" onClick=${(e) => { e.stopPropagation(); onDelete(n); }}>×</span>
+      </div>`)}</div>
+  </div>`;
+}
+
+// Whether the effort picker is off: no effort for this client/model, or a client that needs
+// a model first.
+function effortDisabled(info, cfg, efforts) {
+  return !efforts.length || (info.effort_requires_model && !cfg.model);
+}
+
+// Chat harness settings ({client, model, effort}), kept in the browser across workflows.
+function useChatSettings(clients) {
+  const [cfg, setCfg] = useState(() => {
+    try { return { client: "claude", model: "", effort: "", ...JSON.parse(localStorage.getItem("chatClient") || "{}") }; }
+    catch { return { client: "claude", model: "", effort: "" }; }
+  });
+  const [listed, setListed] = useState({});
+  useEffect(() => { localStorage.setItem("chatClient", JSON.stringify(cfg)); }, [cfg]);
+  useEffect(() => {
+    if (!cfg.client || listed[cfg.client]) return;
+    api("GET", `/clients/${cfg.client}/models`)
+      .then((r) => setListed((l) => ({ ...l, [cfg.client]: r })))
+      .catch(() => setListed((l) => ({ ...l, [cfg.client]: { models: [], efforts: {} } })));
+  }, [cfg.client]);
+  const info = clients.find((c) => c.name === cfg.client) || { models: [], efforts: [] };
+  const { models: listedModels = [], efforts: byModel = {} } = listed[cfg.client] || {};
+  const models = [...new Set([...listedModels, ...info.models])];
+  // Efforts of the chosen model: a harness listing one model per effort (Cursor) gives them
+  // per model; a listed model without variants takes none; otherwise the client's levels.
+  const perModel = Object.keys(byModel).length > 0;
+  const efforts = !perModel || !cfg.model ? info.efforts
+    : byModel[cfg.model] || (listedModels.includes(cfg.model) ? [] : info.efforts);
+  return { cfg, setCfg, info, models, efforts };
+}
+
+function ChatSettings({ clients, cfg, setCfg, info, models, efforts }) {
+  const set = (k) => (e) => setCfg((c) => ({ ...c, [k]: e.target.value }));
+  const effortOff = effortDisabled(info, cfg, efforts);
+  return html`<div class="row chatcfg">
+    <label>Client
+      <select value=${cfg.client} onChange=${(e) => setCfg({ client: e.target.value, model: "", effort: "" })}>
+        ${clients.map((c) => html`<option key=${c.name} value=${c.name}>${c.name}</option>`)}
+      </select></label>
+    <label>Modèle
+      <input list="chat-models" placeholder="par défaut" value=${cfg.model} onInput=${set("model")} />
+      <datalist id="chat-models">${models.map((m) => html`<option key=${m} value=${m} />`)}</datalist></label>
+    <label title=${effortOff && efforts.length ? "choisis d'abord un modèle" : ""}>Effort
+      <select value=${effortOff ? "" : cfg.effort} disabled=${effortOff} onChange=${set("effort")}>
+        <option value="">${efforts.length ? "par défaut"
+          : info.efforts.length ? "non supporté par ce modèle" : "non supporté"}</option>
+        ${efforts.map((x) => html`<option key=${x} value=${x}>${x}</option>`)}
+      </select></label>
+  </div>`;
+}
+
+// Assistant replies are Markdown; the HTML marked produces is sanitized (no raw HTML,
+// scripts or event handlers from the reply reach the page).
+// Links open in a new tab, so that clicking one does not leave the designer.
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A" && node.hasAttribute("href")) {
+    node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer");
+  }
+});
+function Markdown({ text }) {
+  const __html = DOMPurify.sanitize(marked.parse(text || "", { gfm: true, breaks: true }));
+  return html`<div class="md" dangerouslySetInnerHTML=${{ __html }} />`;
+}
+
+// Tools the agent used for one reply: MCP ones (e.g. the metaagentic server) or built into the harness.
+function ToolCalls({ tools }) {
+  if (!tools.length) return html`<div class="tools none">Aucun outil utilisé</div>`;
+  const mcp = tools.filter((t) => t.server).length;
+  const counts = [mcp && `${mcp} MCP`, tools.length - mcp && `${tools.length - mcp} intégré${tools.length - mcp > 1 ? "s" : ""}`].filter(Boolean);
+  const failed = tools.filter((t) => t.error).length;
+  return html`<details class="tools">
+    <summary>${tools.length} outil${tools.length > 1 ? "s" : ""} utilisé${tools.length > 1 ? "s" : ""} (${counts.join(", ")})${failed ? html` · <span class="bad">${failed} en erreur</span>` : ""}</summary>
+    <ul>${tools.map((t, i) => {
+      const args = JSON.stringify(t.input || {});
+      return html`<li key=${i} class=${t.error ? "bad" : ""} title=${t.error || JSON.stringify(t.input || {}, null, 2)}>
+        <span class=${"src " + (t.server ? "mcp" : "builtin")}>${t.server ? `MCP ${t.server}` : "intégré"}</span>
+        <b>${t.name}</b> <span class="args">${args.length > 80 ? args.slice(0, 79) + "…" : args}</span>
+        ${t.error && html`<div class="bad">${t.error}</div>`}</li>`;
+    })}</ul>
+  </details>`;
+}
+
+function Chat({ state, onUpdate, setError, clients }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const settings = useChatSettings(clients);
+  const end = useRef();
+  useEffect(() => { end.current?.scrollIntoView(); }, [state?.chat, busy]);
+  const send = async (e) => {
+    e.preventDefault();
+    if (!text.trim() || busy) return;
+    const message = text; setText(""); setBusy(true); setError("");
+    onUpdate({ ...state, chat: [...state.chat, { role: "user", content: message }] });
+    const { client, model, effort } = settings.cfg;
+    const effortOn = !effortDisabled(settings.info, settings.cfg, settings.efforts)
+      && settings.efforts.includes(effort);
+    try { onUpdate(await api("POST", `/workflows/${state.name}/chat`, { message, client, model, effort: effortOn ? effort : "" })); }
+    catch (err) { setError(err.message); }
+    setBusy(false);
+  };
+  // Empties the conversation: the agent only sees this history, so the next message starts fresh.
+  const clear = async () => {
+    if (!state?.chat.length || busy || !confirm("Vider la conversation ?")) return;
+    setError("");
+    try { onUpdate(await api("DELETE", `/workflows/${state.name}/chat`)); }
+    catch (err) { setError(err.message); }
+  };
+  return html`<div class="pane">
+    <h2 class="chathead">Conversation
+      <button title="Vider la conversation (le workflow n'est pas modifié)" disabled=${!state?.chat.length || busy}
+        onClick=${clear}>Vider</button></h2>
+    <${ChatSettings} clients=${clients} ...${settings} />
+    <div class="msgs">
+      ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>
+        ${m.role === "assistant" ? html`<${Markdown} text=${m.content} />` : m.content}</div>
+        ${m.tools && html`<${ToolCalls} key=${"tools" + i} tools=${m.tools} />`}`)}
+      ${busy && html`<div class="msg assistant pending">…</div>`}
+      <div ref=${end}></div>
+    </div>
+    <form class="row" onSubmit=${send}>
+      <textarea rows="3" disabled=${!state} placeholder="Décris le workflow à créer ou modifier (Entrée pour envoyer)"
+        value=${text} onInput=${(e) => setText(e.target.value)}
+        onKeyDown=${(e) => { if (e.key === "Enter" && !e.shiftKey) send(e); }} />
+      <button class="primary" disabled=${!state || busy}>Envoyer</button>
+    </form>
+  </div>`;
+}
+
+// SVG path through the points, with rounded corners.
+function rounded(pts, r = 10) {
+  const toward = ([x, y], [tx, ty]) => { const d = Math.hypot(tx - x, ty - y) || 1, k = Math.min(r, d / 2) / d; return `${x + (tx - x) * k},${y + (ty - y) * k}`; };
+  return `M${pts[0]}` + pts.slice(1, -1).map((p, i) => ` L${toward(p, pts[i])} Q${p} ${toward(p, pts[i + 2])}`).join("") + ` L${pts[pts.length - 1]}`;
+}
+const pathOf = (prefix) => prefix.split("/").filter(Boolean);
+const levelOf = (wf, prefix) => { let w = wf; for (const id of pathOf(prefix)) { const st = w?.steps.find((x) => x.id === id); if (st?.kind !== "box") return null; w = st.workflow; } return w; };
+const splitKey = (key) => { const i = key.lastIndexOf("/"); return { prefix: key.slice(0, i + 1), id: key.slice(i + 1) }; };
+
+function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, kinds }) {
+  const [mode, setMode] = useState("graph");
+  const [kind, setKind] = useState("agentic");
+  const drag = useRef(null);
+  const [link, setLink] = useState(null);
+  const [ghost, setGhost] = useState(null);
+  const [rt, setRt] = useState(null);
+  const [view, setViewBox] = useState({ x: 0, y: 0, w: 900, h: 900 });
+  const pan = useRef(null);
+  const svg = useRef();
+  const wf = state.workflow;
+  const pos = (key) => positions[key] || { x: 40, y: 40 };
+
+  const fit = (p = positions) => {
+    if (!svg.current) return;
+    const items = wf.steps.map((s) => ({ p: p[s.id], z: stepSize(s, "", p) })).filter((i) => i.p); if (!items.length) return;
+    const x0 = Math.min(...items.map((i) => i.p.x)) - 40, y0 = Math.min(...items.map((i) => i.p.y)) - 40;
+    const w = Math.max(...items.map((i) => i.p.x + i.z.w)) + 100 - x0, h = Math.max(...items.map((i) => i.p.y + i.z.h)) + 60 - y0;
+    const r = svg.current.getBoundingClientRect(), k = Math.max(w / r.width, h / r.height, 0.2);
+    setViewBox({ x: x0 - (r.width * k - w) / 2, y: y0, w: r.width * k, h: r.height * k });
+  };
+  const doArrange = () => { const p = arrangeAll(wf); setPositions(p); savePositions(p); fit(p); };
+  const zoom = (f, cx, cy) => setViewBox((v) => ({ x: cx - (cx - v.x) * f, y: cy - (cy - v.y) * f, w: v.w * f, h: v.h * f }));
+  useEffect(() => {
+    const el = svg.current; if (!el) return;
+    const wheel = (e) => { e.preventDefault(); const p = toPoint(e); zoom(e.deltaY < 0 ? 0.87 : 1.15, p.x, p.y); };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [mode]);
+  useEffect(() => { fit(); }, [state.name, mode]);
+  useEffect(() => {
+    const key = (e) => {
+      if (!["Delete", "Backspace"].includes(e.key) || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      if (edgeSel) { e.preventDefault(); run({ op: "remove_transition", step: edgeSel.src, label: edgeSel.label }, pathOf(edgeSel.prefix)).then(() => setEdgeSel(null)); }
+      else if (selected) { e.preventDefault(); const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  const toPoint = (e) => { const pt = svg.current.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+    return pt.matrixTransform(svg.current.getScreenCTM().inverse()); };
+  const onMove = (e) => {
+    if (pan.current) { const k = 1 / svg.current.getScreenCTM().a, p = pan.current;
+      setViewBox({ ...p.view, x: p.view.x - (e.clientX - p.x) * k, y: p.view.y - (e.clientY - p.y) * k }); return; }
+    if (link) setLink({ ...link, to: toPoint(e) });
+    if (rt) setRt({ ...rt, to: toPoint(e) });
+    const d = drag.current; if (!d) return; const p = toPoint(e);
+    if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) < 4) return;
+    d.moved = true;
+    setGhost({ x: p.x - d.offX, y: p.y - d.offY, w: d.w, h: d.h, target: findTarget(p, d.key) });
+  };
+  // Deepest box under the point (excluding the dragged step and its content); root if none.
+  const findTarget = (pt, dragKey) => {
+    let best = { prefix: "", org: { x: 0, y: 0 }, rect: null };
+    const walk = (lv, prefix, org) => {
+      for (const s of lv.steps) {
+        const key = prefix + s.id; if (s.kind !== "box" || key === dragKey) continue;
+        const p = pos(key), z = stepSize(s, prefix, positions), x = org.x + p.x, y = org.y + p.y;
+        if (pt.x >= x && pt.x <= x + z.w && pt.y >= y && pt.y <= y + z.h) {
+          best = { prefix: key + "/", org: { x: x + PAD, y: y + HEADER }, rect: { x, y, w: z.w, h: z.h } };
+          walk(s.workflow, key + "/", best.org);
+        }
+      }
+    };
+    walk(wf, "", { x: 0, y: 0 });
+    return best;
+  };
+  const drop = (e) => {
+    const d = drag.current; drag.current = null; setGhost(null);
+    if (!d || !d.moved) return;
+    const p = toPoint(e), t = findTarget(p, d.key);
+    const np = { x: Math.max(0, p.x - d.offX - t.org.x), y: Math.max(0, p.y - d.offY - t.org.y) };
+    if (t.prefix === d.prefix) { const ps = { ...positions, [d.key]: np }; setPositions(ps); savePositions(ps); return; }
+    if (d.kind === "initial" || d.kind === "final") return;
+    const dest = levelOf(wf, t.prefix); let id = d.id, n = 2;
+    while (dest.steps.some((s) => s.id === id)) id = `${d.id}_${n++}`;
+    const ps = {};
+    for (const [k, v] of Object.entries(positions)) {
+      if (k === d.key) continue;
+      if (k.startsWith(d.key + "/")) ps[t.prefix + id + k.slice(d.key.length)] = v; else ps[k] = v;
+    }
+    ps[t.prefix + id] = np;
+    setPositions(ps);
+    run({ op: "move_step", step: d.id, new_id: id, dest: pathOf(t.prefix) }, pathOf(d.prefix))
+      .then(() => { savePositions(ps); setSelected(t.prefix + id); setEdgeSel(null); });
+  };
+  const connect = (prefix, dst) => {
+    const src = link.src; setLink(null);
+    const used = levelOf(wf, prefix).transitions[src] || {}; let label = "next", n = 2;
+    while (label in used) label = `t${n++}`;
+    run({ op: "add_transition", step: src, label, target: dst }, pathOf(prefix)).then(() => { setSelected(null); setEdgeSel({ prefix, src, label }); });
+  };
+  const onUp = (e) => { pan.current = null; if (link) setLink(null); if (rt) setRt(null); drop(e); };
+
+  // Steps are added inside the selected box, else next to the selection, else at the root.
+  const targetPrefix = () => {
+    if (!selected) return "";
+    const { prefix, id } = splitKey(selected);
+    return levelOf(wf, prefix)?.steps.find((s) => s.id === id)?.kind === "box" ? selected + "/" : prefix;
+  };
+  const addStep = () => {
+    const prefix = targetPrefix(), lv = levelOf(wf, prefix);
+    const ids = new Set(lv.steps.map((s) => s.id));
+    let i = 1; while (ids.has(`${kind}${i}`)) i++;
+    const id = `${kind}${i}`;
+    const final = lv.steps.find((s) => s.kind === "final");
+    const step = { kind, id, ...defaults(kind) };
+    const wiring = kind === "final" ? {} : { next: final ? final.id : lv.steps[0].id };
+    setPositions((ps) => ({ ...ps, [prefix + id]: { x: 20 + 30 * (i % 5), y: 20 + 30 * (i % 5) },
+      ...(kind === "box" ? { [prefix + id + "/start"]: { x: 0, y: 0 }, [prefix + id + "/end"]: { x: 0, y: NODE_H + 70 } } : {}) }));
+    run({ op: "add_step", step, wiring }, pathOf(prefix)).then(() => setSelected(prefix + id));
+  };
+
+  // Edge geometry. An edge leaves the bottom of its source and enters the top of its target when the
+  // target lies below; otherwise (loops, steps side by side) it uses their left/right sides. Edges
+  // detour around the sibling steps/boxes lying on the way (obstacles).
+  const edgePath = (e, prefix, sz, lv) => {
+    const a = pos(prefix + e.src), b = pos(prefix + e.dst), za = sz[e.src], zb = sz[e.dst];
+    if (e.src === e.dst) return { d: `M${a.x + za.w},${a.y + 14} c50,-10 50,34 0,24`, lx: a.x + za.w + 34, ly: a.y + za.h / 2, ex: a.x + za.w, ey: a.y + 38 };
+    const obs = lv.steps.filter((s) => s.id !== e.src && s.id !== e.dst).map((s) => { const p = pos(prefix + s.id), z = sz[s.id]; return { x: p.x - 12, y: p.y - 8, r: p.x + z.w + 12, b: p.y + z.h + 8 }; });
+    const hits = (x1, y1, x2, y2) => obs.filter((o) => { for (let t = 0; t <= 1; t += 0.05) {
+      const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t; if (px >= o.x && px <= o.r && py >= o.y && py <= o.b) return true; } return false; });
+    // Point of a step's right (dir 1) or left (-1) side, as close to height `y` as its shape allows.
+    const kind = Object.fromEntries(lv.steps.map((s) => [s.id, s.kind]));
+    const side = (id, p, z, dir, y) => kind[id] === "initial" ? [p.x + z.w / 2 + dir * 18, p.y + z.h - 18]
+      : kind[id] === "final" ? [p.x + z.w / 2 + dir * 19, p.y + 20]
+      : [dir > 0 ? p.x + z.w : p.x, Math.min(Math.max(y, p.y + NODE_H / 2), p.y + z.h - NODE_H / 2)];
+    const sides = (da, db) => { const pa = side(e.src, a, za, da, b.y + zb.h / 2); return [pa, side(e.dst, b, zb, db, pa[1])]; };
+    if (b.y >= a.y + za.h + 20) {
+      const x1 = a.x + za.w / 2, y1 = a.y + za.h, x2 = b.x + zb.w / 2, y2 = b.y, k = Math.max(30, (y2 - y1) / 2);
+      const hs = hits(x1, y1, x2, y2);
+      if (!hs.length) return { d: `M${x1},${y1} C${x1},${y1 + k} ${x2},${y2 - k} ${x2},${y2}`, lx: (x1 + x2) / 2 + 4, ly: (y1 + y2) / 2, ex: x2, ey: y2 };
+      // Detour: a vertical lane beside the obstacles, reached from the side of the step when the way is free.
+      const left = Math.min(...hs.map((o) => o.x)) - 14, right = Math.max(...hs.map((o) => o.r)) + 14, mid = (x1 + x2) / 2;
+      const wx = Math.abs(mid - left) < Math.abs(mid - right) ? left : right, dir = wx === right ? 1 : -1, j = 14;
+      const [pa, pb] = sides(dir, dir), free = ([x, y]) => dir * (wx - x) > 0 && !hits(x, y, wx, y).length;
+      const pts = [...(free(pa) ? [pa, [wx, pa[1]]] : [[x1, y1], [x1, y1 + j], [wx, y1 + j]]),
+        ...(free(pb) ? [[wx, pb[1]], pb] : [[wx, y2 - j], [x2, y2 - j], [x2, y2]])];
+      const [ex, ey] = pts[pts.length - 1];
+      return { d: rounded(pts), lx: wx + dir * 6, ly: (y1 + y2) / 2, anchor: dir > 0 ? "start" : "end", ex, ey };
+    }
+    // Target beside the source: from the side facing it to the side facing back.
+    const gap = 30, dir = b.x >= a.x + za.w + gap ? 1 : b.x + zb.w <= a.x - gap ? -1 : 0;
+    if (dir) {
+      const [[x1, y1], [x2, y2]] = sides(dir, -dir), k = Math.max(30, Math.abs(x2 - x1) / 2);
+      return { d: `M${x1},${y1} C${x1 + dir * k},${y1} ${x2 - dir * k},${y2} ${x2},${y2}`, lx: (x1 + x2) / 2, ly: (y1 + y2) / 2 - 8, ex: x2, ey: y2 };
+    }
+    // Target above (or overlapping): loop through a vertical lane on the left or on the right, whichever is closer.
+    const loop = (dir) => {
+      const [[x1, y1], [x2, y2]] = sides(dir, dir), far = Math.max(dir * x1, dir * x2);
+      let lane = far + 14;  // in a mirrored space when dir is -1, so that "further out" is always "greater"
+      for (const o of obs) {
+        const lo = Math.min(dir * o.x, dir * o.r) + 12, hi = lo + o.r - o.x - 24;  // the obstacle without its margin
+        if (o.b >= Math.min(y1, y2) && o.y <= Math.max(y1, y2) && lo < lane && hi > far) lane = hi + 14;
+      }
+      return { out: lane - far, d: rounded([[x1, y1], [dir * lane, y1], [dir * lane, y2], [x2, y2]]),
+        lx: dir * (lane + 6), ly: (y1 + y2) / 2, anchor: dir > 0 ? "start" : "end", ex: x2, ey: y2 };
+    };
+    const r = loop(1), l = loop(-1);
+    return l.out < r.out ? l : r;
+  };
+
+  // Renders one level (edges + nodes); boxes recursively render their own level inside.
+  // `org` is the absolute origin of this level's coordinate space.
+  // Size of a screen pixel in graph units, so that the arrowhead grips stay easy to grab when zoomed out.
+  const px = svg.current ? Math.max(1, view.w / (svg.current.clientWidth || view.w)) : 1;
+  const renderLevel = (lv, prefix, org) => {
+    const sz = Object.fromEntries(lv.steps.map((s) => [s.id, stepSize(s, prefix, positions)]));
+    const edges = [];
+    for (const [src, labels] of Object.entries(lv.transitions))
+      for (const [label, dst] of Object.entries(labels)) if (sz[src] && sz[dst]) edges.push({ src, dst, label });
+    const paths = edges.map((e) => edgePath(e, prefix, sz, lv));
+    const isSel = (e) => edgeSel && edgeSel.prefix === prefix && edgeSel.src === e.src && edgeSel.label === e.label;
+    const pickEdge = (e) => (ev) => { ev.stopPropagation(); setSelected(null); setEdgeSel({ prefix, src: e.src, label: e.label }); };
+    return html`<g>
+      ${edges.map((e, i) => { const p = paths[i], on = isSel(e), pick = pickEdge(e);
+        return html`<g key=${e.src + ">" + e.label}>
+        <path class=${"edge" + (on ? " sel" : "")} d=${p.d} marker-end="url(#arrow)" />
+        <path class="hit" d=${p.d} onMouseDown=${pick} />
+        <text class=${"edge-label" + (on ? " sel" : "")} x=${p.lx} y=${p.ly} text-anchor=${p.anchor || "middle"} onMouseDown=${pick}>${e.label}</text></g>`; })}
+      ${lv.steps.map((s) => { const key = prefix + s.id, p = pos(key), { w, h } = sz[s.id], isBox = s.kind === "box";
+        const inner = { x: org.x + p.x + PAD, y: org.y + p.y + HEADER };
+        return html`
+        <g key=${s.id} class=${`node ${s.kind} ${selected === key ? "sel" : ""}`} transform=${`translate(${p.x},${p.y})`}
+           onMouseDown=${(ev) => { const pt = toPoint(ev); drag.current = { key, prefix, id: s.id, kind: s.kind, w, h, start: pt, offX: pt.x - org.x - p.x, offY: pt.y - org.y - p.y }; setSelected(key); setEdgeSel(null); ev.stopPropagation(); }}
+           onMouseUp=${(ev) => { if (link && link.prefix === prefix && s.kind !== "initial") { ev.stopPropagation(); connect(prefix, s.id); }
+             else if (rt && rt.prefix === prefix && s.kind !== "initial" && s.id !== rt.dst) { ev.stopPropagation(); const r = rt; setRt(null);
+               run({ op: "retarget_transition", step: r.src, label: r.label, target: s.id }, pathOf(prefix)).then(() => setEdgeSel({ prefix, src: r.src, label: r.label })); } }}>
+          <rect class="box" width=${w} height=${h} />
+          ${s.kind === "initial" ? html`<circle class="marker" cx=${w / 2} cy=${h - 18} r="18" />
+            <text x=${w / 2 + 28} y=${h - 12}>${s.id}</text>`
+          : s.kind === "final" ? html`<circle class="marker-out" cx=${w / 2} cy="20" r="19" /><circle class="marker" cx=${w / 2} cy="20" r="11" />
+            <text x=${w / 2 + 30} y="26">${s.id}</text>`
+          : isBox ? html`<text class="k" x="12" y="22">box · ${s.id}</text>`
+          : html`<text class="k" x=${w / 2} y="22" text-anchor="middle">${s.kind}</text>
+            <text x=${w / 2} y="45" text-anchor="middle">${s.id}</text>`}
+          ${isBox && html`<g transform=${`translate(${PAD},${HEADER})`}>${renderLevel(s.workflow, key + "/", inner)}</g>`}
+          ${s.kind !== "final" && html`<circle class="handle" cx=${w / 2} cy=${h} r="7" title="glisser vers une étape pour créer une transition"
+            onMouseDown=${(ev) => { ev.stopPropagation(); setSelected(key); setEdgeSel(null);
+              setLink({ src: s.id, prefix, from: { x: org.x + p.x + w / 2, y: org.y + p.y + h }, to: toPoint(ev) }); }} />`}
+          </g>`; })}
+      ${edges.map((e, i) => { const p = paths[i];
+        return html`<g key=${"grip" + e.src + ">" + e.label} class=${"grip" + (isSel(e) ? " sel" : "")}
+          onMouseDown=${(ev) => { pickEdge(e)(ev); setRt({ prefix, src: e.src, label: e.label, dst: e.dst, from: { x: org.x + p.ex, y: org.y + p.ey }, to: toPoint(ev) }); }}>
+          <title>Glisser vers une autre étape pour changer la cible</title>
+          <circle class="griphit" cx=${p.ex} cy=${p.ey} r=${10 * px} /><circle class="gripdot" cx=${p.ex} cy=${p.ey} r=${5 * px} /></g>`; })}
+    </g>`;
+  };
+
+  return html`<div class="graph">
+    <div class="row">
+      <select style=${{ width: 110 }} value=${kind} onChange=${(e) => setKind(e.target.value)}>
+        ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select>
+      <button onClick=${addStep} title="Ajoute dans la box sélectionnée, sinon au niveau de la sélection">+ Étape</button>
+      <button disabled=${!selected} onClick=${() => { const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }}>Supprimer</button>
+      <button class="primary" onClick=${doArrange}>Arrange</button>
+      <button title="Ajuster" onClick=${() => fit()}>⤢</button><button onClick=${() => { const v = view; zoom(0.8, v.x + v.w / 2, v.y + v.h / 2); }}>+</button><button onClick=${() => { const v = view; zoom(1.25, v.x + v.w / 2, v.y + v.h / 2); }}>−</button>
+      <span class="grow"></span>
+      <button onClick=${() => setMode(mode === "graph" ? "scxml" : "graph")}>${mode === "graph" ? "SCXML" : "Graphe"}</button>
+    </div>
+    ${mode === "scxml" ? html`<pre>${state.scxml}</pre>` : html`
+    <svg ref=${svg} class=${rt ? "retarget" : ""} viewBox=${`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMinYMin meet" onMouseMove=${onMove} onMouseUp=${onUp} onMouseLeave=${onUp}
+         onMouseDown=${(e) => { if (e.target === svg.current) { setSelected(null); setEdgeSel(null); pan.current = { x: e.clientX, y: e.clientY, view }; } }}>
+      <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0,0 L10,5 L0,10 z" fill="#5b6574" /></marker></defs>
+      ${renderLevel(wf, "", { x: 0, y: 0 })}
+      ${ghost && ghost.target.rect && html`<rect class="drop" x=${ghost.target.rect.x} y=${ghost.target.rect.y} width=${ghost.target.rect.w} height=${ghost.target.rect.h} />`}
+      ${ghost && html`<rect class="ghostbox" x=${ghost.x} y=${ghost.y} width=${ghost.w} height=${ghost.h} />`}
+      ${rt && html`<line class="ghost" x1=${rt.from.x} y1=${rt.from.y} x2=${rt.to.x} y2=${rt.to.y} />`}
+      ${link && html`<line class="ghost" x1=${link.from.x} y1=${link.from.y} x2=${link.to.x} y2=${link.to.y} />`}
+    </svg>`}
+  </div>`;
+}
+
+// Partial reference being typed before the caret: after an unclosed `{{` in a prompt
+// ("template"), or the identifier under the caret in a condition ("expr").
+const refToken = (text, caret, mode) => {
+  const before = text.slice(0, caret);
+  if (mode === "template") {
+    const open = before.lastIndexOf("{{");
+    if (open < 0 || before.indexOf("}}", open) >= 0) return null;
+    const part = before.slice(open + 2);
+    const m = /^\s*([\w.-]*)$/.exec(part);
+    return m ? { start: caret - m[1].length, word: m[1] } : null;
+  }
+  const m = /[A-Za-z_][\w.-]*$/.exec(before);
+  return m ? { start: caret - m[0].length, word: m[0] } : { start: caret, word: "" };
+};
+
+const matchRefs = (refs, word) => {
+  const w = word.toLowerCase();
+  const head = refs.filter((r) => r.ref.toLowerCase().startsWith(w));
+  const rest = w ? refs.filter((r) => !head.includes(r) && r.ref.toLowerCase().includes(w)) : [];
+  return [...head, ...rest];
+};
+
+// Text field; with `refs` ([{ref, info}]) it suggests references to step outputs
+// (`{{` in a prompt, any identifier in a condition, Ctrl+Space to force).
+function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "template" }) {
+  const asText = kind === "json" ? JSON.stringify(value ?? null, null, 2) : value ?? "";
+  const [v, setV] = useState(asText);
+  const [menu, setMenu] = useState(null);
+  const el = useRef();
+  const caret = useRef(null);
+  useEffect(() => setV(asText), [asText]);
+  useEffect(() => { if (caret.current != null && el.current) { el.current.setSelectionRange(caret.current, caret.current); caret.current = null; } }, [v]);
+  const commit = () => {
+    setMenu(null);
+    if (v === asText) return;
+    if (kind === "json") { try { onCommit(JSON.parse(v)); } catch { onCommit(undefined, "JSON invalide"); } }
+    else onCommit(v);
+  };
+  const suggest = (text, pos, force) => {
+    if (!refs?.length) return;
+    const t = refToken(text, pos, refMode);
+    if (!t || (refMode === "expr" && !t.word && !force)) return setMenu(null);
+    const items = matchRefs(refs, t.word).slice(0, 12);
+    setMenu(items.length ? { ...t, items, i: 0 } : null);
+  };
+  const pick = (r) => {
+    const end = menu.start + menu.word.length;
+    let after = v.slice(end);
+    const tail = /^[\w.-]*/.exec(after)[0]; after = after.slice(tail.length);
+    let ins = r.ref;
+    if (refMode === "template" && !/^\s*\??\s*\}\}/.test(after)) ins += "}}";
+    caret.current = menu.start + ins.length;
+    setV(v.slice(0, menu.start) + ins + after); setMenu(null);
+  };
+  const onKey = (e) => {
+    if (menu) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const n = menu.items.length;
+        setMenu({ ...menu, i: (menu.i + (e.key === "ArrowDown" ? 1 : n - 1)) % n }); return; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pick(menu.items[menu.i]); return; }
+      if (e.key === "Escape") { e.preventDefault(); setMenu(null); return; }
+    }
+    if (e.key === " " && e.ctrlKey && refs?.length) { e.preventDefault(); suggest(v, e.target.selectionStart, true); return; }
+    if (kind) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); } }
+    else if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") setV(asText);
+  };
+  const onInput = (e) => { setV(e.target.value); suggest(e.target.value, e.target.selectionStart); };
+  const common = { ref: el, value: v, onInput, onBlur: commit, onKeyDown: onKey,
+    onClick: (e) => menu && suggest(v, e.target.selectionStart) };
+  return html`<div class="field"><label>${label}</label>
+    ${kind ? html`<textarea rows=${kind === "json" ? 4 : 5} ...${common} />`
+      : html`<input placeholder=${placeholder || ""} ...${common} />`}
+    ${menu && html`<div class="refmenu">${menu.items.map((r, i) => html`
+      <div key=${r.ref} class=${"refitem" + (i === menu.i ? " on" : "")}
+        onMouseDown=${(e) => { e.preventDefault(); pick(r); }} onMouseEnter=${() => setMenu({ ...menu, i })}>
+        <span>${r.ref}</span><span class="info">${r.info}</span></div>`)}</div>`}
+    ${refs?.length && refMode === "template" ? html`<div class="hint">Tape <code>{{</code> pour insérer une variable (Ctrl+Espace).</div>` : null}
+  </div>`;
+}
+
+// Visual editor for a JSON schema describing an object: one row per property (name, kind,
+// required, description), nested for objects, arrays and compositions. A kind is a type or a
+// composition (allOf/oneOf/anyOf: a list of variants, not: one schema); an object can also hold
+// composition groups next to its properties ("+ oneOf", ...). Keywords it does not show (enum,
+// ...) are kept as they are; a schema of unknown kind is edited as JSON; the "JSON" toggle
+// edits the raw schema.
+const TYPES = ["string", "number", "integer", "boolean", "array", "object"];
+const GROUPS = ["allOf", "oneOf", "anyOf"], COMBINATORS = [...GROUPS, "not"];
+const GROUP_HINT = { allOf: "toutes les variantes", oneOf: "exactement une variante",
+  anyOf: "au moins une variante", not: "ne doit pas valider" };
+const SHAPE = ["type", "items", "properties", "required", ...COMBINATORS];
+const strip = (schema, keys) => Object.fromEntries(Object.entries(schema).filter(([k]) => !keys.includes(k)));
+const kindOf = (schema) => {
+  if (TYPES.includes(schema.type)) return schema.type;
+  const present = COMBINATORS.filter((c) => c in schema);
+  return !("type" in schema) && present.length === 1 ? present[0] : "";
+};
+const retype = (schema, kind) => {
+  const rest = strip(schema, SHAPE);
+  if (COMBINATORS.includes(kind)) {  // the current schema, if typed, becomes the first variant
+    const { description: _d, ...first } = schema, sub = kindOf(schema) ? first : { type: "string" };
+    return { ...rest, [kind]: kind === "not" ? sub : [sub] };
+  }
+  return { ...rest, type: kind, ...(kind === "array" ? { items: { type: "string" } } : kind === "object" ? { properties: {} } : {}) };
+};
+
+function KindSelect({ schema, onChange }) {
+  const kind = kindOf(schema);
+  return html`<select value=${kind} onChange=${(e) => onChange(retype(schema, e.target.value))}>
+    ${!kind && html`<option value="">autre</option>`}
+    ${TYPES.map((t) => html`<option key=${t}>${t}</option>`)}
+    <optgroup label="composition">${COMBINATORS.map((c) => html`<option key=${c}>${c}</option>`)}</optgroup></select>`;
+}
+
+// Kind of a schema, plus the kind of its items for an array.
+function KindControls({ schema, onChange }) {
+  const isArray = schema.type === "array";
+  return html`<${KindSelect} schema=${schema} onChange=${onChange} />
+    ${isArray && html`<span class="of">de</span>`}
+    ${isArray && html`<${KindSelect} schema=${schema.items || {}} onChange=${(s) => onChange({ ...schema, items: s })} />`}`;
+}
+
+// What goes under a schema's row: properties, variants, an array's items, or raw JSON.
+function SchemaBody({ schema, onChange, outer = [] }) {
+  const kind = kindOf(schema);
+  if (kind === "object") return html`<${SchemaProps} schema=${schema} onChange=${onChange} outer=${outer} />`;
+  if (COMBINATORS.includes(kind)) return html`<div class="schema"><${Compositions} schema=${schema} onChange=${onChange} outer=${outer} /></div>`;
+  if (kind === "array") {
+    const items = schema.items || {}, k = kindOf(items);
+    return k === "object" || COMBINATORS.includes(k) || !k
+      ? html`<${SchemaBody} schema=${items} onChange=${(s) => onChange({ ...schema, items: s })} />` : null;
+  }
+  if (kind) return null;
+  return html`<div class="schema"><${Field} label="" kind="json" value=${schema}
+    onCommit=${(v) => { if (v && typeof v === "object" && !Array.isArray(v)) onChange(v); }} /></div>`;
+}
+
+// The allOf/oneOf/anyOf/not groups of a schema, one box each. `outer`: the fields of the object
+// holding the groups, which a variant can require ("exactly one of a, b").
+function Compositions({ schema, onChange, outer = [] }) {
+  const drop = (key) => onChange(strip(schema, [key]));
+  return COMBINATORS.filter((c) => c in schema).map((c) => {
+    const close = html`<button title=${"supprimer le groupe " + c} onClick=${() => drop(c)}>×</button>`;
+    if (c === "not") {
+      const sub = schema.not && typeof schema.not === "object" ? schema.not : {};
+      const set = (s) => onChange({ ...schema, not: s });
+      return html`<div key=${c} class="schgroup">
+        <div class="schrow"><b>not</b><span class="of">${GROUP_HINT.not}</span><${KindControls} schema=${sub} onChange=${set} />${close}</div>
+        <${SchemaBody} schema=${sub} onChange=${set} outer=${outer} /></div>`;
+    }
+    const variants = Array.isArray(schema[c]) ? schema[c] : [];
+    const set = (list) => onChange(list.length ? { ...schema, [c]: list } : strip(schema, [c]));
+    const update = (i, s) => set(variants.map((v, j) => (j === i ? s : v)));
+    return html`<div key=${c} class="schgroup">
+      <div class="schrow"><b>${c}</b><span class="of">${GROUP_HINT[c]}</span>${close}</div>
+      ${variants.map((v, i) => html`<div key=${i} class="schfield">
+        <div class="schrow"><span class="of">#${i + 1}</span>
+          <${KindControls} schema=${v} onChange=${(s) => update(i, s)} />
+          <button title="supprimer la variante" onClick=${() => set(variants.filter((_, j) => j !== i))}>×</button></div>
+        <${SchemaBody} schema=${v} onChange=${(s) => update(i, s)} outer=${outer} /></div>`)}
+      <button onClick=${() => set([...variants, { type: "object", properties: {} }])}>+ Variante</button>
+    </div>`; });
+}
+
+function SchemaProps({ schema, onChange, outer = [] }) {
+  const props = schema.properties || {}, req = schema.required || [];
+  const set = (properties, required) => { const { required: _r, ...rest } = schema;
+    onChange({ ...rest, properties, ...(required.length ? { required } : {}) }); };
+  const update = (name, sub) => set({ ...props, [name]: sub }, req);
+  const rename = (name, to) => { to = to.trim(); if (!to || to === name || to in props) return;
+    set(Object.fromEntries(Object.entries(props).map(([k, v]) => [k === name ? to : k, v])), req.map((r) => (r === name ? to : r))); };
+  const remove = (name) => { const { [name]: _, ...others } = props; set(others, req.filter((r) => r !== name)); };
+  const add = () => { let i = 1; while (`field${i}` in props) i++;
+    set({ ...props, [`field${i}`]: { type: "string" } }, [...req, `field${i}`]); };
+  const addGroup = (c) => { const blank = { type: "object", properties: {} }; onChange({ ...schema, [c]: c === "not" ? blank : [blank] }); };
+  return html`<div class="schema">
+    ${Object.entries(props).map(([name, sub]) => {
+      const describe = (v) => { const { description: _d, ...rest } = sub; update(name, v.trim() ? { ...rest, description: v.trim() } : rest); };
+      return html`<div key=${name} class="schfield">
+        <div class="schrow">
+          <${Field} label="" value=${name} placeholder="nom" onCommit=${(v) => rename(name, v)} />
+          <${KindControls} schema=${sub} onChange=${(s) => update(name, s)} />
+          <label class="req" title="champ obligatoire"><input type="checkbox" checked=${req.includes(name)}
+            onChange=${(e) => set(props, e.target.checked ? [...req, name] : req.filter((r) => r !== name))} /> requis</label>
+          <button title="supprimer le champ" onClick=${() => remove(name)}>×</button>
+        </div>
+        <${Field} label="" value=${sub.description || ""} placeholder="description (optionnelle)" onCommit=${describe} />
+        <${SchemaBody} schema=${sub} onChange=${(s) => update(name, s)} />
+      </div>`; })}
+    ${outer.length || req.some((r) => !(r in props)) ? html`<div class="schrow schouter"><span class="of">exige aussi</span>
+      ${req.filter((r) => !(r in props)).map((r) => html`<span key=${r} class="chip">${r}
+        <button title="ne plus exiger ce champ" onClick=${() => set(props, req.filter((x) => x !== r))}>×</button></span>`)}
+      ${outer.some((o) => !req.includes(o) && !(o in props)) && html`<select value="" title="exiger un champ de l'objet englobant"
+        onChange=${(e) => e.target.value && set(props, [...req, e.target.value])}><option value="">+ champ…</option>
+        ${outer.filter((o) => !req.includes(o) && !(o in props)).map((o) => html`<option key=${o}>${o}</option>`)}</select>`}</div>` : null}
+    <${Compositions} schema=${schema} onChange=${onChange} outer=${Object.keys(props)} />
+    <div class="schadd"><button onClick=${add}>+ Champ</button>
+      ${COMBINATORS.filter((c) => !(c in schema)).map((c) => html`<button key=${c} title=${GROUP_HINT[c]} onClick=${() => addGroup(c)}>+ ${c}</button>`)}</div>
+  </div>`;
+}
+
+function SchemaEditor({ label, value, onCommit }) {
+  const [raw, setRaw] = useState(false);
+  const visual = value == null || value.type === "object";
+  return html`<div>
+    <div class="schhead"><label>${label}</label>
+      <button disabled=${!visual} title=${visual ? "" : "Ce schéma n'est pas un objet : édition en JSON uniquement"}
+        onClick=${() => setRaw(!raw)}>${raw || !visual ? "Visuel" : "JSON"}</button></div>
+    ${raw || !visual ? html`<${Field} label="" kind="json" value=${value} onCommit=${onCommit} />`
+      : html`<${SchemaProps} schema=${value || { type: "object", properties: {} }}
+          onChange=${(s) => onCommit(Object.keys(s.properties).length || COMBINATORS.some((c) => c in s) ? s : null)} />`}
+  </div>`;
+}
+
+function EdgeSettings({ wf, edge, run, setEdgeSel }) {
+  const target = wf.transitions[edge.src]?.[edge.label];
+  if (target === undefined) return null;
+  const rename = (label) => { label = label.trim(); if (!label || label === edge.label) return;
+    run({ ops: [{ op: "add_transition", step: edge.src, label, target }, { op: "remove_transition", step: edge.src, label: edge.label }] })
+      .then(() => setEdgeSel({ src: edge.src, label })); };
+  return html`<div class="settings"><h3 style=${{ margin: 0 }}>Transition</h3>
+    <div><label>de</label><input value=${edge.src} disabled /></div>
+    <${Field} label="label" value=${edge.label} onCommit=${rename} />
+    <div><label>vers</label><select value=${target}
+      onChange=${(e) => run({ op: "retarget_transition", step: edge.src, label: edge.label, target: e.target.value })}>
+      ${wf.steps.filter((s) => s.kind !== "initial").map((s) => html`<option key=${s.id}>${s.id}</option>`)}</select></div>
+    <button onClick=${() => run({ op: "remove_transition", step: edge.src, label: edge.label }).then(() => setEdgeSel(null))}>Supprimer la transition</button>
+  </div>`;
+}
+
+// Fields holding a template (`{{ref}}`) or an expression over references.
+const REF_FIELDS = { prompt: "template", system_prompt: "template", questions: "expr" };
+
+function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel, refKey }) {
+  const wf = state.workflow;
+  if (edgeSel) return html`<${EdgeSettings} wf=${wf} edge=${edgeSel} run=${run} setEdgeSel=${setEdgeSel} />`;
+  const step = wf.steps.find((s) => s.id === selected);
+  const [newLabel, setNewLabel] = useState("");
+  if (!step) return html`<div class="settings"><h3 style=${{ margin: 0 }}>Workflow</h3>
+    <${Field} label="name" value=${wf.name} onCommit=${(v) => run({ op: "set_properties", name: v })} />
+    <${Field} label="max_steps" value=${String(wf.max_steps)} onCommit=${(v) => run({ op: "set_properties", max_steps: v })} />
+    <div style=${{ color: "var(--dim)" }}>Sélectionne une étape pour éditer ses paramètres.</div></div>`;
+  const wiring = wf.transitions[step.id] || {};
+  const refs = state.references?.[refKey] || { prompt: [], condition: [] };
+  const ids = wf.steps.map((s) => s.id);
+  return html`<div class="settings">
+    <${Field} key=${"id" + step.id} label="id" value=${step.id}
+      onCommit=${(v) => { v = v.trim(); if (v) run({ op: "rename_step", step: step.id, new_id: v }).then(() => setSelected(v)); }} />
+    <div><label>kind</label><select value=${step.kind}
+      onChange=${(e) => run({ op: "change_step_kind", step: step.id, kind: e.target.value, fields: defaults(e.target.value) })}>
+      ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select></div>
+    ${(FIELDS[step.kind] || []).map(([f, t]) => html`<${t === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
+      refs=${REF_FIELDS[f] && (REF_FIELDS[f] === "expr" ? refs.condition : refs.prompt)} refMode=${REF_FIELDS[f]}
+      onCommit=${(v, err) => err ? setError(err) : run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`)}
+    ${step.kind !== "final" && html`<div><label>transitions</label>
+      ${Object.entries(wiring).map(([label, target]) => html`<div class="trrow" key=${label}>
+        <${Field} key=${label} label="" value=${label} onCommit=${(v) => { v = v.trim(); if (v) run({ ops: [{ op: "add_transition", step: step.id, label: v, target }, { op: "remove_transition", step: step.id, label }] }); }} /><select value=${target}
+          onChange=${(e) => run({ op: "retarget_transition", step: step.id, label, target: e.target.value })}>
+          ${ids.filter((i) => i !== wf.steps.find((s) => s.kind === "initial")?.id).map((i) => html`<option key=${i}>${i}</option>`)}</select>
+        <button onClick=${() => run({ op: "remove_transition", step: step.id, label })}>×</button>
+        <div class="trcond"><${Field} key=${"cond" + step.id + label} label="" value=${(step.conditions || {})[label] || ""}
+          placeholder="condition, ex. ${step.id}.score >= 7" refs=${refs.condition} refMode="expr"
+          onCommit=${(v) => run({ op: "set_condition", step: step.id, label, condition: v })} /></div></div>`)}
+      <form class="trrow" onSubmit=${(e) => { e.preventDefault(); const t = ids.find((i) => i !== step.id && wf.steps.find((s) => s.id === i).kind !== "initial") || step.id;
+        if (newLabel.trim()) run({ op: "add_transition", step: step.id, label: newLabel.trim(), target: t }).then(() => setNewLabel("")); }}>
+        <input placeholder="nouveau label" value=${newLabel} onInput=${(e) => setNewLabel(e.target.value)} />
+        <span></span><button>+</button></form></div>`}
+  </div>`;
+}
+
+function App() {
+  const [names, setNames] = useState([]);
+  const [state, setState] = useState(null);
+  const [positions, setPositions] = useState({});
+  const [selected, setSelected] = useState(null);
+  const [edgeSel, setEdgeSel] = useState(null);
+  const [error, setError] = useState("");
+  const [kinds, setKinds] = useState([]);
+  const [chatClients, setChatClients] = useState([]);
+  const savePositions = (p) => api("PUT", `/workflows/${state.name}/positions`, { positions: p }).catch(() => {});
+
+  // Level the settings pane works on: the selected edge's, else the selected step's.
+  const wf = state?.workflow;
+  const selLevel = edgeSel ? edgeSel.prefix : selected ? splitKey(selected).prefix : "";
+  const lvWf = wf && levelOf(wf, selLevel);
+  useEffect(() => { if (wf && !lvWf) { setSelected(null); setEdgeSel(null); } }, [wf, lvWf]);
+
+  const apply = useCallback((s) => {
+    setState(s);
+    setPositions((old) => fillMissing(s.workflow, { ...s.positions, ...old }));
+  }, []);
+  const refresh = () => api("GET", "/workflows").then((r) => setNames(r.workflows));
+  useEffect(() => { refresh(); api("GET", "/meta").then((m) => { setKinds(m.steps); setChatClients(m.chat_clients || []); }); }, []);
+
+  const select = async (n) => {
+    setError(""); setSelected(null); setEdgeSel(null); setPositions({});
+    try { apply(await api("GET", `/workflows/${n}`)); } catch (e) { setError(e.message); }
+  };
+  const create = async (name) => { try { setPositions({}); apply(await api("POST", "/workflows", { name })); refresh(); } catch (e) { setError(e.message); } };
+  const del = async (n) => { if (!confirm(`Supprimer ${n} ?`)) return;
+    await api("DELETE", `/workflows/${n}`); if (state?.name === n) setState(null); refresh(); };
+  const run = async (op, path = []) => { setError(""); try { const s = await api("POST", `/workflows/${state.name}/ops`, { ...op, path }); apply(s); refresh(); }
+    catch (e) { setError(e.message); throw e; } };
+  const onChat = (s) => { apply(s); refresh(); };
+  const quiet = (op, path) => run(op, path).catch(() => {});
+
+  const selId = selected && !edgeSel ? splitKey(selected).id : null;
+  return html`<div class="app">
+    <${WorkflowList} names=${names} current=${state?.name} onSelect=${select} onCreate=${create} onDelete=${del} />
+    <div class="pane" style=${{ minHeight: 0 }}>
+      <${Chat} state=${state} onUpdate=${onChat} setError=${setError} clients=${chatClients} />
+      ${error && html`<div class="err">${error}</div>`}
+    </div>
+    <div class="pane right">
+      ${state ? html`
+        <${Graph} state=${state} positions=${positions} setPositions=${setPositions} savePositions=${savePositions} selected=${selected}
+          setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${quiet} kinds=${kinds} />
+        ${lvWf && html`<${Settings} state=${{ ...state, workflow: lvWf }} selected=${selId}
+          setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
+          run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}
+          edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} refKey=${selId && selLevel + selId} />`}`
+      : html`<div class="settings">Choisis ou crée un workflow.</div>`}
+    </div>
+  </div>`;
+}
+
+createRoot(document.getElementById("root")).render(html`<${App} />`);
