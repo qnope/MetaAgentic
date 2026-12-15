@@ -108,8 +108,17 @@ function Chat({ state, onUpdate, setError, clients }) {
     catch (err) { setError(err.message); }
     setBusy(false);
   };
+  // Empties the conversation: the agent only sees this history, so the next message starts fresh.
+  const clear = async () => {
+    if (!state?.chat.length || busy || !confirm("Vider la conversation ?")) return;
+    setError("");
+    try { onUpdate(await api("DELETE", `/workflows/${state.name}/chat`)); }
+    catch (err) { setError(err.message); }
+  };
   return html`<div class="pane">
-    <h2>Conversation</h2>
+    <h2 class="chathead">Conversation
+      <button title="Vider la conversation (le workflow n'est pas modifié)" disabled=${!state?.chat.length || busy}
+        onClick=${clear}>Vider</button></h2>
     <${ChatSettings} clients=${clients} ...${settings} />
     <div class="msgs">
       ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>${m.content}</div>`)}
