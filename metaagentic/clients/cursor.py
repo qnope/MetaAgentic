@@ -18,6 +18,10 @@ class CursorClient(CliClient):
     workspace. With `mcp_servers`, each call therefore runs in a temporary workspace holding
     only that file (`--workspace <tmp> --trust --approve-mcps`): the agent then works on that
     empty folder, not on the current directory.
+    `--approve-mcps` only approves loading the servers: in print mode every tool call that
+    needs approval is rejected. The workspace therefore also holds `.cursor/cli.json`, whose
+    `permissions.allow` lists `Mcp(<server>:*)` for each server, so their tools run without
+    `--force` (which would also allow shell commands).
     """
 
     name = "cursor"
@@ -53,6 +57,11 @@ class CursorClient(CliClient):
                    for name, s in self.mcp_servers.items()}
         return {"mcpServers": servers}
 
+    def cli_config(self) -> dict:
+        """`.cursor/cli.json` content: pre-approves every tool of the given MCP servers."""
+        return {"permissions": {"allow": [f"Mcp({name}:*)" for name in self.mcp_servers],
+                                "deny": []}}
+
     def mcp_args(self):
         if not self._workspace:
             return []
@@ -62,9 +71,10 @@ class CursorClient(CliClient):
         if not self.mcp_servers:
             return super().complete(prompt, system_prompt, model, effort, json_schema)
         with tempfile.TemporaryDirectory(prefix="metaagentic-cursor-") as tmp:
-            config = Path(tmp) / ".cursor" / "mcp.json"
-            config.parent.mkdir()
-            config.write_text(json.dumps(self.mcp_config(), indent=2), encoding="utf-8")
+            folder = Path(tmp) / ".cursor"
+            folder.mkdir()
+            for file, content in (("mcp.json", self.mcp_config()), ("cli.json", self.cli_config())):
+                (folder / file).write_text(json.dumps(content, indent=2), encoding="utf-8")
             self._workspace = tmp
             try:
                 return super().complete(prompt, system_prompt, model, effort, json_schema)
