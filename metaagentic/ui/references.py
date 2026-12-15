@@ -5,7 +5,7 @@ is reachable through transitions, nearest first), each as `{{id}}`, one `{{id.fi
 it is known to output and `{{history.id}}`. A step's fields come from its `json_schema` when it
 has one (top-level properties, also those of its `allOf`/`oneOf`/`anyOf` branches, the reserved
 `transition` excepted), else `output` (plus
-`prompt`/`answers` for a human step). In a condition, the step's own id is its current output,
+`prompt`/`answers` for a human step, the `output_fields` a plugin kind declares). In a condition, the step's own id is its current output,
 so it is always offered there; in a prompt, only when the step is in a loop.
 
 Works on the workflow JSON (`Workflow.to_dict`); boxes are scoped: a step inside a box only
@@ -15,7 +15,8 @@ from __future__ import annotations
 
 from collections import deque
 
-from ..steps.base import OUTPUT_KEY, TRANSITION_KEY
+from ..steps.base import OUTPUT_KEY, TRANSITION_KEY, StepError
+from ..steps.registry import step_class
 from ..steps.human import ANSWERS_KEY, PROMPT_KEY
 from ..steps.template import HISTORY_REF, INPUT_REF, PREVIOUS_REF
 
@@ -30,6 +31,12 @@ def fields(step: dict) -> list[str]:
         keys = [k for k in _schema_properties(schema) if k != TRANSITION_KEY]
         if keys or isinstance(schema.get("properties"), dict):
             return list(dict.fromkeys(keys))
+    try:
+        declared = step_class(kind).output_fields(step)
+    except StepError:
+        declared = None
+    if declared is not None:
+        return list(declared)
     if kind == "human":
         return [OUTPUT_KEY, PROMPT_KEY] + ([ANSWERS_KEY] if step.get("questions") else [])
     return [OUTPUT_KEY]

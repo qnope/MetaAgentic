@@ -38,16 +38,28 @@ def create_step(data: dict) -> Step:
             parse(expression)
         except StepError as e:
             raise StepError(f"step {data.get('id')!r}: {e}") from None
-    try:
-        cls = _REGISTRY[kind]
-    except KeyError:
-        raise StepError(
-            f"unknown step kind {kind!r} (known: {', '.join(sorted(_REGISTRY))})") from None
-    step = cls.from_dict(options)
+    step = step_class(kind).from_dict(options)
     step.transitions = list(transitions)
     step.conditions = dict(conditions)
     return step
 
 
+def step_class(kind: str) -> type[Step]:
+    """The class registered for `kind`, loading the plugins first if it is unknown."""
+    if kind not in _REGISTRY:
+        _load_plugins()
+    try:
+        return _REGISTRY[kind]
+    except KeyError:
+        raise StepError(
+            f"unknown step kind {kind!r} (known: {', '.join(sorted(_REGISTRY))})") from None
+
+
 def available_steps() -> list[str]:
+    _load_plugins()
     return sorted(_REGISTRY)
+
+
+def _load_plugins() -> None:
+    from ..plugins import load_plugins
+    load_plugins()

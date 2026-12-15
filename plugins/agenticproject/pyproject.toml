@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metaagentic-agenticproject"
+version = "0.1.0"
+description = "MetaAgentic plugin: a `project` step driving an AgenticProject project (spec + tasks)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "metaagentic",
+    "agentic-project @ git+https://github.com/qnope/AgenticProject",
+]
+
+[project.entry-points."metaagentic.plugins"]
+agenticproject = "metaagentic_agenticproject"
+
+[tool.setuptools.packages.find]
+include = ["metaagentic_agenticproject*"]
