@@ -104,3 +104,7 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .perm input[type=checkbox] { width: auto; margin-top: 2px; }
 .perm code { color: var(--dim); font-size: 11px; }
 .perm .bad { color: var(--err); font-size: 11px; }
+.mode { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 8px; font: 10px ui-monospace, monospace; vertical-align: 1px; cursor: help; }
+.mode.template { background: #2c313a; color: var(--dim); }
+.mode.expr { background: #3a2c17; color: #e0a050; }
+.field.expr input, .field.expr textarea { font-family: ui-monospace, monospace; font-size: 12px; border-left: 3px solid #e0a050; }
