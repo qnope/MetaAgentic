@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Callable
 
 from .base import OUTPUT_KEY, Data, Step, StepError
@@ -12,6 +13,13 @@ from . import condition, template
 PROMPT_KEY = "prompt"
 #: Key of the human step's output holding `[{"question", "answer"}]` (with `questions`).
 ANSWERS_KEY = "answers"
+#: Answer opening (and closing) a multi-line answer.
+MULTILINE = '"""'
+#: Prefix of an answer naming a file whose content is the answer (`@@` keeps a literal `@`).
+FILE_PREFIX = "@"
+#: Reminder shown the first time a human step asks.
+ANSWER_HELP = (f"(answer on one line; {MULTILINE} alone to type several lines, ended by "
+               f"{MULTILINE}; {FILE_PREFIX}path to answer with a file's content)")
 
 
 @register_step
@@ -24,7 +32,12 @@ class HumanStep(Step):
     With `questions`, an expression over references like a condition (`"ask.questions"`)
     giving a list of questions (or one string), the prompt is shown once and the questions
     are asked one at a time: the output also holds `"answers"` (`[{"question", "answer"}]`)
-    and `output` is the questions and answers as text."""
+    and `output` is the questions and answers as text.
+
+    An answer is one line, or longer content: `MULTILINE` (three double quotes) alone
+    starts a multi-line answer ended by that line again, and `@path` answers with the
+    content of that file (relative to the current directory, `~` expanded; `@@text` gives
+    the literal `@text`)."""
     kind = "human"
 
     def __init__(self, id: str, prompt: str = "", questions: str = "",
@@ -35,6 +48,7 @@ class HumanStep(Step):
         self.prompt = prompt
         self.questions = questions
         self._ask = ask or input
+        self._hinted = False
 
     def options(self) -> dict:
         out: dict = {"prompt": self.prompt} if self.prompt else {}
@@ -78,4 +92,33 @@ class HumanStep(Step):
         return {PROMPT_KEY: message, ANSWERS_KEY: answers, OUTPUT_KEY: output}
 
     def _read(self, message: str) -> str:
-        return self._ask(f"{message}\n> " if message else "> ")
+        """Asks for an answer; the first time this step asks, `ANSWER_HELP` is shown too."""
+        hint, self._hinted = not self._hinted, True
+        prompt = "\n".join(p for p in (message, ANSWER_HELP if hint else "") if p) + "\n> "
+        while True:
+            answer = self._ask(prompt)
+            if answer.strip() == MULTILINE:
+                return self._read_lines()
+            if answer.startswith(FILE_PREFIX + FILE_PREFIX):
+                return answer[1:]
+            if not answer.startswith(FILE_PREFIX):
+                return answer
+            path = os.path.expanduser(answer[1:].strip())
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    return f.read()
+            except OSError as e:
+                prompt = (f"cannot read {path!r}: {e.strerror or e}. Answer again "
+                          f"({FILE_PREFIX}{FILE_PREFIX} for a literal {FILE_PREFIX})\n> ")
+
+    def _read_lines(self) -> str:
+        lines = []
+        while True:
+            try:
+                line = self._ask("... ")
+            except EOFError:
+                break
+            if line.strip() == MULTILINE:
+                break
+            lines.append(line)
+        return "\n".join(lines)
