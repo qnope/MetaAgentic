@@ -20,7 +20,7 @@ async function api(method, path, body) {
 // Kind-specific fields (JSON-typed when `json`), mirroring the step constructors.
 const FIELDS = {
   agentic: [["client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
-            ["json_schema", "schema"], ["client_options", "json"]],
+            ["json_schema", "schema"], ["permissions", "permissions"], ["client_options", "json"]],
   script: [["language"], ["script", "text"]],
   human: [["prompt", "text"], ["questions"]],
   natural: [["function", "text"]],
@@ -655,10 +655,39 @@ function EdgeSettings({ wf, edge, run, setEdgeSel }) {
   </div>`;
 }
 
+// Permission flags (`client_options.flags`): harness-independent names, mapped by each client
+// to its own args (sent by `/api/meta`). Without any, `-p` refuses every write.
+const FLAG_HELP = {
+  "auto-edit": "Modifier les fichiers sans demander",
+  "cursor:auto-edit": "Modifier les fichiers et lancer des commandes shell sans demander",
+};
+
+function Permissions({ step, clients, onCommit }) {
+  const opts = step.client_options || {};
+  const flags = Array.isArray(opts.flags) ? opts.flags : [];
+  const info = clients.find((c) => c.name === (step.client || "claude"));
+  const known = info?.flags || {};
+  const names = [...new Set([...Object.keys(known), ...flags])];
+  const toggle = (f, on) => {
+    const next = on ? [...flags, f] : flags.filter((x) => x !== f);
+    const { flags: _, ...rest } = opts;
+    onCommit(next.length ? { ...rest, flags: next } : rest);
+  };
+  return html`<div class="perms"><label>permissions</label>
+    ${!names.length && html`<div class="hint">${info ? `Le client ${info.name} n'a pas de permission réglable.` : "Client inconnu."}</div>`}
+    ${names.map((f) => html`<label key=${f} class="perm">
+      <input type="checkbox" checked=${flags.includes(f)} onChange=${(e) => toggle(f, e.target.checked)} />
+      <span><b>${f}</b> ${FLAG_HELP[`${info?.name}:${f}`] || FLAG_HELP[f] || ""}
+        ${known[f] ? html` <code>${known[f].join(" ")}</code>` : html` <span class="bad">non supporté par ce client</span>`}</span>
+    </label>`)}
+    ${names.length > 0 && !flags.length && html`<div class="hint">Sans permission, l'agent ne peut écrire aucun fichier.</div>`}
+  </div>`;
+}
+
 // Fields holding a template (`{{ref}}`) or an expression over references.
 const REF_FIELDS = { prompt: "template", system_prompt: "template", questions: "expr" };
 
-function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel, refKey }) {
+function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel, refKey, clients = [] }) {
   const wf = state.workflow;
   if (edgeSel) return html`<${EdgeSettings} wf=${wf} edge=${edgeSel} run=${run} setEdgeSel=${setEdgeSel} />`;
   const step = wf.steps.find((s) => s.id === selected);
@@ -676,7 +705,10 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
     <div><label>kind</label><select value=${step.kind}
       onChange=${(e) => run({ op: "change_step_kind", step: step.id, kind: e.target.value, fields: defaults(e.target.value) })}>
       ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select></div>
-    ${(FIELDS[step.kind] || []).map(([f, t]) => html`<${t === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
+    ${(FIELDS[step.kind] || []).map(([f, t]) => t === "permissions"
+      ? html`<${Permissions} key=${step.id + f} step=${step} clients=${clients}
+          onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { client_options: v } })} />`
+      : html`<${t === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
       refs=${REF_FIELDS[f] && (REF_FIELDS[f] === "expr" ? refs.condition : refs.prompt)} refMode=${REF_FIELDS[f]}
       onCommit=${(v, err) => err ? setError(err) : run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`)}
     ${step.kind !== "final" && html`<div><label>transitions</label>
@@ -745,7 +777,7 @@ function App() {
         ${lvWf && html`<${Settings} state=${{ ...state, workflow: lvWf }} selected=${selId}
           setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
           run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}
-          edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} refKey=${selId && selLevel + selId} />`}`
+          edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} refKey=${selId && selLevel + selId} clients=${chatClients} />`}`
       : html`<div class="settings">Choisis ou crée un workflow.</div>`}
     </div>
   </div>`;

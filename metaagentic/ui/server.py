@@ -121,11 +121,13 @@ class App:
         self._models: dict[str, list[str]] = {}
 
     def client_info(self, name: str) -> dict:
-        """What the chat's client picker offers for the client `name`."""
+        """What the designer offers for the client `name` (chat picker, agentic steps):
+        models, effort levels and permission flags (`client_options.flags`) with their args."""
         cls = client_class(name)
         return {"name": name, "models": list(cls.models), "efforts": list(cls.effort_levels),
                 "effort_requires_model": cls.effort_requires_model,
-                "mcp": getattr(cls, "supports_mcp", True)}
+                "mcp": getattr(cls, "supports_mcp", True),
+                "flags": {f: list(args) for f, args in getattr(cls, "FLAGS", {}).items()}}
 
     def models(self, name: str) -> list[str]:
         """Models the harness lists itself (may run its CLI), cached per client."""
