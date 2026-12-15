@@ -1,8 +1,13 @@
 import json
+import os
 import subprocess
+import sys
+import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
+from metaagentic.clients.cli import resolve_command
 from metaagentic.clients import (ClaudeClient, Client, ClientError, CursorClient, GrokClient,
                                  available_clients, create_client, register_client)
 
@@ -157,6 +162,37 @@ class GrokClientTest(unittest.TestCase):
         r = lambda argv, input=None, timeout=None: subprocess.CompletedProcess(argv, 0, out, "")
         self.assertEqual(GrokClient(runner=r).list_models(), ["grok-build", "grok-4"])
         self.assertEqual(GrokClient(executable="/nonexistent/grok").list_models(), [])
+
+
+class ResolveCommandTest(unittest.TestCase):
+    def test_cmd_wrapper_found_on_path(self):
+        which = {"cursor-agent": r"C:\Users\a\AppData\cursor-agent.CMD"}.get
+        self.assertEqual(resolve_command(["cursor-agent", "-p", "--model", "gpt-5[high]"], which),
+                         [r"C:\Users\a\AppData\cursor-agent.CMD", "-p", "--model", "gpt-5[high]"])
+
+    def test_exe_found_on_path(self):
+        which = {"claude": "/usr/bin/claude"}.get
+        self.assertEqual(resolve_command(["claude", "-p", "a\nb"], which),
+                         ["/usr/bin/claude", "-p", "a\nb"])
+
+    def test_missing_left_to_subprocess(self):
+        self.assertEqual(resolve_command(["nope", "-p"], lambda name: None), ["nope", "-p"])
+
+    def test_batch_file_refuses_unsafe_arguments(self):
+        which = {"claude": r"C:\npm\claude.cmd"}.get
+        for arg in ("line 1\nline 2", 'say "hi"', "100%", "a&b"):
+            with self.assertRaisesRegex(ClientError, "batch file"):
+                resolve_command(["claude", "--append-system-prompt", arg], which)
+
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows batch wrappers")
+    def test_runs_a_cmd_wrapper_on_windows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "fake-agent.cmd").write_text("@echo off\r\necho ran %*\r\n")
+            path = tmp + os.pathsep + os.environ.get("PATH", "")
+            with mock.patch.dict(os.environ, {"PATH": path}):
+                out = CursorClient(executable="fake-agent", model="gpt-5").run("hi")
+        self.assertEqual(out, "ran -p --model gpt-5")
 
 
 class RegistryTest(unittest.TestCase):
