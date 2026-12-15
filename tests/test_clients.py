@@ -266,7 +266,7 @@ class ResolveCommandTest(unittest.TestCase):
             path = tmp + os.pathsep + os.environ.get("PATH", "")
             with mock.patch.dict(os.environ, {"PATH": path}):
                 out = CursorClient(executable="fake-agent", model="gpt-5").run("hi")
-        self.assertEqual(out, "ran -p --model gpt-5")
+        self.assertEqual(out, "ran -p --trust --model gpt-5")
 
 
 class RegistryTest(unittest.TestCase):
