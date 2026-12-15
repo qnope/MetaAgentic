@@ -281,6 +281,7 @@ class McpServersTest(unittest.TestCase):
         def runner(argv, input=None, timeout=None):
             ws = argv[argv.index("--workspace") + 1]
             seen["config"] = json.loads((Path(ws) / ".cursor" / "mcp.json").read_text())
+            seen["cli"] = json.loads((Path(ws) / ".cursor" / "cli.json").read_text())
             seen["argv"], seen["ws"] = argv, ws
             return subprocess.CompletedProcess(argv, 0, "ok", "")
         servers = {"tools": {"command": "x", "args": ["y"]},
@@ -290,6 +291,10 @@ class McpServersTest(unittest.TestCase):
             "tools": {"command": "x", "args": ["y"]}, "web": {"url": "http://127.0.0.1:9/mcp"}}})
         self.assertIn("--approve-mcps", seen["argv"])
         self.assertIn("--trust", seen["argv"])
+        # Print mode rejects tool calls needing approval: the servers' tools are allowlisted,
+        # without --force (which would also allow shell commands).
+        self.assertEqual(seen["cli"]["permissions"]["allow"], ["Mcp(tools:*)", "Mcp(web:*)"])
+        self.assertNotIn("--force", seen["argv"])
         self.assertFalse(Path(seen["ws"]).exists())  # removed after the call
 
     def test_cursor_list_models(self):
