@@ -4,12 +4,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
+from ..agent import Agent
 from ..ai_tools.mcp_server import SERVER_NAME, command
 from ..clients import Client, create_client
+from ..clients.tool_calls import ToolCallback
 from ..steps import available_steps
 from ..workflow import Workflow
 
-#: Builds the chat client: `factory(name, mcp_servers=..., model=..., effort=...)`.
+#: Builds the chat agent's client: `factory(name, **client_options)`, the same options as an
+#: agentic step's `client_options` (the chat passes `mcp_servers`).
 ClientFactory = Callable[..., Client]
 default_client: ClientFactory = create_client
 
@@ -26,7 +29,7 @@ References (in prompts as {{{{plan}}}}, {{{{review.score}}}}, {{{{input.x}}}}, {
 {{{{x?}}}} is empty when missing; in conditions without braces) name a step id (its latest
 output; a dict with "output" renders as that text), "input" (workflow input), "previous"
 (the step's own input) or "history.<step id>" (list of all that step's outputs, oldest first,
-e.g. len(history.answer) >= 5 in a condition). "agentic" steps: client ("claude"), system_prompt, prompt (with
+e.g. len(history.answer) >= 5 in a condition). "agentic" steps: client ("claude", "cursor" or "grok"), system_prompt, prompt (with
 references; without any, the input is appended as JSON), optional model/effort/json_schema
 and client_options (e.g. {{"flags": ["auto-edit"]}}: the agent may edit files without asking;
 without it, it cannot write any file).
@@ -50,13 +53,25 @@ def _format_history(history: list[dict], message: str) -> str:
     return "\n\n".join(lines + [f"User: {message}"])
 
 
+def chat_agent(system_prompt: str, client: str = "claude", model: str | None = None,
+               effort: str | None = None, client_options: dict | None = None,
+               client_factory: ClientFactory = default_client) -> Agent:
+    """The chat's Agent: built like an agentic step's (client by name + `client_options`,
+    model and effort on the agent)."""
+    return Agent("designer-chat", system_prompt, client_factory(client, **(client_options or {})),
+                 model=model or None, effort=effort or None)
+
+
 def chat(path: str | Path, history: list[dict], message: str,
          client_factory: ClientFactory = default_client, mcp_url: str | None = None,
-         client: str = "claude", model: str | None = None, effort: str | None = None) -> str:
+         client: str = "claude", model: str | None = None, effort: str | None = None,
+         on_tool_call: ToolCallback | None = None) -> str:
     """Runs the chat AI on the workflow file `path` and returns its reply. The AI edits the
     file itself through the ai_tools MCP server: the one the UI serves at `mcp_url` (tools
     take the workflow name), else a stdio server launched by the harness, bound to `path`.
-    `client` names the harness (see `available_clients`); `model`/`effort` are its options."""
+    `client` names the harness (see `available_clients`); `model`/`effort` are its options.
+    `on_tool_call` receives each tool the agent used (`ToolCall`: MCP or built-in), when the
+    harness reports them (`Client.on_tool_call`)."""
     if mcp_url:
         server = {"type": "http", "url": mcp_url}
         target = (f'The workflow you edit is named "{Path(path).stem}": pass it as `workflow` '
@@ -69,6 +84,9 @@ def chat(path: str | Path, history: list[dict], message: str,
         server, target = command(path), "The tools edit the current workflow (omit `workflow`)."
     system = SYSTEM_PROMPT.format(kinds=", ".join(available_steps()), target=target,
                                   workflow=Workflow.load(path).to_json())
-    harness = client_factory(client, mcp_servers={SERVER_NAME: server},
-                             model=model or None, effort=effort or None)
-    return harness.run(_format_history(history, message), system).strip()
+    agent = chat_agent(system, client, model, effort,
+                       client_options={"mcp_servers": {SERVER_NAME: server}},
+                       client_factory=client_factory)
+    if on_tool_call:
+        agent.client.on_tool_call = on_tool_call
+    return agent.run(_format_history(history, message)).strip()

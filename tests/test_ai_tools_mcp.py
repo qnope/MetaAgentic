@@ -129,18 +129,28 @@ class McpServerTest(unittest.TestCase):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
-        url, stop = start_http(tmp.name, port)
+        lines = []
+        url, stop = start_http(tmp.name, port, log=lines.append)
         self.addCleanup(stop)
 
         async def session():
             async with Client(url) as client:
-                return await client.call_tool("add_step", {
+                ok = await client.call_tool("add_step", {
                     "workflow": "w", "step": {"kind": "human", "id": "ask", "prompt": "?"},
                     "transitions": {"next": "end"}})
+                bad = await client.call_tool("remove_step", {"workflow": "w", "step_id": "end"})
+                return ok, bad
 
-        result = asyncio.run(session())
+        result, bad = asyncio.run(session())
         self.assertFalse(result.is_error, result)
+        self.assertTrue(bad.is_error)
         self.assertIn("ask", [s["id"] for s in json.loads(file.read_text())["steps"]])
+        # Each tool call is logged (the designer UI prints them in its console).
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(lines[0].startswith('[mcp metaagentic] add_step(step={"kind": "human"'), lines[0])
+        self.assertTrue(lines[0].endswith('workflow="w") -> ok'), lines[0])
+        self.assertIn("remove_step(", lines[1])
+        self.assertIn("-> error:", lines[1])
 
 
 if __name__ == "__main__":

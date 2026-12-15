@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import htm from "htm";
+import { marked } from "marked";
+import DOMPurify from "dompurify";
 import { arrangeAll, fillMissing, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
 
 const html = htm.bind(React.createElement);
@@ -53,6 +55,12 @@ function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
   </div>`;
 }
 
+// Whether the effort picker is off: no effort for this client/model, or a client that needs
+// a model first.
+function effortDisabled(info, cfg, efforts) {
+  return !efforts.length || (info.effort_requires_model && !cfg.model);
+}
+
 // Chat harness settings ({client, model, effort}), kept in the browser across workflows.
 function useChatSettings(clients) {
   const [cfg, setCfg] = useState(() => {
@@ -64,17 +72,23 @@ function useChatSettings(clients) {
   useEffect(() => {
     if (!cfg.client || listed[cfg.client]) return;
     api("GET", `/clients/${cfg.client}/models`)
-      .then((r) => setListed((l) => ({ ...l, [cfg.client]: r.models })))
-      .catch(() => setListed((l) => ({ ...l, [cfg.client]: [] })));
+      .then((r) => setListed((l) => ({ ...l, [cfg.client]: r })))
+      .catch(() => setListed((l) => ({ ...l, [cfg.client]: { models: [], efforts: {} } })));
   }, [cfg.client]);
   const info = clients.find((c) => c.name === cfg.client) || { models: [], efforts: [] };
-  const models = [...new Set([...(listed[cfg.client] || []), ...info.models])];
-  return { cfg, setCfg, info, models };
+  const { models: listedModels = [], efforts: byModel = {} } = listed[cfg.client] || {};
+  const models = [...new Set([...listedModels, ...info.models])];
+  // Efforts of the chosen model: a harness listing one model per effort (Cursor) gives them
+  // per model; a listed model without variants takes none; otherwise the client's levels.
+  const perModel = Object.keys(byModel).length > 0;
+  const efforts = !perModel || !cfg.model ? info.efforts
+    : byModel[cfg.model] || (listedModels.includes(cfg.model) ? [] : info.efforts);
+  return { cfg, setCfg, info, models, efforts };
 }
 
-function ChatSettings({ clients, cfg, setCfg, info, models }) {
+function ChatSettings({ clients, cfg, setCfg, info, models, efforts }) {
   const set = (k) => (e) => setCfg((c) => ({ ...c, [k]: e.target.value }));
-  const effortOff = !info.efforts.length || (info.effort_requires_model && !cfg.model);
+  const effortOff = effortDisabled(info, cfg, efforts);
   return html`<div class="row chatcfg">
     <label>Client
       <select value=${cfg.client} onChange=${(e) => setCfg({ client: e.target.value, model: "", effort: "" })}>
@@ -83,12 +97,44 @@ function ChatSettings({ clients, cfg, setCfg, info, models }) {
     <label>Modèle
       <input list="chat-models" placeholder="par défaut" value=${cfg.model} onInput=${set("model")} />
       <datalist id="chat-models">${models.map((m) => html`<option key=${m} value=${m} />`)}</datalist></label>
-    <label title=${effortOff && info.efforts.length ? "choisis d'abord un modèle" : ""}>Effort
+    <label title=${effortOff && efforts.length ? "choisis d'abord un modèle" : ""}>Effort
       <select value=${effortOff ? "" : cfg.effort} disabled=${effortOff} onChange=${set("effort")}>
-        <option value="">${info.efforts.length ? "par défaut" : "non supporté"}</option>
-        ${info.efforts.map((x) => html`<option key=${x} value=${x}>${x}</option>`)}
+        <option value="">${efforts.length ? "par défaut"
+          : info.efforts.length ? "non supporté par ce modèle" : "non supporté"}</option>
+        ${efforts.map((x) => html`<option key=${x} value=${x}>${x}</option>`)}
       </select></label>
   </div>`;
+}
+
+// Assistant replies are Markdown; the HTML marked produces is sanitized (no raw HTML,
+// scripts or event handlers from the reply reach the page).
+// Links open in a new tab, so that clicking one does not leave the designer.
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A" && node.hasAttribute("href")) {
+    node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer");
+  }
+});
+function Markdown({ text }) {
+  const __html = DOMPurify.sanitize(marked.parse(text || "", { gfm: true, breaks: true }));
+  return html`<div class="md" dangerouslySetInnerHTML=${{ __html }} />`;
+}
+
+// Tools the agent used for one reply: MCP ones (e.g. the metaagentic server) or built into the harness.
+function ToolCalls({ tools }) {
+  if (!tools.length) return html`<div class="tools none">Aucun outil utilisé</div>`;
+  const mcp = tools.filter((t) => t.server).length;
+  const counts = [mcp && `${mcp} MCP`, tools.length - mcp && `${tools.length - mcp} intégré${tools.length - mcp > 1 ? "s" : ""}`].filter(Boolean);
+  const failed = tools.filter((t) => t.error).length;
+  return html`<details class="tools">
+    <summary>${tools.length} outil${tools.length > 1 ? "s" : ""} utilisé${tools.length > 1 ? "s" : ""} (${counts.join(", ")})${failed ? html` · <span class="bad">${failed} en erreur</span>` : ""}</summary>
+    <ul>${tools.map((t, i) => {
+      const args = JSON.stringify(t.input || {});
+      return html`<li key=${i} class=${t.error ? "bad" : ""} title=${t.error || JSON.stringify(t.input || {}, null, 2)}>
+        <span class=${"src " + (t.server ? "mcp" : "builtin")}>${t.server ? `MCP ${t.server}` : "intégré"}</span>
+        <b>${t.name}</b> <span class="args">${args.length > 80 ? args.slice(0, 79) + "…" : args}</span>
+        ${t.error && html`<div class="bad">${t.error}</div>`}</li>`;
+    })}</ul>
+  </details>`;
 }
 
 function Chat({ state, onUpdate, setError, clients }) {
@@ -103,16 +149,28 @@ function Chat({ state, onUpdate, setError, clients }) {
     const message = text; setText(""); setBusy(true); setError("");
     onUpdate({ ...state, chat: [...state.chat, { role: "user", content: message }] });
     const { client, model, effort } = settings.cfg;
-    const effortOn = settings.info.efforts.length && !(settings.info.effort_requires_model && !model);
+    const effortOn = !effortDisabled(settings.info, settings.cfg, settings.efforts)
+      && settings.efforts.includes(effort);
     try { onUpdate(await api("POST", `/workflows/${state.name}/chat`, { message, client, model, effort: effortOn ? effort : "" })); }
     catch (err) { setError(err.message); }
     setBusy(false);
   };
+  // Empties the conversation: the agent only sees this history, so the next message starts fresh.
+  const clear = async () => {
+    if (!state?.chat.length || busy || !confirm("Vider la conversation ?")) return;
+    setError("");
+    try { onUpdate(await api("DELETE", `/workflows/${state.name}/chat`)); }
+    catch (err) { setError(err.message); }
+  };
   return html`<div class="pane">
-    <h2>Conversation</h2>
+    <h2 class="chathead">Conversation
+      <button title="Vider la conversation (le workflow n'est pas modifié)" disabled=${!state?.chat.length || busy}
+        onClick=${clear}>Vider</button></h2>
     <${ChatSettings} clients=${clients} ...${settings} />
     <div class="msgs">
-      ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>${m.content}</div>`)}
+      ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>
+        ${m.role === "assistant" ? html`<${Markdown} text=${m.content} />` : m.content}</div>
+        ${m.tools && html`<${ToolCalls} key=${"tools" + i} tools=${m.tools} />`}`)}
       ${busy && html`<div class="msg assistant pending">…</div>`}
       <div ref=${end}></div>
     </div>

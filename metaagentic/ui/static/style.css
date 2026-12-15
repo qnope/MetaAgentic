@@ -18,6 +18,21 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .msgs { flex: 1; overflow: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .msg { padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; max-width: 92%; }
 .msg.user { background: #2a3550; align-self: flex-end; } .msg.assistant { background: #23272f; }
+.msg.assistant { white-space: normal; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md p, .md ul, .md ol, .md pre, .md blockquote, .md table { margin: 6px 0; }
+.md ul, .md ol { padding-left: 20px; } .md h1, .md h2, .md h3, .md h4 { margin: 10px 0 4px; font-size: 1.05em; }
+.md code { font-family: ui-monospace, monospace; font-size: 12px; background: #14161a; padding: 1px 4px; border-radius: 4px; }
+.md pre { background: #14161a; padding: 8px; border-radius: 6px; overflow: auto; } .md pre code { padding: 0; background: none; }
+.md a { color: var(--accent); } .md blockquote { border-left: 3px solid var(--line); padding-left: 8px; color: var(--dim); }
+.md table { border-collapse: collapse; } .md th, .md td { border: 1px solid var(--line); padding: 3px 6px; }
+.tools { align-self: flex-start; max-width: 92%; margin-top: -4px; font-size: 12px; color: var(--dim); }
+.tools.none { font-style: italic; } .tools summary { cursor: pointer; }
+.tools ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.tools li { font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tools li b { color: var(--text); font-weight: 500; } .tools .bad { color: var(--err); white-space: pre-wrap; }
+.tools .src { font-family: system-ui, sans-serif; font-size: 10px; padding: 1px 5px; border-radius: 4px; margin-right: 4px; }
+.tools .src.mcp { background: #2a3550; color: var(--accent); } .tools .src.builtin { background: #2c313a; color: var(--dim); }
 .msg.pending { color: var(--dim); font-style: italic; }
 .err { color: var(--err); padding: 6px 10px; font-size: 12px; white-space: pre-wrap; }
 .right { display: grid; grid-template-rows: minmax(200px, 1.5fr) minmax(160px, 1fr); min-height: 0; border-right: 0; }
@@ -82,6 +97,9 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .chatcfg { border-bottom: 1px solid var(--line); font-size: 12px; color: var(--dim); }
 .chatcfg label { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .chatcfg select:disabled { opacity: .5; }
+.chathead { display: flex; align-items: center; justify-content: space-between; }
+.chathead button { padding: 1px 8px; font-size: 11px; letter-spacing: normal; text-transform: none; }
+.chathead button:disabled { opacity: .4; cursor: default; }
 .settings label.perm { color: var(--text); display: flex; gap: 6px; align-items: flex-start; margin: 3px 0; cursor: pointer; }
 .perm input[type=checkbox] { width: auto; margin-top: 2px; }
 .perm code { color: var(--dim); font-size: 11px; }

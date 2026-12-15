@@ -2,7 +2,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
 from execute_workflow import main
@@ -65,3 +65,23 @@ class PersistenceTest(unittest.TestCase):
                     self.assertEqual(main([path, "--input", text]), 0)
                 self.assertEqual(json.loads(out.getvalue()), {"output": "write a haiku"})
             self.assertEqual(main([os.path.join(d, "nope.json")]), 1)
+
+    def test_execute_workflow_directory(self):
+        doc = {"steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
+                         {"kind": "script", "id": "s", "language": "python",
+                          "script": "import json, os; print(json.dumps({'cwd': os.getcwd()}))",
+                          "transitions": ["go"]},
+                         {"kind": "final", "id": "f"}],
+               "transitions": {"i": {"go": "s"}, "s": {"go": "f"}}}
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as target:
+            path = os.path.join(d, "w.json")
+            open(path, "w").write(json.dumps(doc))
+            cwd = os.getcwd()
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(main([path, "--directory", target]), 0)
+            self.assertEqual(os.path.realpath(json.loads(out.getvalue())["cwd"]),
+                             os.path.realpath(target))
+            self.assertEqual(os.getcwd(), cwd)
+            with redirect_stderr(StringIO()):
+                self.assertEqual(main([path, "--directory", os.path.join(d, "nope")]), 1)
