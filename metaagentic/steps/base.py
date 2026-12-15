@@ -30,15 +30,6 @@ class Step(ABC):
     #: Name used as `"kind"` in workflow JSON.
     kind: str = ""
 
-    # Designer metadata, for kinds the designer does not know (plugins) ----------------------
-    #: Fields edited in the step settings: `[name]` (one line) or `[name, "text" | "json" |
-    #: "schema"]`. None: the designer shows no field (built-in kinds have their own list).
-    ui_fields: list[list[str]] | None = None
-    #: Fields of a new step of this kind (added from the palette or by changing its kind).
-    ui_defaults: dict[str, Any] = {}
-    #: Short description of the kind's fields, given to the designer chat's agent.
-    ai_description: str = ""
-
     def __init__(self, id: str):
         if not id:
             raise ValueError(f"{type(self).__name__}: `id` must be non-empty")
@@ -75,13 +66,6 @@ class Step(ABC):
         if self.conditions:
             out["conditions"] = dict(self.conditions)
         return {**out, **self.options()}
-
-    @classmethod
-    def output_fields(cls, data: dict) -> list[str] | None:
-        """Keys a step built from the JSON object `data` puts in its output, offered by the
-        designer as references (`{{id.field}}`). None: the default (`json_schema` properties,
-        else `output`)."""
-        return None
 
     @classmethod
     def from_dict(cls, data: dict) -> "Step":

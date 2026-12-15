@@ -8,7 +8,8 @@ from ..agent import Agent
 from ..ai_tools.mcp_server import SERVER_NAME, command
 from ..clients import Client, create_client
 from ..clients.tool_calls import ToolCallback
-from ..steps import available_steps, step_class
+from ..steps import available_steps
+from ..steps.script import SCRIPT_HELP
 from ..workflow import Workflow
 
 #: Builds the chat agent's client: `factory(name, **client_options)`, the same options as an
@@ -31,10 +32,12 @@ output; a dict with "output" renders as that text), "input" (workflow input), "p
 (the step's own input) or "history.<step id>" (list of all that step's outputs, oldest first,
 e.g. len(history.answer) >= 5 in a condition). "agentic" steps: client ("claude", "cursor" or "grok"), system_prompt, prompt (with
 references; without any, the input is appended as JSON), optional model/effort/json_schema.
-"script" steps: script, language. "human" steps: prompt, optional questions (an expression like a condition, e.g.
+"script" steps: script, language ("python" by default, "bash", ...).
+{script_help}
+"human" steps: prompt, optional questions (an expression like a condition, e.g.
 "ask.questions", giving a list asked one at a time; output adds "answers":
 [{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "natural": function. "workflow": path (JSON file of another workflow). "box": workflow
-(a complete inline workflow object, with its own initial and final steps).{plugin_kinds}
+(a complete inline workflow object, with its own initial and final steps).
 To change the workflow, use the tools of the "metaagentic" MCP server (add_step,
 update_step, add_transition, set_condition, ...): each edit is checked and saved at once, and an
 invalid edit returns its error without changing anything, so fix it and try again. Do not edit
@@ -43,13 +46,6 @@ plain text shown to the user: say briefly what you changed. Answer in the user's
 
 Workflow at the start of this message:
 {workflow}"""
-
-
-def plugin_kinds() -> str:
-    """Descriptions of the step kinds that bring their own (plugins), one line each."""
-    lines = [f'"{k}" steps: {step_class(k).ai_description}' for k in available_steps()
-             if step_class(k).ai_description]
-    return "".join("\n" + line for line in lines)
 
 
 def _format_history(history: list[dict], message: str) -> str:
@@ -88,7 +84,7 @@ def chat(path: str | Path, history: list[dict], message: str,
             raise RuntimeError("the chat needs the `mcp` package: pip install -e .[mcp]") from None
         server, target = command(path), "The tools edit the current workflow (omit `workflow`)."
     system = SYSTEM_PROMPT.format(kinds=", ".join(available_steps()), target=target,
-                                  plugin_kinds=plugin_kinds(),
+                                  script_help=SCRIPT_HELP,
                                   workflow=Workflow.load(path).to_json())
     agent = chat_agent(system, client, model, effort,
                        client_options={"mcp_servers": {SERVER_NAME: server}},

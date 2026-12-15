@@ -2,16 +2,65 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from typing import Callable
 
 from .base import OUTPUT_KEY, Data, Step, StepError
 from .registry import register_step
 
 
+#: Environment variable naming a JSON file with the step's context (see `ScriptStep`).
+CONTEXT_ENV = "METAAGENTIC_CONTEXT"
+
+#: The AgenticProject submodule's sources: a fallback when `agentic_project` is not installed.
+_AGENTIC_PROJECT_SRC = Path(__file__).resolve().parents[2] / "vendor" / "AgenticProject" / "src"
+
+#: Runs before a Python script (`-c` code; the script itself is `sys.argv[1]`, compiled under
+#: its own name so tracebacks show its line numbers): imports json, sys and AgenticProject,
+#: loads `context`, then runs the script in the same namespace.
+_PYTHON_PRELUDE = f"""\
+import json, os, sys
+try:
+    import agentic_project
+except ImportError:
+    sys.path.append({str(_AGENTIC_PROJECT_SRC)!r})
+    try:
+        import agentic_project
+    except ImportError:
+        agentic_project = None
+if agentic_project is not None:
+    from agentic_project import *
+with open(os.environ[{CONTEXT_ENV!r}], encoding="utf-8") as _f:
+    context = json.load(_f)
+del _f
+_script = sys.argv.pop(1)
+exec(compile(_script, "<script>", "exec"))
+"""
+
+#: What a Python script can use without importing it, for the designer chat and the MCP server.
+SCRIPT_HELP = """Python scripts get, without importing them: `json`, `sys`, `os`, the
+AgenticProject library (`agentic_project`, and its names directly: `create_or_get_project`,
+`Project`, `Task`, `DONE`, its errors) and `context`, a dict of what references read: `input`
+(workflow input), `previous` (this step's input, also on stdin as JSON), each step id (its latest
+output) and `history` ({step id: [outputs]}). A script prints its output: a JSON object (which
+may set "transition") or plain text (becomes {"output": text}).
+AgenticProject (projects stored under AGENTIC_PROJECTS_PATH, default ~/AgenticProjects):
+`p = create_or_get_project(name)`; `p.specification` (str or None), `p.spec_state`
+("NotCreated", "Draft", "Approved"), `p.create_specification(markdown)` (fails if it exists),
+`p.approve_specification()`; `t = p.create_task(content, depends_on=[indexes], name=None)`;
+`p.tasks`, `p.available_tasks` (not Done, dependencies Done); a task has `index`, `name`,
+`state`, `depends_on`, `content`, `is_done`, `change_state(state)` (not "Done"),
+`mark_as_done()`.
+Example: p = create_or_get_project(context["input"]["project"]); ts = p.available_tasks;
+print(json.dumps({"transition": "task", "index": ts[0].index, "content": ts[0].content}
+if ts else {"transition": "done"}))"""
+
 _INTERPRETERS = {
-    "python": [sys.executable, "-c"],
+    "python": [sys.executable, "-c", _PYTHON_PRELUDE],
     "bash": ["bash", "-c"],
     "sh": ["sh", "-c"],
     "powershell": ["powershell", "-NoProfile", "-Command"],
@@ -22,7 +71,12 @@ _INTERPRETERS = {
 @register_step
 class ScriptStep(Step):
     """Runs inline script code. Stdin receives the input as JSON; stdout is the output:
-    a JSON object is used as is, anything else becomes `{"output": <text>}`."""
+    a JSON object is used as is, anything else becomes `{"output": <text>}`.
+
+    The step's context (what references read: `input`, `previous`, step outputs, `history`)
+    is written to a JSON file named by the `METAAGENTIC_CONTEXT` environment variable. A Python
+    script gets it as `context`, with json, sys, os and AgenticProject already imported
+    (`SCRIPT_HELP`)."""
     kind = "script"
 
     def __init__(self, id: str, script: str, language: str = "python",
@@ -42,13 +96,19 @@ class ScriptStep(Step):
 
     def run(self, input: Data, context: dict | None = None) -> Data:
         argv = _INTERPRETERS[self.language] + [self.script]
+        context = context if context is not None else {"input": input, "previous": input}
+        fd, path = tempfile.mkstemp(prefix="metaagentic-context-", suffix=".json")
         try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(context, f, ensure_ascii=False, default=str)
             proc = self._runner(argv, input=json.dumps(input), capture_output=True, text=True,
-                                timeout=self.timeout)
+                                timeout=self.timeout, env={**os.environ, CONTEXT_ENV: path})
         except FileNotFoundError as e:
             raise StepError(f"script step {self.id!r}: interpreter not found: {argv[0]}") from e
         except subprocess.TimeoutExpired as e:
             raise StepError(f"script step {self.id!r}: timed out after {self.timeout}s") from e
+        finally:
+            os.unlink(path)
         if proc.returncode != 0:
             raise StepError(f"script step {self.id!r}: exit code {proc.returncode}: "
                             f"{proc.stderr.strip()}")

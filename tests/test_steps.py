@@ -1,11 +1,18 @@
+import json
+import os
+import shutil
 import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
 from metaagentic.agent import Agent
 from metaagentic.clients import Client
 from metaagentic.steps import (AgenticStep, FinalStep, HumanStep, InitialStep,
                                NaturalStep, ScriptStep, Step, StepError,
                                available_steps, create_step, register_step)
+from metaagentic.steps.script import CONTEXT_ENV
+from metaagentic.workflow import Workflow
 
 
 class Echo(Client):
@@ -60,6 +67,47 @@ class StepsTest(unittest.TestCase):
         self.assertEqual(step.run({"a": "b"}), {"a": "B"})
         text = create_step({"kind": "script", "id": "t", "script": "print('hi')"})
         self.assertEqual(text.run({}), {"output": "hi"})
+
+    def test_script_python_prelude(self):
+        """json, sys, AgenticProject and `context` are there without importing them, and
+        tracebacks keep the script's own line numbers."""
+        step = create_step({"kind": "script", "id": "s", "script": (
+            "d = json.load(sys.stdin)\n"
+            "print(json.dumps({'in': d['a'], 'prev': context['previous']['a'],\n"
+            "                  'lib': create_or_get_project is agentic_project.create_or_get_project,\n"
+            "                  'done': DONE}))")})
+        self.assertEqual(step.run({"a": 1}), {"in": 1, "prev": 1, "lib": True, "done": "Done"})
+        broken = create_step({"kind": "script", "id": "b", "script": "x = 1\nraise ValueError('bad')"})
+        with self.assertRaisesRegex(StepError, r'(?s)"<script>", line 2.*ValueError: bad'):
+            broken.run({})
+
+    def test_script_context_and_agentic_project(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        wf = Workflow.from_dict({"steps": [
+            {"kind": "initial", "id": "i", "transitions": ["next"]},
+            {"kind": "script", "id": "plan", "transitions": ["next"], "script":
+                "print(json.dumps({'tasks': ['# One', '# Two']}))"},
+            {"kind": "script", "id": "add", "transitions": ["next"], "script":
+                "p = create_or_get_project(context['input']['project'])\n"
+                "for c in context['plan']['tasks']:\n"
+                "    p.create_task(c)\n"
+                "print(json.dumps({'names': [t.name for t in p.available_tasks]}))"},
+            {"kind": "final", "id": "f"}],
+            "transitions": {"i": {"next": "plan"}, "plan": {"next": "add"}, "add": {"next": "f"}}})
+        with mock.patch.dict(os.environ, {"AGENTIC_PROJECTS_PATH": tmp}):
+            self.assertEqual(wf.run({"project": "demo"}), {"names": ["One", "Two"]})
+        self.assertTrue(os.path.exists(os.path.join(tmp, "demo", "tasks", "task_1.md")))
+
+    def test_script_context_file_for_other_languages(self):
+        seen = {}
+
+        def runner(argv, **kw):
+            with open(kw["env"][CONTEXT_ENV], encoding="utf-8") as f:
+                seen.update(json.load(f))
+            return subprocess.CompletedProcess(argv, 0, "ok", "")
+        ScriptStep("s", "cat $METAAGENTIC_CONTEXT", "bash", runner=runner).run({"k": "é"})
+        self.assertEqual(seen, {"input": {"k": "é"}, "previous": {"k": "é"}})
 
     def test_script_failure_and_runner(self):
         calls = []

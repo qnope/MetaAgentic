@@ -16,8 +16,6 @@ def register_client(cls: type[Client]) -> type[Client]:
 
 
 def client_class(name: str) -> type[Client]:
-    if name not in _REGISTRY:
-        _load_plugins()
     try:
         return _REGISTRY[name]
     except KeyError:
@@ -30,10 +28,4 @@ def create_client(name: str, **options) -> Client:
 
 
 def available_clients() -> list[str]:
-    _load_plugins()
     return sorted(_REGISTRY)
-
-
-def _load_plugins() -> None:
-    from ..plugins import load_plugins
-    load_plugins()

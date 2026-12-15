@@ -1,0 +1,63 @@
+"""The AgenticProject example (examples/build_project.json), with fake agents and human."""
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import agentic_project as ap
+
+from metaagentic.workflow import Workflow
+
+EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "build_project.json"
+IMPLEMENTED: list[str] = []
+
+
+def fake_spec(data):
+    return {"output": "# Todo app\n\nA small todo app."}
+
+
+def fake_review(data):
+    return {"output": "ok"}
+
+
+def fake_plan(data):
+    return {"tasks": [{"name": "model", "content": "# Model", "depends_on": []},
+                      {"name": "ui", "content": "# UI", "depends_on": [0]},
+                      {"name": "storage", "content": "# Storage", "depends_on": [0]}]}
+
+
+def fake_implement(data):
+    IMPLEMENTED.append(data["name"])
+    return {"output": f"implemented {data['name']}"}
+
+
+class BuildProjectTest(unittest.TestCase):
+    def test_example(self):
+        data = json.loads(EXAMPLE.read_text("utf-8"))
+        Workflow.from_dict(data)  # valid as is
+        fakes = {"write_spec": fake_spec, "review": fake_review, "plan": fake_plan,
+                 "implement": fake_implement}
+        for i, s in enumerate(data["steps"]):
+            if s["id"] in fakes:
+                data["steps"][i] = {"kind": "natural", "id": s["id"],
+                                    "transitions": s["transitions"],
+                                    "conditions": s.get("conditions", {}),
+                                    "function": f"{__name__}:{fakes[s['id']].__name__}"}
+        wf = Workflow.from_dict(data)
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        IMPLEMENTED.clear()
+        with mock.patch.dict(os.environ, {"AGENTIC_PROJECTS_PATH": tmp}):
+            wf.run({"project": "todo", "request": "a todo app"})
+            self.assertEqual(IMPLEMENTED, ["model", "ui", "storage"])
+            project = ap.create_or_get_project("todo")
+            self.assertEqual(project.spec_state, "Approved")
+            self.assertEqual(project.specification, "# Todo app\n\nA small todo app.")
+            self.assertTrue(all(t.is_done for t in project.tasks))
+            # A second run resumes the project: nothing left to do.
+            self.assertEqual(wf.run({"project": "todo", "request": "a todo app"}),
+                             {"output": "all tasks are done"})
+        self.assertEqual(IMPLEMENTED, ["model", "ui", "storage"])

@@ -15,8 +15,12 @@ dependencies = [
 # MCP server of the ai_tools (metaagentic/ai_tools/mcp_server.py), used by the designer chat.
 mcp = ["mcp>=2,<3"]
 
+# agentic_project comes from the AgenticProject submodule (vendor/AgenticProject):
+# git submodule update --init
 [tool.setuptools.packages.find]
-include = ["metaagentic*"]
+where = [".", "vendor/AgenticProject/src"]
+include = ["metaagentic*", "agentic_project*"]
 
 [tool.setuptools.package-data]
 "metaagentic.ui" = ["static/*"]
+agentic_project = ["project.schema.json"]

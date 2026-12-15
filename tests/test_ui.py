@@ -171,6 +171,7 @@ class UiTest(unittest.TestCase):
         self.assertEqual(reply, "ok")
         self.assertEqual(seen, {"metaagentic": {"type": "http", "url": url}})
         self.assertIn('named "w"', prompts[0])
+        self.assertIn("create_or_get_project", prompts[0])  # scripts can use AgenticProject
 
     def test_chat_passes_client_model_and_effort(self):
         self.call("POST", "/api/workflows", {"name": "w"})

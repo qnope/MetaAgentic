@@ -11,7 +11,7 @@ from typing import Callable
 from urllib.parse import urlparse
 
 from ..clients import available_clients, client_class, create_client
-from ..steps import StepError, available_steps, create_step, step_class
+from ..steps import StepError, available_steps, create_step
 from ..workflow import Workflow, WorkflowError, descend, move_step
 from ..ai_tools.mcp_server import start_http
 from .chat import chat
@@ -113,18 +113,6 @@ def apply_op(wf: Workflow, op: dict) -> None:
         raise ApiError(f"unknown operation {kind!r}")
 
 
-def step_ui() -> dict:
-    """Designer metadata of the step kinds that declare it (plugins): {kind: {"fields",
-    "defaults"}}; built-in kinds are described by the UI itself."""
-    out = {}
-    for kind in available_steps():
-        cls = step_class(kind)
-        if cls.ui_fields is not None:
-            out[kind] = {"fields": [list(f) for f in cls.ui_fields],
-                         "defaults": dict(cls.ui_defaults)}
-    return out
-
-
 class App:
     def __init__(self, store: Store, chat_fn: Callable = chat, mcp_url: str | None = None):
         """`mcp_url`: the ai_tools MCP server serving the store's directory (see `main`);
@@ -178,8 +166,7 @@ class App:
             raise ApiError("not found", 404)
         parts = parts[1:]
         if parts == ["meta"]:
-            return {"steps": available_steps(), "step_ui": step_ui(),
-                    "clients": available_clients(),
+            return {"steps": available_steps(), "clients": available_clients(),
                     "chat_clients": [self.client_info(c) for c in available_clients()],
                     "mcp_url": self.mcp_url}
         if len(parts) == 3 and parts[0] == "clients" and parts[2] == "models":

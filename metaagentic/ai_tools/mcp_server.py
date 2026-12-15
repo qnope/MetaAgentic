@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..steps import StepError
+from ..steps.script import SCRIPT_HELP
 from ..workflow import WorkflowError
 from .tools import WorkflowTools
 
@@ -26,7 +27,9 @@ SERVER_NAME = "metaagentic"
 INSTRUCTIONS = """Edit MetaAgentic workflows (JSON). Each tool applies one edit and saves the
 file only if the workflow stays valid; otherwise it returns the error and nothing changes.
 `path` selects a box (chain of box ids, e.g. ["review_box"]); omit it for the top level.
-Call get_workflow to see the current state."""
+Call get_workflow to see the current state.
+
+Script steps: """ + SCRIPT_HELP
 
 
 def _summary(kwargs: dict, width: int = 120) -> str:
