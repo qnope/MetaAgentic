@@ -23,8 +23,8 @@ class ParallelForEachStep(Step):
 
     `items` is an expression over references, like a condition (`"plan.tasks"`,
     `"input.files"`), giving the list. The sub-workflow is defined inline (`workflow`, a
-    workflow object, like a box) or loaded from a file (`path`, like a workflow step); give
-    one of them. Run `i` gets element `i` of the list as its input, with its own context: a
+    workflow object, like a box) or loaded from a file (`path`, like a workflow step:
+    relative to the directory of the workflow file holding this step); give one of them. Run `i` gets element `i` of the list as its input, with its own context: a
     dict as is (`{{input.title}}`), any other value under `output` (`{"output": element}`,
     so `{{input}}` renders it, like a workflow's plain-text input). At most `max_parallel` runs (default 4) go on at the same time.
 

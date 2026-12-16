@@ -48,9 +48,9 @@ def main(argv=None) -> int:
                         help="initial input: a JSON object, or any other text, passed as a "
                              "string ({{input}} renders it) (default: {})")
     parser.add_argument("--directory", "-C", metavar="DIR",
-                        help="directory the workflow runs in: agents, scripts and relative "
-                             "workflow-step paths use it as their current directory "
-                             "(default: the current directory)")
+                        help="directory the workflow runs in: agents and scripts use it as "
+                             "their current directory (default: the current directory); "
+                             "relative sub-workflow paths stay relative to the workflow file")
     args = parser.parse_args(argv)
     if args.directory is not None and not os.path.isdir(args.directory):
         print(f"error: directory {args.directory!r} does not exist", file=sys.stderr)
