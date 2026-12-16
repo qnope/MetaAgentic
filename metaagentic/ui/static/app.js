@@ -758,8 +758,8 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
       : html`<${t === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
       refs=${REF_FIELDS[f] && (REF_FIELDS[f] === "expr" ? refs.condition : refs.prompt)} refMode=${REF_FIELDS[f]}
       onCommit=${(v, err) => err ? setError(err) : run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`)}
-    ${step.kind !== "final" && html`<div><label>transitions</label>
-      ${Object.entries(wiring).map(([label, target]) => html`<div class="trrow" key=${label}>
+    ${step.kind !== "final" && html`<div class="trlist"><label>transitions</label>
+      ${Object.entries(wiring).map(([label, target]) => html`<div class="trrow trcard" key=${label}>
         <${Field} key=${label} label="" value=${label} onCommit=${(v) => { v = v.trim(); if (v) run({ ops: [{ op: "add_transition", step: step.id, label: v, target }, { op: "remove_transition", step: step.id, label }] }); }} /><select value=${target}
           onChange=${(e) => run({ op: "retarget_transition", step: step.id, label, target: e.target.value })}>
           ${ids.filter((i) => i !== wf.steps.find((s) => s.kind === "initial")?.id).map((i) => html`<option key=${i}>${i}</option>`)}</select>
@@ -767,7 +767,7 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
         <div class="trcond"><${Field} key=${"cond" + step.id + label} label="condition" value=${(step.conditions || {})[label] || ""}
           placeholder="condition, ex. ${step.id}.score >= 7" refs=${refs.condition} refMode="expr" hint=${false}
           onCommit=${(v) => run({ op: "set_condition", step: step.id, label, condition: v })} /></div></div>`)}
-      <form class="trrow" onSubmit=${(e) => { e.preventDefault(); const t = ids.find((i) => i !== step.id && wf.steps.find((s) => s.id === i).kind !== "initial") || step.id;
+      <form class="trrow trnew" onSubmit=${(e) => { e.preventDefault(); const t = ids.find((i) => i !== step.id && wf.steps.find((s) => s.id === i).kind !== "initial") || step.id;
         if (newLabel.trim()) run({ op: "add_transition", step: step.id, label: newLabel.trim(), target: t }).then(() => setNewLabel("")); }}>
         <input placeholder="nouveau label" value=${newLabel} onInput=${(e) => setNewLabel(e.target.value)} />
         <span></span><button>+</button></form></div>`}
