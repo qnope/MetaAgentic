@@ -97,12 +97,95 @@ class SubWorkflowEventsTest(unittest.TestCase):
                 json.dump(doc, f)
             err = StringIO()
             with redirect_stdout(StringIO()), redirect_stderr(err):
-                self.assertEqual(main([path, "--input", '{"list": ["x", "y"]}']), 0)
+                self.assertEqual(main([path, "--input", '{"list": ["x", "y"]}', "--no-log"]), 0)
         lines = err.getvalue().splitlines()
         for i in range(2):
             self.assertIn(f"[step] each[{i}]/a", lines)
             self.assertIn(f"[transition] each[{i}]/a --go--> each[{i}]/z", lines)
         self.assertIn("[transition] each --done--> f", lines)
+
+
+class RunLogFilesTest(unittest.TestCase):
+    def run_cli(self, doc, *args):
+        d = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, d, True)
+        path = os.path.join(d, "demo.json")
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        err = StringIO()
+        with redirect_stdout(StringIO()), redirect_stderr(err):
+            code = main([path, "--directory", d, *args])
+        return code, d, err.getvalue()
+
+    @staticmethod
+    def read(path):
+        with open(path, encoding="utf-8") as f:
+            return [line.split(" ", 1)[1] for line in f.read().splitlines()]
+
+    def test_one_folder_per_run_with_a_file_per_element(self):
+        middle = wrap({"kind": "parallel_for_each", "id": "inner", "items": "input.sub",
+                       "workflow": INNER})
+        doc = wrap({"kind": "parallel_for_each", "id": "each", "items": "input.list",
+                    "workflow": middle})
+        code, d, err = self.run_cli(doc, "--input", '{"list": [{"sub": [1, 2]}, {"sub": [3]}]}')
+        self.assertEqual(code, 0)
+        root = os.path.join(d, ".metaagentic", "logs")
+        (run,) = os.listdir(root)
+        self.assertTrue(run.startswith("demo-"))
+        run = os.path.join(root, run)
+        self.assertIn(f"[log] {run}", err.splitlines())
+        lines = self.read(os.path.join(run, "run.log"))
+        self.assertTrue(lines[0].startswith("[workflow] "))
+        self.assertIn("[step] each[1]/inner[0]/a", lines)
+        self.assertIn("[transition] each --done--> f", lines)
+        self.assertTrue(lines[-1].startswith("[result] "))
+        # Each line of the terminal is in run.log.
+        terminal = [l for l in err.splitlines() if not l.startswith("[log]")]
+        self.assertEqual([l for l in lines if l in terminal], terminal)
+        first = self.read(os.path.join(run, "each[0].log"))
+        self.assertIn("[step] each[0]/i", first)
+        self.assertIn("[step] each[0]/inner[1]/a", first)
+        self.assertFalse(any("each[1]" in line for line in first))
+        nested = self.read(os.path.join(run, "each[0]", "inner[1].log"))
+        self.assertEqual(nested, ["[step] each[0]/inner[1]/a",
+                                  "[transition] each[0]/inner[1]/a --go--> each[0]/inner[1]/z",
+                                  "[step] each[0]/inner[1]/z"])
+        self.assertTrue(os.path.exists(os.path.join(run, "each[1]", "inner[0].log")))
+        # A second run gets its own folder.
+        main_args = os.path.join(d, "demo.json")
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            main([main_args, "--directory", d, "--input", '{"list": []}'])
+        self.assertEqual(len(os.listdir(root)), 2)
+
+    def test_error_is_logged(self):
+        doc = wrap({"kind": "script", "id": "s", "script": "raise SystemExit(3)"})
+        code, d, _ = self.run_cli(doc)
+        self.assertEqual(code, 1)
+        root = os.path.join(d, ".metaagentic", "logs")
+        (run,) = os.listdir(root)
+        lines = self.read(os.path.join(root, run, "run.log"))
+        self.assertIn("[step] s", lines)
+        self.assertTrue(lines[-1].startswith("[error] "))
+
+    def test_log_dir_and_no_log(self):
+        with tempfile.TemporaryDirectory() as logs:
+            code, d, _ = self.run_cli(INNER, "--log-dir", logs)
+            self.assertEqual(code, 0)
+            self.assertEqual(len(os.listdir(logs)), 1)
+            self.assertFalse(os.path.exists(os.path.join(d, ".metaagentic")))
+        code, d, err = self.run_cli(INNER, "--no-log")
+        self.assertEqual(code, 0)
+        self.assertFalse(os.path.exists(os.path.join(d, ".metaagentic")))
+        self.assertNotIn("[log]", err)
+
+    def test_file_names_are_safe(self):
+        from metaagentic.run_log import RunLog, element_scopes
+        self.assertEqual(element_scopes("each[1]/inner[2]/a"), ["each[1]", "each[1]/inner[2]"])
+        self.assertEqual(element_scopes("box/a"), [])
+        with tempfile.TemporaryDirectory() as d:
+            log = RunLog(d)
+            path = log.file_for("../x:y/..[0]")
+            self.assertTrue(os.path.realpath(path).startswith(os.path.realpath(d) + os.sep))
 
 
 if __name__ == "__main__":
