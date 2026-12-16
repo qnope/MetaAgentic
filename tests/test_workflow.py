@@ -243,3 +243,37 @@ class NestedWorkflowTest(unittest.TestCase):
             self.outer({"kind": "workflow", "id": "b", "path": loop}).save(loop)
             with self.assertRaisesRegex(StepError, "cycle"):
                 Workflow.load(loop).run({})
+
+    def test_workflow_step_paths_relative_to_parent_file(self):
+        import json, os, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as elsewhere:
+            sub = Path(d, "sub")
+            sub.mkdir()
+            json.dump(self.INNER, open(sub / "leaf.json", "w"))
+            # sub/mid.json reaches leaf.json from a box: relative to sub/, not to main.json.
+            box = self.outer({"kind": "workflow", "id": "b", "path": "leaf.json"}).to_dict()
+            self.outer({"kind": "box", "id": "b", "workflow": box}).save(sub / "mid.json")
+            self.outer({"kind": "workflow", "id": "b", "path": "sub/mid.json"}).save(Path(d, "main.json"))
+            cwd = os.getcwd()
+            os.chdir(elsewhere)  # the current directory plays no part
+            try:
+                self.assertEqual(Workflow.load(Path(d, "main.json")).run({"x": 1}), {"x": 2})
+                # Not loaded from a file: relative to the current directory.
+                json.dump(self.INNER, open("here.json", "w"))
+                self.assertEqual(self.outer({"kind": "workflow", "id": "b", "path": "here.json"})
+                                 .run({"x": 5}), {"x": 6})
+                # Absolute paths still work.
+                self.assertEqual(self.outer({"kind": "workflow", "id": "b",
+                                             "path": str(sub / "leaf.json")}).run({"x": 0}), {"x": 1})
+            finally:
+                os.chdir(cwd)
+
+    def test_workflow_step_path_expands_home(self):
+        import json, os, tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            json.dump(self.INNER, open(os.path.join(d, "inner.json"), "w"))
+            with mock.patch.dict(os.environ, {"HOME": d, "USERPROFILE": d}):
+                self.assertEqual(self.outer({"kind": "workflow", "id": "b", "path": "~/inner.json"})
+                                 .run({"x": 1}), {"x": 2})
