@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Callable, Iterable
 
+from . import events
 from .steps import DEBUG_KEY, OUTPUT_KEY, TRANSITION_KEY, Data, FinalStep, InitialStep, Step, StepError, create_step
 from .steps import condition
 from .steps.template import HISTORY_REF, INPUT_REF, PREVIOUS_REF, RESERVED
@@ -283,13 +284,20 @@ class Workflow:
     def run(self, input: Data | str | None = None,
             on_event: Callable[[str, str, str | None, str | None], None] | None = None) -> Data:
         """Runs the workflow. `on_event(event, step_id, label, target)` is called with
-        event "enter" before a step runs and "transition" after it emitted a label.
+        event "enter" before a step runs, "debug" when its output holds a `debug` value and
+        "transition" after it emitted a label. Without `on_event`, the run reports to the
+        sink of the run it is nested in, if any (see `events.py`): sub-workflows (boxes,
+        workflow steps, parallel_for_each runs) report with prefixed step ids.
 
         Each step gets a context for its `{{...}}` references: `input` (this workflow's
         input), `previous` (the step's own input), by step id the latest data each step
         passed on and, under `history`, all the data each step passed on (oldest first).
         Nested workflows (boxes) get their own context. A plain-string input becomes
         `{"output": text}`, so `{{input}}` renders as that text."""
+        with events.sink(on_event or events.current()) as sink:
+            return self._run(input, sink)
+
+    def _run(self, input: Data | str | None, on_event) -> Data:
         data: Data = {OUTPUT_KEY: input} if isinstance(input, str) else dict(input or {})
         history: dict[str, list[Data]] = {sid: [] for sid in self.steps}
         context: dict = {INPUT_REF: data, HISTORY_REF: history}

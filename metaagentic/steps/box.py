@@ -5,6 +5,7 @@ import contextlib
 import contextvars
 from pathlib import Path
 
+from .. import events
 from .base import Data, Step, StepError
 from .registry import register_step
 
@@ -31,7 +32,8 @@ class BoxStep(Step):
         return {"workflow": self.workflow.to_dict()}
 
     def run(self, input: Data, context: dict | None = None) -> Data:
-        return self.workflow.run(input)
+        with events.scope(self.id):
+            return self.workflow.run(input)
 
 
 @register_step
@@ -50,7 +52,7 @@ class WorkflowStep(Step):
         return {"path": self.path}
 
     def run(self, input: Data, context: dict | None = None) -> Data:
-        with load_workflow(self.id, self.path) as workflow:
+        with load_workflow(self.id, self.path) as workflow, events.scope(self.id):
             return workflow.run(input)
 
 
