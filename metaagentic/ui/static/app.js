@@ -33,7 +33,9 @@ const DEFAULTS = {
   agentic: () => ({ client: "claude", system_prompt: "", prompt: "{{previous}}" }),
   script: () => ({ script: "print('hello')" }),
   human: () => ({ prompt: "" }),
-  workflow: () => ({ path: "" }),
+  // A workflow step needs a non-empty `path` (checked by `WorkflowStep`): start from a
+  // placeholder file name, like a parallel_for_each switched to a file.
+  workflow: () => ({ path: "sub.json" }),
   box: () => ({ workflow: emptyWorkflow() }),
   parallel_for_each: () => ({ items: "input.items", workflow: emptyWorkflow() }),
 };
