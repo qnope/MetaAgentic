@@ -26,7 +26,8 @@ SERVER_NAME = "metaagentic"
 
 INSTRUCTIONS = """Edit MetaAgentic workflows (JSON). Each tool applies one edit and saves the
 file only if the workflow stays valid; otherwise it returns the error and nothing changes.
-`path` selects a box (chain of box ids, e.g. ["review_box"]); omit it for the top level.
+`path` selects a box (chain of box ids, e.g. ["review_box"]; the inline sub-workflow of a
+parallel_for_each step counts as a box); omit it for the top level.
 Call get_workflow to see the current state.
 
 Script steps: """ + SCRIPT_HELP

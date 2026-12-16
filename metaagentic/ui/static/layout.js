@@ -4,9 +4,13 @@ export const NODE_W = 170, NODE_H = 64;
 const GAP_X = 50, GAP_Y = 70, MARGIN = 40;
 export const PAD = 28, HEADER = 34;
 
+// Whether a step holds an inline workflow drawn inside it: a box, or a parallel_for_each
+// whose sub-workflow is inline.
+export const hasInner = (step) => !!step && typeof step.workflow === "object" && step.workflow !== null;
+
 // Size of a step: boxes grow to contain their children (positions are relative to the box's content area).
 export function stepSize(step, prefix, positions) {
-  if (step.kind !== "box") return { w: NODE_W, h: NODE_H };
+  if (!hasInner(step)) return { w: NODE_W, h: NODE_H };
   const pfx = prefix + step.id + "/";
   let w = 0, h = 0;
   for (const c of step.workflow.steps) {
@@ -20,7 +24,7 @@ export function stepSize(step, prefix, positions) {
 export function arrangeAll(wf, prefix = "", margin = MARGIN) {
   const pos = {};
   for (const s of wf.steps)
-    if (s.kind === "box") Object.assign(pos, arrangeAll(s.workflow, prefix + s.id + "/", 0));
+    if (hasInner(s)) Object.assign(pos, arrangeAll(s.workflow, prefix + s.id + "/", 0));
   const local = arrange(wf, (s) => stepSize(s, prefix, pos), margin);
   for (const [k, v] of Object.entries(local)) pos[prefix + k] = v;
   return pos;

@@ -4,7 +4,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from .cli import CliClient
+from .cli import CliClient, PerThread
 from .tool_calls import parse_cursor_stream
 
 
@@ -43,7 +43,7 @@ class CursorClient(CliClient):
     effort_requires_model = True
     # Tool calls are `tool_call` events (MCP ones `mcpToolCall`).
     trace_args = ["--output-format", "stream-json"]
-    _workspace: str | None = None
+    _workspace = PerThread()  # temporary workspace of the call in progress
     _listing: list[str] | None = None
 
     def build_command(self, system_prompt, model, effort, json_schema=None):

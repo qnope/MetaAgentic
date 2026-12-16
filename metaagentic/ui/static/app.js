@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import htm from "htm";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { arrangeAll, fillMissing, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
+import { arrangeAll, fillMissing, hasInner, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
 
 const html = htm.bind(React.createElement);
 
@@ -25,6 +25,7 @@ const FIELDS = {
   human: [["prompt", "text"], ["questions"]],
   workflow: [["path"]],
   box: [],
+  parallel_for_each: [["items"], ["sub-workflow", "subworkflow"], ["max_parallel", "int"]],
   initial: [], final: [],
 };
 
@@ -33,8 +34,12 @@ const DEFAULTS = {
   script: () => ({ script: "print('hello')" }),
   human: () => ({ prompt: "" }),
   workflow: () => ({ path: "" }),
-  box: () => ({ workflow: { steps: [{ kind: "initial", id: "start", transitions: ["next"] }, { kind: "final", id: "end" }], transitions: { start: { next: "end" } } } }),
+  box: () => ({ workflow: emptyWorkflow() }),
+  parallel_for_each: () => ({ items: "input.items", workflow: emptyWorkflow() }),
 };
+function emptyWorkflow() {
+  return { steps: [{ kind: "initial", id: "start", transitions: ["next"] }, { kind: "final", id: "end" }], transitions: { start: { next: "end" } } };
+}
 const defaults = (kind) => (DEFAULTS[kind] ? DEFAULTS[kind]() : {});
 
 function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
@@ -187,7 +192,7 @@ function rounded(pts, r = 10) {
   return `M${pts[0]}` + pts.slice(1, -1).map((p, i) => ` L${toward(p, pts[i])} Q${p} ${toward(p, pts[i + 2])}`).join("") + ` L${pts[pts.length - 1]}`;
 }
 const pathOf = (prefix) => prefix.split("/").filter(Boolean);
-const levelOf = (wf, prefix) => { let w = wf; for (const id of pathOf(prefix)) { const st = w?.steps.find((x) => x.id === id); if (st?.kind !== "box") return null; w = st.workflow; } return w; };
+const levelOf = (wf, prefix) => { let w = wf; for (const id of pathOf(prefix)) { const st = w?.steps.find((x) => x.id === id); if (!hasInner(st)) return null; w = st.workflow; } return w; };
 const splitKey = (key) => { const i = key.lastIndexOf("/"); return { prefix: key.slice(0, i + 1), id: key.slice(i + 1) }; };
 
 function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, kinds }) {
@@ -246,7 +251,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
     let best = { prefix: "", org: { x: 0, y: 0 }, rect: null };
     const walk = (lv, prefix, org) => {
       for (const s of lv.steps) {
-        const key = prefix + s.id; if (s.kind !== "box" || key === dragKey) continue;
+        const key = prefix + s.id; if (!hasInner(s) || key === dragKey) continue;
         const p = pos(key), z = stepSize(s, prefix, positions), x = org.x + p.x, y = org.y + p.y;
         if (pt.x >= x && pt.x <= x + z.w && pt.y >= y && pt.y <= y + z.h) {
           best = { prefix: key + "/", org: { x: x + PAD, y: y + HEADER }, rect: { x, y, w: z.w, h: z.h } };
@@ -288,7 +293,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
   const targetPrefix = () => {
     if (!selected) return "";
     const { prefix, id } = splitKey(selected);
-    return levelOf(wf, prefix)?.steps.find((s) => s.id === id)?.kind === "box" ? selected + "/" : prefix;
+    return hasInner(levelOf(wf, prefix)?.steps.find((s) => s.id === id)) ? selected + "/" : prefix;
   };
   const addStep = () => {
     const prefix = targetPrefix(), lv = levelOf(wf, prefix);
@@ -299,7 +304,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
     const step = { kind, id, ...defaults(kind) };
     const wiring = kind === "final" ? {} : { next: final ? final.id : lv.steps[0].id };
     setPositions((ps) => ({ ...ps, [prefix + id]: { x: 20 + 30 * (i % 5), y: 20 + 30 * (i % 5) },
-      ...(kind === "box" ? { [prefix + id + "/start"]: { x: 0, y: 0 }, [prefix + id + "/end"]: { x: 0, y: NODE_H + 70 } } : {}) }));
+      ...(hasInner(step) ? { [prefix + id + "/start"]: { x: 0, y: 0 }, [prefix + id + "/end"]: { x: 0, y: NODE_H + 70 } } : {}) }));
     run({ op: "add_step", step, wiring }, pathOf(prefix)).then(() => setSelected(prefix + id));
   };
 
@@ -370,7 +375,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
         <path class=${"edge" + (on ? " sel" : "")} d=${p.d} marker-end="url(#arrow)" />
         <path class="hit" d=${p.d} onMouseDown=${pick} />
         <text class=${"edge-label" + (on ? " sel" : "")} x=${p.lx} y=${p.ly} text-anchor=${p.anchor || "middle"} onMouseDown=${pick}>${e.label}</text></g>`; })}
-      ${lv.steps.map((s) => { const key = prefix + s.id, p = pos(key), { w, h } = sz[s.id], isBox = s.kind === "box";
+      ${lv.steps.map((s) => { const key = prefix + s.id, p = pos(key), { w, h } = sz[s.id], isBox = hasInner(s);
         const inner = { x: org.x + p.x + PAD, y: org.y + p.y + HEADER };
         return html`
         <g key=${s.id} class=${`node ${s.kind} ${selected === key ? "sel" : ""}`} transform=${`translate(${p.x},${p.y})`}
@@ -383,7 +388,8 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
             <text x=${w / 2 + 28} y=${h - 12}>${s.id}</text>`
           : s.kind === "final" ? html`<circle class="marker-out" cx=${w / 2} cy="20" r="19" /><circle class="marker" cx=${w / 2} cy="20" r="11" />
             <text x=${w / 2 + 30} y="26">${s.id}</text>`
-          : isBox ? html`<text class="k" x="12" y="22">box · ${s.id}</text>`
+          : isBox ? html`<text class="k" x="12" y="22">${s.kind === "box" ? "box" : "∥ for each"} · ${s.id}</text>
+            ${s.kind === "parallel_for_each" && html`<text class="each" x=${w - 12} y="22" text-anchor="end"><title>${s.items}</title>${s.items.length > 22 ? s.items.slice(0, 21) + "…" : s.items}</text>`}`
           : html`<text class="k" x=${w / 2} y="22" text-anchor="middle">${s.kind}</text>
             <text x=${w / 2} y="45" text-anchor="middle">${s.id}</text>`}
           ${isBox && html`<g transform=${`translate(${PAD},${HEADER})`}>${renderLevel(s.workflow, key + "/", inner)}</g>`}
@@ -693,7 +699,21 @@ function Permissions({ step, clients, onCommit }) {
 }
 
 // Fields holding a template (`{{ref}}`) or an expression over references.
-const REF_FIELDS = { prompt: "template", system_prompt: "template", questions: "expr" };
+const REF_FIELDS = { prompt: "template", system_prompt: "template", questions: "expr", items: "expr" };
+
+// Where a parallel_for_each step's sub-workflow is: inline (drawn inside the step, edited in
+// the graph) or in a JSON file (`path`).
+function SubWorkflow({ step, onCommit }) {
+  const inline = hasInner(step);
+  return html`<div class="field"><label>sous-workflow</label>
+    <select value=${inline ? "inline" : "file"}
+      onChange=${(e) => onCommit(e.target.value === "inline" ? { workflow: emptyWorkflow(), path: "" } : { workflow: null, path: "sub.json" })}>
+      <option value="inline">inline (dessiné dans l'étape)</option>
+      <option value="file">fichier JSON (path)</option></select>
+    ${!inline && html`<${Field} key=${step.id + "path"} label="path" value=${step.path} onCommit=${(v) => onCommit({ path: v })} />`}
+    <div class="hint">Chaque passage reçoit <code>{"item": élément, "index": i}</code> (<code>{{input.item}}</code>) ; sortie : <code>{"results": [...]}</code> dans l'ordre de la liste.</div>
+  </div>`;
+}
 
 function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel, refKey, clients = [] }) {
   const wf = state.workflow;
@@ -716,6 +736,10 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
     ${(FIELDS[step.kind] || []).map(([f, t]) => t === "permissions"
       ? html`<${Permissions} key=${step.id + f} step=${step} clients=${clients}
           onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { client_options: v } })} />`
+      : t === "subworkflow" ? html`<${SubWorkflow} key=${step.id + f} step=${step}
+          onCommit=${(fields) => run({ op: "update_step", step: step.id, fields })} />`
+      : t === "int" ? html`<${Field} key=${step.id + f} label=${f} value=${step[f] == null ? "" : String(step[f])} placeholder="4"
+          onCommit=${(v) => { const n = v.trim() === "" ? 4 : Number(v); Number.isInteger(n) && n >= 1 ? run({ op: "update_step", step: step.id, fields: { [f]: n } }) : setError(`${f} : entier >= 1 attendu`); }} />`
       : html`<${t === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
       refs=${REF_FIELDS[f] && (REF_FIELDS[f] === "expr" ? refs.condition : refs.prompt)} refMode=${REF_FIELDS[f]}
       onCommit=${(v, err) => err ? setError(err) : run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`)}

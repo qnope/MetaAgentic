@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from typing import Callable
 
 from .base import OUTPUT_KEY, Data, Step, StepError
@@ -17,6 +18,9 @@ ANSWERS_KEY = "answers"
 MULTILINE = '"""'
 #: Prefix of an answer naming a file whose content is the answer (`@@` keeps a literal `@`).
 FILE_PREFIX = "@"
+#: Held while a human step asks, so that human steps of runs going on at the same time
+#: (`parallel_for_each`) ask one after the other instead of mixing their questions.
+_TERMINAL = threading.RLock()
 #: Reminder shown the first time a human step asks.
 ANSWER_HELP = (f"(answer on one line; {MULTILINE} alone to type several lines, ended by "
                f"{MULTILINE}; {FILE_PREFIX}path to answer with a file's content)")
@@ -75,6 +79,10 @@ class HumanStep(Step):
         shown = (json.dumps(input, indent=2, ensure_ascii=False)
                  if input and not used and questions is None else "")
         message = "\n\n".join(p for p in (prompt, shown) if p)
+        with _TERMINAL:
+            return self._ask_all(message, questions)
+
+    def _ask_all(self, message: str, questions) -> Data:
         if questions is None:
             return {PROMPT_KEY: message, OUTPUT_KEY: self._read(message)}
         if isinstance(questions, str):

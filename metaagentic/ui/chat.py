@@ -40,6 +40,11 @@ without it, it cannot write any file).
 "ask.questions", giving a list asked one at a time; output adds "answers":
 [{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "workflow": path (JSON file of another workflow). "box": workflow
 (a complete inline workflow object, with its own initial and final steps).
+"parallel_for_each": items (an expression like a condition giving a list, e.g. "plan.tasks"),
+the sub-workflow either inline (workflow, like a box; edit its steps with `path`: [step id])
+or as a file (path), optional max_parallel (runs at the same time, default 4); run i gets
+{{"item": element, "index": i}} as input ({{{{input.item}}}}); output {{"results": [output of
+each run, in list order]}}; the step fails if a run fails.
 To change the workflow, use the tools of the "metaagentic" MCP server (add_step,
 update_step, add_transition, set_condition, ...): each edit is checked and saved at once, and an
 invalid edit returns its error without changing anything, so fix it and try again. Do not edit
