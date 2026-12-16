@@ -6,7 +6,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 
 from execute_workflow import main
-from metaagentic.steps import NaturalStep, StepError
+from metaagentic.steps import StepError
 from metaagentic.workflow import Workflow, WorkflowError
 
 DOC = {
@@ -19,11 +19,10 @@ DOC = {
          "system_prompt": "sys", "prompt": "hi",
          "client_options": {"max_attempts": 2}, "model": "m", "json_schema": {"type": "object"}},
         {"kind": "human", "id": "h", "transitions": ["next"], "prompt": "ok?"},
-        {"kind": "natural", "id": "n", "transitions": ["next"], "function": "json:loads"},
         {"kind": "final", "id": "f"},
     ],
     "transitions": {"i": {"go": "s"}, "s": {"next": "a"}, "a": {"next": "h"},
-                    "h": {"next": "n"}, "n": {"next": "f"}},
+                    "h": {"next": "f"}},
 }
 
 
@@ -35,10 +34,6 @@ class PersistenceTest(unittest.TestCase):
             path = os.path.join(d, "w.json")
             wf.save(path)
             self.assertEqual(Workflow.load(path).to_dict(), DOC)
-
-    def test_unsavable_natural_callable(self):
-        with self.assertRaises(StepError):
-            NaturalStep("n", lambda d: d).to_dict()
 
     def test_load_errors(self):
         with tempfile.TemporaryDirectory() as d:

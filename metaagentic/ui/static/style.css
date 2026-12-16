@@ -44,7 +44,7 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .node rect { fill: #23272f; stroke: var(--line); stroke-width: 1.5; rx: 8; } .node.sel > rect { stroke: var(--accent); stroke-width: 2.5; }
 .node.initial rect { stroke: #5fd18a; fill: #1d3326; } .node.final rect { stroke: #e0a050; fill: #3a2c17; }
 .node.agentic rect { stroke: #6aa3ff; fill: #1c2a45; } .node.script rect { stroke: #b48bff; fill: #2c2142; }
-.node.human rect { stroke: #ff7eb6; fill: #40202f; } .node.natural rect { stroke: #4fd1c5; fill: #17342f; }
+.node.human rect { stroke: #ff7eb6; fill: #40202f; }
 .node.sel > rect { stroke: #fff; stroke-width: 3; }
 .handle { fill: var(--accent); stroke: #fff; stroke-width: 1; cursor: crosshair; opacity: 0; } .node:hover > .handle, .node.sel > .handle { opacity: 1; }
 .edge.sel { stroke: var(--accent); stroke-width: 2.5; } .hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }

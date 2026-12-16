@@ -10,6 +10,7 @@ from unittest import mock
 import agentic_project as ap
 
 from metaagentic.workflow import Workflow
+import tests.fakes  # noqa: F401  (registers the test_function kind)
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "build_project.json"
 IMPLEMENTED: list[str] = []
@@ -42,7 +43,7 @@ class BuildProjectTest(unittest.TestCase):
                  "implement": fake_implement}
         for i, s in enumerate(data["steps"]):
             if s["id"] in fakes:
-                data["steps"][i] = {"kind": "natural", "id": s["id"],
+                data["steps"][i] = {"kind": "test_function", "id": s["id"],
                                     "transitions": s["transitions"],
                                     "conditions": s.get("conditions", {}),
                                     "function": f"{__name__}:{fakes[s['id']].__name__}"}

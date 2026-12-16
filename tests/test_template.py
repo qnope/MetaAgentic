@@ -1,11 +1,12 @@
 import unittest
 
 from metaagentic.agent import Agent
-from metaagentic.steps import (AgenticStep, FinalStep, HumanStep, InitialStep, NaturalStep,
+from metaagentic.steps import (AgenticStep, FinalStep, HumanStep, InitialStep,
                                StepError)
 from metaagentic.steps.human import ANSWER_HELP
 from metaagentic.steps.template import references, rename, render
 from metaagentic.workflow import Workflow, WorkflowError
+from tests.fakes import FunctionStep
 from tests.test_steps import Echo
 
 CTX = {"input": {"request": "r"}, "previous": {"output": "prev"},
@@ -61,7 +62,7 @@ def loop_workflow(client):
     plan = AgenticStep("plan", Agent("plan", "", client),
                        "Plan for {{input.request}}. Notes: {{review.comments?}}")
     plan.transitions = ["next"]
-    rev = NaturalStep("review", review)
+    rev = FunctionStep("review", review)
     rev.transitions = ["ok", "retry"]
     start = InitialStep("start")
     start.transitions = ["next"]
@@ -72,7 +73,7 @@ def loop_workflow(client):
 
 
 def interview_workflow(questions, answers, client=None):
-    """ask (natural, asks while `questions` is not exhausted) <-> answer (human) -> compile
+    """ask (function, asks while `questions` is not exhausted) <-> answer (human) -> compile
     (agent, prompt `{{history.answer}}|{{history.ask.0.questions}}`)."""
     asked = []
     rounds = iter(questions)
@@ -80,7 +81,7 @@ def interview_workflow(questions, answers, client=None):
     def ask(d):
         q = next(rounds, None)
         return {"done": q is None, "questions": q or ""}
-    ask_step = NaturalStep("ask", ask)
+    ask_step = FunctionStep("ask", ask)
     ask_step.transitions = ["done", "questions"]
     ask_step.conditions = {"done": "ask.done or len(history.answer) >= 3"}
     answer = HumanStep("answer", "{{ask.questions}}",

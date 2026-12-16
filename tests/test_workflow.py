@@ -1,7 +1,8 @@
 import unittest
 
-from metaagentic.steps import FinalStep, HumanStep, InitialStep, NaturalStep, StepError
+from metaagentic.steps import FinalStep, HumanStep, InitialStep, StepError
 from metaagentic.workflow import Workflow, WorkflowError
+from tests.fakes import FunctionStep
 
 
 def step(s, *labels):
@@ -32,7 +33,7 @@ class WorkflowTest(unittest.TestCase):
     def test_step_picks_transition(self):
         def route(d):
             return {"transition": "yes" if d["n"] > 0 else "no", "n": d["n"]}
-        r = step(NaturalStep("r", route), "yes", "no")
+        r = step(FunctionStep("r", route), "yes", "no")
         wf = Workflow([step(InitialStep("i"), "go"), r, FinalStep("a"), FinalStep("b")],
                       {"i": {"go": "r"}, "r": {"yes": "a", "no": "b"}})
         self.assertEqual(wf.run({"n": 1}), {"n": 1})
@@ -40,7 +41,7 @@ class WorkflowTest(unittest.TestCase):
 
     def test_ambiguous_or_unknown_transition(self):
         wf = Workflow([step(InitialStep("i"), "go"),
-                       step(NaturalStep("r", lambda d: d), "yes", "no"), FinalStep("f")],
+                       step(FunctionStep("r", lambda d: d), "yes", "no"), FinalStep("f")],
                       {"i": {"go": "r"}, "r": {"yes": "f", "no": "f"}})
         with self.assertRaises(WorkflowError):  # several transitions, none chosen
             wf.run({})
@@ -48,13 +49,13 @@ class WorkflowTest(unittest.TestCase):
             wf.run({"transition": "maybe"})
 
     def test_loop_and_max_steps(self):
-        inc = NaturalStep("inc", lambda d: {"n": d["n"] + 1,
+        inc = FunctionStep("inc", lambda d: {"n": d["n"] + 1,
                                             "transition": "done" if d["n"] + 1 >= 3 else "again"})
         wf = Workflow([step(InitialStep("i"), "go"), step(inc, "done", "again"), FinalStep("f")],
                       {"i": {"go": "inc"}, "inc": {"done": "f", "again": "inc"}})
         self.assertEqual(wf.run({"n": 0}), {"n": 3})
         loop = Workflow([step(InitialStep("i"), "go"),
-                         step(NaturalStep("n", lambda d: {"transition": "again"}), "again", "out"),
+                         step(FunctionStep("n", lambda d: {"transition": "again"}), "again", "out"),
                          FinalStep("f")],
                         {"i": {"go": "n"}, "n": {"again": "n", "out": "f"}}, max_steps=5)
         with self.assertRaises(WorkflowError):
@@ -84,10 +85,10 @@ class WorkflowTest(unittest.TestCase):
             build([i, f], {"i": {"x": "f"}, "f": {"x": "i"}})
         with self.assertRaises(WorkflowError):  # transition into initial
             Workflow([step(InitialStep("i"), "x"),
-                      step(NaturalStep("n", lambda d: d), "back", "out"), FinalStep("f")],
+                      step(FunctionStep("n", lambda d: d), "back", "out"), FinalStep("f")],
                      {"i": {"x": "n"}, "n": {"back": "i", "out": "f"}})
         with self.assertRaises(WorkflowError):  # final unreachable
-            Workflow([step(InitialStep("i"), "x"), step(NaturalStep("n", lambda d: d), "x"),
+            Workflow([step(InitialStep("i"), "x"), step(FunctionStep("n", lambda d: d), "x"),
                       FinalStep("f")], {"i": {"x": "n"}, "n": {"x": "n"}})
         with self.assertRaises(StepError):  # unknown kind
             build([{"kind": "nope", "id": "x"}])
@@ -104,8 +105,8 @@ if __name__ == "__main__":
 class RemovalTest(unittest.TestCase):
     def make(self):
         return Workflow([step(InitialStep("i"), "go"),
-                         step(NaturalStep("r", lambda d: d), "yes", "no"),
-                         step(NaturalStep("x", lambda d: d), "end"),
+                         step(FunctionStep("r", lambda d: d), "yes", "no"),
+                         step(FunctionStep("x", lambda d: d), "end"),
                          FinalStep("f")],
                         {"i": {"go": "r"}, "r": {"yes": "f", "no": "x"}, "x": {"end": "f"}})
 
@@ -190,7 +191,7 @@ class EditTest(unittest.TestCase):
     def test_add_step_invalid_leaves_unchanged(self):
         wf = self.make()
         with self.assertRaises(WorkflowError):
-            wf.add_step(NaturalStep("n", lambda d: d))  # no transition
+            wf.add_step(FunctionStep("n", lambda d: d))  # no transition
         self.assertNotIn("n", wf.steps)
 
     def test_update_step(self):

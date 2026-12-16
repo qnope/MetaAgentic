@@ -9,7 +9,7 @@ from unittest import mock
 from metaagentic.agent import Agent
 from metaagentic.clients import Client
 from metaagentic.steps import (AgenticStep, FinalStep, HumanStep, InitialStep,
-                               NaturalStep, ScriptStep, Step, StepError,
+                               ScriptStep, Step, StepError,
                                available_steps, create_step, register_step)
 from metaagentic.steps.human import ANSWER_HELP
 from metaagentic.steps.script import CONTEXT_ENV
@@ -25,10 +25,6 @@ class Echo(Client):
     def complete(self, prompt, system_prompt=None, model=None, effort=None, json_schema=None):
         self.prompts.append(prompt)
         return "answer"
-
-
-def upper(d):
-    return {k: v.upper() for k, v in d.items()}
 
 
 class StepsTest(unittest.TestCase):
@@ -183,18 +179,8 @@ class StepsTest(unittest.TestCase):
         literal = HumanStep("h", "Who?", ask=lambda m: "@@alice")
         self.assertEqual(literal.run({})["output"], "@alice")
 
-    def test_natural_callable_and_reference(self):
-        self.assertEqual(NaturalStep("n", upper).run({"k": "a"}), {"k": "A"})
-        self.assertEqual(NaturalStep("n", "tests.test_steps:upper").run({"k": "a"}), {"k": "A"})
-        with self.assertRaises(StepError):
-            NaturalStep("n", lambda d: "not a dict").run({})
-        with self.assertRaises(StepError):
-            NaturalStep("n", "nomodule")
-        with self.assertRaises(StepError):
-            NaturalStep("n", "tests.test_steps:missing")
-
     def test_registry(self):
-        self.assertLessEqual({"agentic", "final", "human", "initial", "natural", "script"},
+        self.assertLessEqual({"agentic", "final", "human", "initial", "script"},
                              set(available_steps()))
         with self.assertRaisesRegex(StepError, "unknown step kind"):
             create_step({"kind": "zzz", "id": "x"})
