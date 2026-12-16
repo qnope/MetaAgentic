@@ -74,7 +74,7 @@ class PersistenceTest(unittest.TestCase):
             cwd = os.getcwd()
             out = StringIO()
             with redirect_stdout(out):
-                self.assertEqual(main([path, "--directory", target]), 0)
+                self.assertEqual(main([path, "--directory", target, "--no-log"]), 0)
             self.assertEqual(os.path.realpath(json.loads(out.getvalue())["cwd"]),
                              os.path.realpath(target))
             self.assertEqual(os.getcwd(), cwd)

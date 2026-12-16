@@ -1,6 +1,7 @@
 """Workflow: steps connected by transitions."""
 from __future__ import annotations
 
+import contextvars
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,22 @@ class WorkflowError(ValueError):
     """Raised when a workflow is invalid or fails at run time."""
 
 
+#: Directory of the workflow file being run (None: not run from a file). Nested workflows
+#: defined inline (boxes, inline `parallel_for_each`) keep the directory of their file.
+_BASE_DIR: contextvars.ContextVar[Path | None] = contextvars.ContextVar("_base_dir", default=None)
+
+
+def resolve_path(path: str | os.PathLike) -> Path:
+    """Absolute path of a sub-workflow file named in a workflow (`WorkflowStep`,
+    `parallel_for_each`): `~` is expanded, an absolute path is kept, a relative path is
+    relative to the directory of the workflow file being run (else to the current
+    directory)."""
+    p = Path(os.path.expanduser(os.fspath(path)))
+    if not p.is_absolute():
+        p = (_BASE_DIR.get() or Path.cwd()) / p
+    return p.resolve()
+
+
 class Workflow:
     """Starts at the single `InitialStep`, follows the transitions emitted by each step,
     ends on a `FinalStep` whose input is the result. Cycles are allowed (loops);
@@ -37,6 +54,9 @@ class Workflow:
                  name: str = "", max_steps: int = 1000):
         self.name = name
         self.max_steps = max_steps
+        #: Absolute path of the file it was loaded from (`load`), else None: relative
+        #: sub-workflow paths of its steps are relative to that file's directory.
+        self.source: Path | None = None
         self.steps: dict[str, Step] = {}
         for step in steps:
             if step.id in self.steps:
@@ -283,7 +303,8 @@ class Workflow:
 
     def run(self, input: Data | str | None = None,
             on_event: Callable[[str, str, str | None, str | None], None] | None = None) -> Data:
-        """Runs the workflow. `on_event(event, step_id, label, target)` is called with
+        """Runs the workflow. While it runs, relative sub-workflow paths are relative to the
+        directory of its file (`source`), if it was loaded from one. `on_event(event, step_id, label, target)` is called with
         event "enter" before a step runs, "debug" when its output holds a `debug` value and
         "transition" after it emitted a label. Without `on_event`, the run reports to the
         sink of the run it is nested in, if any (see `events.py`): sub-workflows (boxes,
@@ -294,8 +315,13 @@ class Workflow:
         passed on and, under `history`, all the data each step passed on (oldest first).
         Nested workflows (boxes) get their own context. A plain-string input becomes
         `{"output": text}`, so `{{input}}` renders as that text."""
-        with events.sink(on_event or events.current()) as sink:
-            return self._run(input, sink)
+        token = _BASE_DIR.set(self.source.parent) if self.source else None
+        try:
+            with events.sink(on_event or events.current()) as sink:
+                return self._run(input, sink)
+        finally:
+            if token is not None:
+                _BASE_DIR.reset(token)
 
     def _run(self, input: Data | str | None, on_event) -> Data:
         data: Data = {OUTPUT_KEY: input} if isinstance(input, str) else dict(input or {})
@@ -353,14 +379,18 @@ class Workflow:
 
     @classmethod
     def load(cls, path: str | os.PathLike) -> "Workflow":
+        """Loads a workflow file; it remembers it (`source`), so the relative sub-workflow
+        paths of its steps are relative to that file's directory."""
         try:
             text = Path(path).read_text(encoding="utf-8")
         except OSError as e:
             raise WorkflowError(f"cannot read workflow file {str(path)!r}: {e}") from e
         try:
-            return cls.from_json(text)
+            workflow = cls.from_json(text)
         except json.JSONDecodeError as e:
             raise WorkflowError(f"{str(path)!r} is not valid JSON: {e}") from e
+        workflow.source = Path(path).resolve()
+        return workflow
 
     @classmethod
     def from_json(cls, text: str) -> "Workflow":

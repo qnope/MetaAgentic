@@ -130,6 +130,21 @@ class ParallelForEachTest(unittest.TestCase):
             with self.assertRaisesRegex(StepError, "cycle"):
                 Workflow.load(loop).run({})
 
+    def test_sub_workflow_path_relative_to_parent_file(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as elsewhere:
+            os.mkdir(os.path.join(d, "lib"))
+            with open(os.path.join(d, "lib", "inner.json"), "w") as f:
+                json.dump(INNER, f)
+            main = os.path.join(d, "main.json")
+            outer(path="lib/inner.json").save(main)
+            cwd = os.getcwd()
+            os.chdir(elsewhere)
+            try:
+                self.assertEqual(Workflow.load(main).run({"list": [1, 2]}),
+                                 {"results": [{"value": 2}, {"value": 4}]})
+            finally:
+                os.chdir(cwd)
+
     def test_invalid_definitions(self):
         base = {"kind": "parallel_for_each", "id": "e", "items": "input.list"}
         for fields, message in (({}, "either"), ({"workflow": INNER, "path": "x.json"}, "either"),

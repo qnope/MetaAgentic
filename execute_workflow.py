@@ -66,9 +66,9 @@ def main(argv=None) -> int:
                         help="initial input: a JSON object, or any other text, passed as a "
                              "string ({{input}} renders it) (default: {})")
     parser.add_argument("--directory", "-C", metavar="DIR",
-                        help="directory the workflow runs in: agents, scripts and relative "
-                             "workflow-step paths use it as their current directory "
-                             "(default: the current directory)")
+                        help="directory the workflow runs in: agents and scripts use it as "
+                             "their current directory (default: the current directory); "
+                             "relative sub-workflow paths stay relative to the workflow file")
     logs = parser.add_mutually_exclusive_group()
     logs.add_argument("--log-dir", metavar="DIR",
                       help="folder receiving a folder of log files per run (default: "

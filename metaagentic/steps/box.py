@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-from pathlib import Path
 
 from .. import events
 from .base import Data, Step, StepError
@@ -38,8 +37,10 @@ class BoxStep(Step):
 
 @register_step
 class WorkflowStep(Step):
-    """Runs another workflow, loaded from the JSON file `path` (reusable across workflows;
-    relative paths resolve against the current directory). A reference cycle is an error."""
+    """Runs another workflow, loaded from the JSON file `path` (reusable across workflows).
+    `~` is expanded; a relative path is relative to the directory of the workflow file
+    holding this step (the current directory if it was not loaded from a file), so a set
+    of workflows can be moved together. A reference cycle is an error."""
     kind = "workflow"
 
     def __init__(self, id: str, path: str):
@@ -58,11 +59,12 @@ class WorkflowStep(Step):
 
 @contextlib.contextmanager
 def load_workflow(step_id: str, path: str):
-    """Loads the workflow file `path` for step `step_id` and marks it as running while the
-    block runs (a file that is already running is a reference cycle). Code run in other
-    threads must copy the context (`contextvars.copy_context`) inside the block."""
-    from ..workflow import Workflow, WorkflowError  # circular import
-    resolved = str(Path(path).resolve())
+    """Loads the workflow file `path` for step `step_id` (resolved by `resolve_path`:
+    relative to the workflow file being run) and marks it as running while the block runs
+    (a file that is already running is a reference cycle). Code run in other threads must
+    copy the context (`contextvars.copy_context`) inside the block."""
+    from ..workflow import Workflow, WorkflowError, resolve_path  # circular import
+    resolved = str(resolve_path(path))
     stack = _RUNNING.get()
     if resolved in stack:
         raise StepError(f"step {step_id!r}: reference cycle "
