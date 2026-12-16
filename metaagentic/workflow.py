@@ -305,8 +305,9 @@ class Workflow:
             on_event: Callable[[str, str, str | None, str | None], None] | None = None) -> Data:
         """Runs the workflow. While it runs, relative sub-workflow paths are relative to the
         directory of its file (`source`), if it was loaded from one. `on_event(event, step_id, label, target)` is called with
-        event "enter" before a step runs, "debug" when its output holds a `debug` value and
-        "transition" after it emitted a label. Without `on_event`, the run reports to the
+        event "enter" before a step runs, "output" with the data it returned as `target`,
+        "debug" when that output holds a `debug` value and "transition" after it emitted a
+        label. Without `on_event`, the run reports to the
         sink of the run it is nested in, if any (see `events.py`): sub-workflows (boxes,
         workflow steps, parallel_for_each runs) report with prefixed step ids.
 
@@ -334,6 +335,8 @@ class Workflow:
                 on_event("enter", step.id, None, None)
             context[PREVIOUS_REF] = data
             data = step.run(data, context)
+            if on_event:
+                on_event("output", step.id, None, data)
             if on_event and isinstance(data, dict) and data.get(DEBUG_KEY):
                 on_event("debug", step.id, None, data[DEBUG_KEY])
             if isinstance(step, FinalStep):

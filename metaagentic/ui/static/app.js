@@ -54,6 +54,41 @@ const agentLine = (s) => {
   return { text: full.length > AGENT_LINE_MAX ? full.slice(0, AGENT_LINE_MAX - 1) + "…" : full, unset };
 };
 
+// Runs of `execute_workflow.py` (any directory), from the registry of `runs.py`: those in
+// progress, then the recently ended ones. Double-clicking one opens its live view in a window.
+const RECENT_MS = 24 * 3600 * 1000, RECENT_MAX = 5;
+const STATUS_TEXT = { running: "en cours", done: "terminé", failed: "en échec", interrupted: "interrompu" };
+const hhmm = (iso) => iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+const openRun = (id) => window.open(`/?run=${encodeURIComponent(id)}`, `run-${id}`, "width=1300,height=820");
+
+function useRuns() {
+  const [runs, setRuns] = useState([]);
+  useEffect(() => {
+    let stop = false;
+    const poll = () => api("GET", "/runs").then((r) => !stop && setRuns(r.runs)).catch(() => {});
+    poll(); const t = setInterval(poll, 2000);
+    return () => { stop = true; clearInterval(t); };
+  }, []);
+  return [runs, setRuns];
+}
+
+function RunList() {
+  const [runs, setRuns] = useRuns();
+  const running = runs.filter((r) => r.status === "running");
+  const recent = runs.filter((r) => r.status !== "running" && Date.now() - new Date(r.ended || r.started) < RECENT_MS).slice(0, RECENT_MAX);
+  const forget = (e, id) => { e.stopPropagation(); api("DELETE", `/runs/${encodeURIComponent(id)}`).then(() => setRuns((rs) => rs.filter((r) => r.id !== id))).catch(() => {}); };
+  const item = (r) => html`<div key=${r.id} class=${"wf run " + r.status} onDoubleClick=${() => openRun(r.id)}
+      title=${`${r.workflow}\ndossier : ${r.directory}\nlogs : ${r.log}\n${STATUS_TEXT[r.status] || r.status}${r.error ? " : " + r.error : ""}\n\nDouble-clic pour suivre en direct`}>
+    <span class="dot"></span><span class="rname">${r.name}</span><span class="when">${hhmm(r.started)}</span>
+    ${r.status !== "running" && html`<span class="x" title="retirer de la liste" onClick=${(e) => forget(e, r.id)}>×</span>`}</div>`;
+  return html`<div class="runs">
+    <h2>En cours d'exécution</h2>
+    <div class="grow">
+      ${running.length ? running.map(item) : html`<div class="empty">Aucun workflow en cours. Lance-en un avec <code>execute_workflow.py</code>.</div>`}
+      ${recent.length > 0 && html`<div class="sub">Récents</div>${recent.map(item)}`}
+    </div></div>`;
+}
+
 function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
   const [name, setName] = useState("");
   return html`<div class="pane">
@@ -67,6 +102,7 @@ function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
         <span>${n}</span>
         <span class="x" title="supprimer" onClick=${(e) => { e.stopPropagation(); onDelete(n); }}>×</span>
       </div>`)}</div>
+    <${RunList} />
   </div>`;
 }
 
@@ -198,6 +234,123 @@ function Chat({ state, onUpdate, setError, clients }) {
   </div>`;
 }
 
+// Live view of a run: step keys of the graph ("box/step") from the step ids of the events, whose
+// for-each runs are numbered ("each[2]/step" -> "each/step").
+const graphKey = (id) => id.split("/").map((p) => p.replace(/\[\d+\]$/, "")).join("/");
+
+// Status of each step from the events: running between "enter" and its "output"; steps still
+// running when the run ended failed with it (or were interrupted).
+function liveState(events, status) {
+  const nodes = {}, edges = {}, running = new Set();
+  let last = null;
+  const node = (k) => nodes[k] || (nodes[k] = { visits: 0, running: 0, outputs: [], status: "idle" });
+  for (const e of events) {
+    const k = graphKey(e.step), n = node(k);
+    if (e.event === "enter") { n.visits++; running.add(e.step); }
+    else if (e.event === "output") { running.delete(e.step); n.outputs.push(e); }
+    else if (e.event === "transition") { running.delete(e.step); last = k + ">" + e.label; edges[last] = (edges[last] || 0) + 1; }
+  }
+  for (const id of running) node(graphKey(id)).running++;
+  const ended = status && status !== "running";
+  for (const n of Object.values(nodes))
+    n.status = n.running ? (!ended ? "running" : status === "interrupted" ? "stopped" : "failed")
+      : n.visits ? "done" : "idle";
+  return { nodes, edges, last: ended ? null : last };
+}
+const badgeText = (st) => st.status === "running" ? (st.running > 1 ? `▶ ${st.running}` : "▶")
+  : st.status === "failed" ? "✗" : st.status === "stopped" ? "■" : st.visits > 1 ? `✓ ×${st.visits}` : "✓";
+const badgeW = (st) => 14 + 8 * [...badgeText(st)].length;
+const liveTitle = (st) => `${{ running: "en cours", done: "terminée", failed: "en échec", stopped: "interrompue", idle: "pas encore exécutée" }[st.status]}`
+  + `\n${st.visits} exécution${st.visits > 1 ? "s" : ""}${st.running > 1 ? `, ${st.running} en parallèle` : ""}`;
+
+// Data shown as text: a plain-text result ({"output": text}) as that text, else indented JSON.
+const asText = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.output === "string"
+  ? v.output : typeof v === "string" ? v : JSON.stringify(v, null, 2);
+const clock = (t) => new Date(t * 1000).toLocaleTimeString();
+const short = (v, n = 90) => { const t = asText(v) ?? ""; const one = t.replace(/\s+/g, " "); return one.length > n ? one.slice(0, n - 1) + "…" : one; };
+
+function EventLine({ e }) {
+  const body = e.event === "enter" ? html`<b>${e.step}</b>`
+    : e.event === "output" ? html`<b>${e.step}</b> → <span class="out">${short(e.target)}</span>`
+    : e.event === "transition" ? html`<b>${e.step}</b> <span class="lbl">--${e.label}--></span> ${e.target}`
+    : html`<b>${e.step}</b> <span class="out">${short(e.target)}</span>`;
+  return html`<div class=${"ev " + e.event}><span class="t">${clock(e.t)}</span><span class="k">${{ enter: "▶", output: "✓", transition: "↦", debug: "debug" }[e.event] || e.event}</span> ${body}</div>`;
+}
+
+// Window following one run (opened from the run list): the workflow as it was when the run
+// started, its steps colored by status, and, beside it, the outputs of the selected step and
+// the journal of the run. Polls `/api/runs/<id>?since=N` while the run is in progress.
+const POLL_MS = 1000;
+function RunView({ id }) {
+  const [data, setData] = useState(null);
+  const [events, setEvents] = useState([]);
+  const [positions, setPositions] = useState({});
+  const [selected, setSelected] = useState(null);
+  const [error, setError] = useState("");
+  const offset = useRef(0);
+  const journal = useRef();
+  useEffect(() => {
+    let stop = false, timer;
+    const poll = async () => {
+      try {
+        const r = await api("GET", `/runs/${encodeURIComponent(id)}?since=${offset.current}`);
+        if (stop) return;
+        if (r.workflow) { setPositions(fillMissing(r.workflow, r.positions || {})); }
+        setData((d) => ({ ...d, ...(r.workflow ? { workflow: r.workflow, input: r.input } : {}), run: r.run }));
+        offset.current = r.next;
+        if (r.events.length) setEvents((es) => [...es, ...r.events]);
+        setError("");
+        if (r.run.status === "running") timer = setTimeout(poll, POLL_MS);
+      } catch (e) { if (!stop) { setError(e.message); timer = setTimeout(poll, 3 * POLL_MS); } }
+    };
+    poll();
+    return () => { stop = true; clearTimeout(timer); };
+  }, [id]);
+  useEffect(() => { if (data?.run) document.title = `${STATUS_TEXT[data.run.status] === "en cours" ? "▶" : "■"} ${data.run.name} · MetaAgentic`; }, [data?.run?.status]);
+  const [follow, setFollow] = useState(true);
+  useEffect(() => { if (follow && journal.current) journal.current.scrollTop = journal.current.scrollHeight; }, [events, selected, follow]);
+  if (!data?.workflow) return html`<div class="runview"><div class="settings">${error || "Chargement…"}</div></div>`;
+  const run = data.run, live = liveState(events, run.status);
+  const st = selected && (live.nodes[selected] || { status: "idle", visits: 0, outputs: [], running: 0 });
+  const shown = selected ? events.filter((e) => graphKey(e.step) === selected || graphKey(e.step).startsWith(selected + "/")) : events;
+  const since = (a, b) => { const s = Math.round(((b ? new Date(b) : new Date()) - new Date(a)) / 1000);
+    return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min`; };
+  return html`<div class="runview">
+    <div class="runhead">
+      <span class=${"status " + run.status}><span class="dot"></span>${STATUS_TEXT[run.status] || run.status}</span>
+      <b>${run.name}</b>
+      <span class="dim">démarré à ${new Date(run.started).toLocaleTimeString()} · ${since(run.started, run.ended)}</span>
+      <span class="grow"></span>
+      <span class="dim path" title=${`workflow : ${run.workflow}\ndossier : ${run.directory}\nlogs : ${run.log}`}>${run.workflow}</span>
+    </div>
+    ${error && html`<div class="err">${error}</div>`}
+    <div class="runbody">
+      <div class="pane right" style=${{ display: "flex" }}>
+        <${Graph} state=${{ name: id, workflow: data.workflow }} positions=${positions} setPositions=${setPositions} savePositions=${() => {}}
+          selected=${selected} setSelected=${setSelected} edgeSel=${null} setEdgeSel=${() => {}} run=${() => Promise.resolve()} kinds=${[]} live=${live} />
+      </div>
+      <div class="pane runside">
+        ${st ? html`<div class="settings stepinfo">
+          <div class="row0"><h3>${selected}</h3><button onClick=${() => setSelected(null)} title="voir tout le run">×</button></div>
+          <div class=${"status " + st.status}>${liveTitle(st)}</div>
+          ${st.outputs.length ? html`<label>Sorties (la plus récente d'abord)</label>
+            ${st.outputs.slice(-20).reverse().map((o, i) => html`<details key=${o.t + o.step} open=${i === 0} class="output">
+              <summary>${clock(o.t)}${o.step !== selected ? ` · ${o.step}` : ""}</summary><pre>${asText(o.target)}</pre></details>`)}`
+          : html`<div class="dim">Pas encore de sortie.</div>`}
+        </div>` : html`<div class="settings stepinfo">
+          <div class="dim">Clique sur une étape pour voir ses sorties.</div>
+          <details><summary>Entrée</summary><pre>${asText(data.input)}</pre></details>
+          ${run.status === "done" && html`<details open><summary>Résultat</summary><pre>${asText(run.result)}</pre></details>`}
+          ${run.error && html`<div class="err">${run.error}</div>`}
+        </div>`}
+        <h2 class="chathead">Journal${selected ? ` · ${selected}` : ""}
+          <label class="follow"><input type="checkbox" checked=${follow} onChange=${(e) => setFollow(e.target.checked)} /> suivre</label></h2>
+        <div class="journal" ref=${journal}>${shown.slice(-500).map((e, i) => html`<${EventLine} key=${i} e=${e} />`)}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
 // SVG path through the points, with rounded corners.
 function rounded(pts, r = 10) {
   const toward = ([x, y], [tx, ty]) => { const d = Math.hypot(tx - x, ty - y) || 1, k = Math.min(r, d / 2) / d; return `${x + (tx - x) * k},${y + (ty - y) * k}`; };
@@ -207,7 +360,10 @@ const pathOf = (prefix) => prefix.split("/").filter(Boolean);
 const levelOf = (wf, prefix) => { let w = wf; for (const id of pathOf(prefix)) { const st = w?.steps.find((x) => x.id === id); if (!hasInner(st)) return null; w = st.workflow; } return w; };
 const splitKey = (key) => { const i = key.lastIndexOf("/"); return { prefix: key.slice(0, i + 1), id: key.slice(i + 1) }; };
 
-function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, kinds }) {
+// `live` (run view, read-only): status of each step key ({status, visits, running}) under `nodes`,
+// transitions taken under `edges` ("key>label": count) and the latest one under `last`.
+function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, kinds, live }) {
+  const ro = !!live;
   const [mode, setMode] = useState("graph");
   const [kind, setKind] = useState("agentic");
   const drag = useRef(null);
@@ -239,6 +395,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
   useEffect(() => { fit(); }, [state.name, mode]);
   useEffect(() => {
     const key = (e) => {
+      if (ro) return;
       if (!["Delete", "Backspace"].includes(e.key) || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
       if (edgeSel) { e.preventDefault(); run({ op: "remove_transition", step: edgeSel.src, label: edgeSel.label }, pathOf(edgeSel.prefix)).then(() => setEdgeSel(null)); }
       else if (selected) { e.preventDefault(); const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }
@@ -380,18 +537,21 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
       for (const [label, dst] of Object.entries(labels)) if (sz[src] && sz[dst]) edges.push({ src, dst, label });
     const paths = edges.map((e) => edgePath(e, prefix, sz, lv));
     const isSel = (e) => edgeSel && edgeSel.prefix === prefix && edgeSel.src === e.src && edgeSel.label === e.label;
-    const pickEdge = (e) => (ev) => { ev.stopPropagation(); setSelected(null); setEdgeSel({ prefix, src: e.src, label: e.label }); };
+    const pickEdge = (e) => (ev) => { ev.stopPropagation(); if (ro) return; setSelected(null); setEdgeSel({ prefix, src: e.src, label: e.label }); };
+    const edgeKey = (e) => prefix + e.src + ">" + e.label;
+    const taken = (e) => !ro ? "" : (live.last === edgeKey(e) ? " last" : live.edges[edgeKey(e)] ? " taken" : "");
     return html`<g>
       ${edges.map((e, i) => { const p = paths[i], on = isSel(e), pick = pickEdge(e);
         return html`<g key=${e.src + ">" + e.label}>
-        <path class=${"edge" + (on ? " sel" : "")} d=${p.d} marker-end="url(#arrow)" />
+        <path class=${"edge" + (on ? " sel" : "") + taken(e)} d=${p.d} marker-end="url(#arrow)" />
         <path class="hit" d=${p.d} onMouseDown=${pick} />
         <text class=${"edge-label" + (on ? " sel" : "")} x=${p.lx} y=${p.ly} text-anchor=${p.anchor || "middle"} onMouseDown=${pick}>${e.label}</text></g>`; })}
       ${lv.steps.map((s) => { const key = prefix + s.id, p = pos(key), { w, h } = sz[s.id], isBox = hasInner(s);
         const inner = { x: org.x + p.x + PAD, y: org.y + p.y + HEADER };
+        const st = ro && (live.nodes[key] || { status: "idle" });
         return html`
-        <g key=${s.id} class=${`node ${s.kind} ${selected === key ? "sel" : ""}`} transform=${`translate(${p.x},${p.y})`}
-           onMouseDown=${(ev) => { const pt = toPoint(ev); drag.current = { key, prefix, id: s.id, kind: s.kind, w, h, start: pt, offX: pt.x - org.x - p.x, offY: pt.y - org.y - p.y }; setSelected(key); setEdgeSel(null); ev.stopPropagation(); }}
+        <g key=${s.id} class=${`node ${s.kind} ${selected === key ? "sel" : ""} ${st ? "st-" + st.status : ""}`} transform=${`translate(${p.x},${p.y})`}
+           onMouseDown=${(ev) => { if (ro) { ev.stopPropagation(); setSelected(key); return; } const pt = toPoint(ev); drag.current = { key, prefix, id: s.id, kind: s.kind, w, h, start: pt, offX: pt.x - org.x - p.x, offY: pt.y - org.y - p.y }; setSelected(key); setEdgeSel(null); ev.stopPropagation(); }}
            onMouseUp=${(ev) => { if (link && link.prefix === prefix && s.kind !== "initial") { ev.stopPropagation(); connect(prefix, s.id); }
              else if (rt && rt.prefix === prefix && s.kind !== "initial" && s.id !== rt.dst) { ev.stopPropagation(); const r = rt; setRt(null);
                run({ op: "retarget_transition", step: r.src, label: r.label, target: s.id }, pathOf(prefix)).then(() => setEdgeSel({ prefix, src: r.src, label: r.label })); } }}>
@@ -410,11 +570,15 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
           : html`<text class="k" x=${w / 2} y="22" text-anchor="middle">${s.kind}</text>
             <text x=${w / 2} y="45" text-anchor="middle">${s.id}</text>`}
           ${isBox && html`<g transform=${`translate(${PAD},${HEADER})`}>${renderLevel(s.workflow, key + "/", inner)}</g>`}
-          ${s.kind !== "final" && html`<circle class="handle" cx=${w / 2} cy=${h} r="7" title="glisser vers une étape pour créer une transition"
+          ${st && st.visits > 0 && html`<g class="badge" transform=${s.kind === "initial" ? `translate(${w / 2 - 24},${h - 18})`
+            : s.kind === "final" ? `translate(${w / 2 - 25},20)` : `translate(${w - 6},-6)`}><title>${liveTitle(st)}</title>
+            <rect x=${-badgeW(st)} y="-10" width=${badgeW(st)} height="20" rx="10" />
+            <text x=${-badgeW(st) / 2} y="5" text-anchor="middle">${badgeText(st)}</text></g>`}
+          ${!ro && s.kind !== "final" && html`<circle class="handle" cx=${w / 2} cy=${h} r="7" title="glisser vers une étape pour créer une transition"
             onMouseDown=${(ev) => { ev.stopPropagation(); setSelected(key); setEdgeSel(null);
               setLink({ src: s.id, prefix, from: { x: org.x + p.x + w / 2, y: org.y + p.y + h }, to: toPoint(ev) }); }} />`}
           </g>`; })}
-      ${edges.map((e, i) => { const p = paths[i];
+      ${!ro && edges.map((e, i) => { const p = paths[i];
         return html`<g key=${"grip" + e.src + ">" + e.label} class=${"grip" + (isSel(e) ? " sel" : "")}
           onMouseDown=${(ev) => { pickEdge(e)(ev); setRt({ prefix, src: e.src, label: e.label, dst: e.dst, from: { x: org.x + p.ex, y: org.y + p.ey }, to: toPoint(ev) }); }}>
           <title>Glisser vers une autre étape pour changer la cible</title>
@@ -424,14 +588,15 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
 
   return html`<div class="graph">
     <div class="row">
-      <select style=${{ width: 110 }} value=${kind} onChange=${(e) => setKind(e.target.value)}>
+      ${ro ? html`<span class="legend"><i class="st-running"></i>en cours <i class="st-done"></i>terminée <i class="st-failed"></i>en échec <i class="st-idle"></i>pas encore exécutée</span>`
+      : html`<select style=${{ width: 110 }} value=${kind} onChange=${(e) => setKind(e.target.value)}>
         ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select>
       <button onClick=${addStep} title="Ajoute dans la box sélectionnée, sinon au niveau de la sélection">+ Étape</button>
-      <button disabled=${!selected} onClick=${() => { const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }}>Supprimer</button>
+      <button disabled=${!selected} onClick=${() => { const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }}>Supprimer</button>`}
       <button class="primary" onClick=${doArrange}>Arrange</button>
       <button title="Ajuster" onClick=${() => fit()}>⤢</button><button onClick=${() => { const v = view; zoom(0.8, v.x + v.w / 2, v.y + v.h / 2); }}>+</button><button onClick=${() => { const v = view; zoom(1.25, v.x + v.w / 2, v.y + v.h / 2); }}>−</button>
       <span class="grow"></span>
-      <button onClick=${() => setMode(mode === "graph" ? "scxml" : "graph")}>${mode === "graph" ? "SCXML" : "Graphe"}</button>
+      ${!ro && html`<button onClick=${() => setMode(mode === "graph" ? "scxml" : "graph")}>${mode === "graph" ? "SCXML" : "Graphe"}</button>`}
     </div>
     ${mode === "scxml" ? html`<pre>${state.scxml}</pre>` : html`
     <svg ref=${svg} class=${rt ? "retarget" : ""} viewBox=${`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMinYMin meet" onMouseMove=${onMove} onMouseUp=${onUp} onMouseLeave=${onUp}
@@ -832,4 +997,6 @@ function App() {
   </div>`;
 }
 
-createRoot(document.getElementById("root")).render(html`<${App} />`);
+// `/?run=<id>`: the window following a run; otherwise the designer.
+const runId = new URLSearchParams(location.search).get("run");
+createRoot(document.getElementById("root")).render(runId ? html`<${RunView} id=${runId} />` : html`<${App} />`);

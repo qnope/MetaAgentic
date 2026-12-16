@@ -26,6 +26,8 @@ def record(workflow: Workflow, input=None) -> list:
     seen, lock = [], threading.Lock()
 
     def on_event(event, step_id, label, target):
+        if event == "output":  # tested on their own
+            return
         with lock:
             seen.append((event, step_id, label, target))
     workflow.run(input, on_event=on_event)

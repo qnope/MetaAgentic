@@ -8,8 +8,9 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
+from .. import runs
 from ..clients import available_clients, client_class, create_client
 from ..steps import StepError, available_steps, create_step
 from ..workflow import Workflow, WorkflowError, descend, move_step
@@ -151,10 +152,34 @@ class App:
         return {"name": name, "workflow": data, "scxml": to_scxml(wf),
                 "references": all_references(data), **self.store.side(name)}
 
+    def run_state(self, run_id: str, since: int = 0) -> dict:
+        """A run followed live (`runs.py`): its `run` info and its `events` after byte offset
+        `since`, with `next`, the offset to ask from next. From offset 0 it also gives the
+        workflow as it was when the run started (`workflow`, `references`) and the node
+        positions of the designer's file of the same name, if it is this workflow."""
+        info = runs.load(run_id)
+        if info is None:
+            raise ApiError(f"unknown run {run_id!r}", 404)
+        events, offset = runs.read_events(info, since)
+        state = {"run": runs.summary(info), "events": events, "next": offset}
+        if info["status"] != runs.RUNNING:
+            state["run"]["result"] = info.get("result")
+        if not since:
+            definition = info.get("definition") or {"steps": [], "transitions": {}}
+            state.update(workflow=definition, input=info.get("input"), positions={})
+            name = Path(info.get("workflow", "")).stem
+            if NAME_RE.match(name) and Path(info["workflow"]).resolve() == \
+                    self.store._path(name).resolve():
+                state["positions"] = self.store.side(name)["positions"]
+        return state
+
     def handle(self, method: str, path: str, body: dict) -> tuple[int, object]:
-        parts = [p for p in path.split("/") if p]
+        """`path` may hold a query string (`?since=N`), given to the route in `body`."""
+        url = urlparse(path)
+        query = {k: v[-1] for k, v in parse_qs(url.query).items()}
+        parts = [p for p in url.path.split("/") if p]
         try:
-            return 200, self._route(method, parts, body)
+            return 200, self._route(method, parts, {**query, **body})
         except ApiError as e:
             return e.status, {"error": str(e)}
         except (WorkflowError, StepError, KeyError, TypeError, ValueError) as e:
@@ -173,6 +198,15 @@ class App:
                     "mcp_url": self.mcp_url}
         if len(parts) == 3 and parts[0] == "clients" and parts[2] == "models":
             return self.model_choices(parts[1])
+        if parts == ["runs"]:
+            return {"runs": runs.list_runs()}
+        if len(parts) == 2 and parts[0] == "runs":
+            if method == "DELETE":
+                if runs.load(parts[1]) is None:
+                    raise ApiError(f"unknown run {parts[1]!r}", 404)
+                runs.forget(parts[1])
+                return {"ok": True}
+            return self.run_state(parts[1], int(body.get("since") or 0))
         if parts == ["workflows"]:
             if method == "POST":
                 s.create(body.get("name", ""))
@@ -251,7 +285,7 @@ def make_handler(app: App):
                     raise ValueError
             except ValueError:
                 return self._send(400, b'{"error": "invalid JSON body"}', "application/json")
-            status, payload = app.handle(method, urlparse(self.path).path, body)
+            status, payload = app.handle(method, self.path, body)
             self._send(status, json.dumps(payload, ensure_ascii=False).encode(),
                        "application/json")
 
