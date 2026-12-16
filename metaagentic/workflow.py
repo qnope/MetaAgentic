@@ -360,12 +360,13 @@ class Workflow:
 
 
 def descend(wf: Workflow, path: list) -> Workflow:
-    """The workflow nested in the chain of box steps `path` (empty: `wf` itself)."""
+    """The workflow nested in the chain of box steps `path` (empty: `wf` itself). A
+    `parallel_for_each` step with an inline sub-workflow counts as a box."""
     for step_id in path:
-        step = wf.steps.get(step_id)
-        if step is None or step.kind != "box":
+        inner = getattr(wf.steps.get(step_id), "workflow", None)
+        if not isinstance(inner, Workflow):
             raise WorkflowError(f"{step_id!r} is not a box step")
-        wf = step.workflow
+        wf = inner
     return wf
 
 

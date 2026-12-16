@@ -4,7 +4,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from .cli import CliClient
+from .cli import CliClient, PerThread
 
 
 EFFORT_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
@@ -46,7 +46,7 @@ class GrokClient(CliClient):
     FLAGS = {"auto-edit": ["--allow", "Edit", "--allow", "Write"]}
     # Messages `stream-json` wire format: tool calls are `tool_use` blocks.
     trace_args = ["--output-format", "streaming-messages-json"]
-    _tmp: str | None = None
+    _tmp = PerThread()  # temporary folder of the call in progress
 
     def validate_effort(self, effort):
         if effort is not None and effort not in EFFORT_LEVELS:

@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+import threading
 from abc import abstractmethod
 from typing import Callable, Sequence
 
@@ -13,6 +14,23 @@ from .tool_calls import ToolCall, ToolCallback, parse_messages_stream
 
 # (argv, stdin_text, timeout) -> CompletedProcess
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+class PerThread:
+    """Attribute of a client holding a value per thread (default None), for state that only
+    lasts one call (e.g. its temporary folder): an agent's client can be called from several
+    threads at the same time (`parallel_for_each`)."""
+
+    def __set_name__(self, owner, name):
+        self.name = name
+
+    def __get__(self, obj, owner=None):
+        if obj is None:
+            return self
+        return getattr(obj.__dict__.get("_per_thread"), self.name, None)
+
+    def __set__(self, obj, value):
+        setattr(obj.__dict__.setdefault("_per_thread", threading.local()), self.name, value)
 
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")

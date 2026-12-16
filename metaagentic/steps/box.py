@@ -1,6 +1,7 @@
 """Steps running a nested workflow: `BoxStep` (inline) and `WorkflowStep` (from a file)."""
 from __future__ import annotations
 
+import contextlib
 import contextvars
 from pathlib import Path
 
@@ -49,16 +50,25 @@ class WorkflowStep(Step):
         return {"path": self.path}
 
     def run(self, input: Data, context: dict | None = None) -> Data:
-        from ..workflow import Workflow, WorkflowError  # circular import
-        resolved = str(Path(self.path).resolve())
-        stack = _RUNNING.get()
-        if resolved in stack:
-            raise StepError(f"workflow step {self.id!r}: reference cycle "
-                            f"{' -> '.join(stack + (resolved,))}")
-        token = _RUNNING.set(stack + (resolved,))
-        try:
-            return Workflow.load(resolved).run(input)
-        except WorkflowError as e:
-            raise StepError(f"workflow step {self.id!r}: {e}") from e
-        finally:
-            _RUNNING.reset(token)
+        with load_workflow(self.id, self.path) as workflow:
+            return workflow.run(input)
+
+
+@contextlib.contextmanager
+def load_workflow(step_id: str, path: str):
+    """Loads the workflow file `path` for step `step_id` and marks it as running while the
+    block runs (a file that is already running is a reference cycle). Code run in other
+    threads must copy the context (`contextvars.copy_context`) inside the block."""
+    from ..workflow import Workflow, WorkflowError  # circular import
+    resolved = str(Path(path).resolve())
+    stack = _RUNNING.get()
+    if resolved in stack:
+        raise StepError(f"step {step_id!r}: reference cycle "
+                        f"{' -> '.join(stack + (resolved,))}")
+    token = _RUNNING.set(stack + (resolved,))
+    try:
+        yield Workflow.load(resolved)
+    except WorkflowError as e:
+        raise StepError(f"step {step_id!r}: {e}") from e
+    finally:
+        _RUNNING.reset(token)

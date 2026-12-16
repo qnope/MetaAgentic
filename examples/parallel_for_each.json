@@ -1,0 +1,43 @@
+{
+  "name": "parallel_for_each",
+  "max_steps": 100,
+  "steps": [
+    {"kind": "initial", "id": "start", "transitions": ["next"]},
+    {
+      "kind": "parallel_for_each",
+      "id": "explain",
+      "transitions": ["next"],
+      "items": "input.topics",
+      "max_parallel": 3,
+      "workflow": {
+        "name": "explain one topic",
+        "max_steps": 10,
+        "steps": [
+          {"kind": "initial", "id": "start", "transitions": ["next"]},
+          {
+            "kind": "agentic",
+            "id": "write",
+            "transitions": ["next"],
+            "client": "claude",
+            "system_prompt": "You explain technical topics in a short, plain paragraph.",
+            "prompt": "Explain {{input}} in three sentences."
+          },
+          {"kind": "final", "id": "end"}
+        ],
+        "transitions": {"start": {"next": "write"}, "write": {"next": "end"}}
+      }
+    },
+    {
+      "kind": "script",
+      "id": "gather",
+      "transitions": ["next"],
+      "script": "print('\\n\\n'.join(r['output'] for r in context['explain']['results']))"
+    },
+    {"kind": "final", "id": "end"}
+  ],
+  "transitions": {
+    "start": {"next": "explain"},
+    "explain": {"next": "gather"},
+    "gather": {"next": "end"}
+  }
+}
