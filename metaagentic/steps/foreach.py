@@ -5,6 +5,7 @@ import contextvars
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from typing import Any
 
+from .. import events
 from .base import OUTPUT_KEY, Data, Step, StepError
 from .box import load_workflow
 from .registry import register_step
@@ -95,9 +96,10 @@ class ParallelForEachStep(Step):
         with ThreadPoolExecutor(max_workers=min(self.max_parallel, len(items)),
                                 thread_name_prefix=f"for-each-{self.id}") as pool:
             # Each run gets a copy of the current context (e.g. the workflow files running).
-            futures = [pool.submit(contextvars.copy_context().run, workflow.run,
-                                   item_input(item))
-                       for item in items]
+            # Run i reports its events under `<id>[i]/`.
+            futures = [pool.submit(contextvars.copy_context().run, self._run_item, workflow,
+                                   i, item)
+                       for i, item in enumerate(items)]
             done, _ = wait(futures, return_when=FIRST_EXCEPTION)
             if any(f.exception() for f in done):
                 for future in futures:
@@ -109,6 +111,10 @@ class ParallelForEachStep(Step):
             raise StepError(f"parallel_for_each step {self.id!r}: "
                             f"{len(errors)} of {len(items)} runs failed:\n" + "\n".join(errors))
         return {RESULTS_KEY: [f.result() for f in futures]}
+
+    def _run_item(self, workflow, index: int, item: Any) -> Data:
+        with events.scope(f"{self.id}[{index}]"):
+            return workflow.run(item_input(item))
 
 
 def item_input(item: Any) -> Data:

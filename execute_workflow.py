@@ -4,19 +4,32 @@ import argparse
 import json
 import os
 import sys
+import threading
 
 from metaagentic.steps import StepError
 from metaagentic.workflow import Workflow, WorkflowError
 
 
+_LOG_LOCK = threading.Lock()
+
+
+def log(line: str) -> None:
+    """Writes one log line to stderr; parallel runs (parallel_for_each) never mix lines."""
+    with _LOG_LOCK:
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
+
+
 def log_event(event, step_id, label, target):
+    """Logs the events of the workflow and of its sub-workflows, whose step ids are prefixed
+    with the step running them: `box/step`, `for_each[2]/step` (run 2 of a for-each)."""
     if event == "enter":
-        print(f"[step] {step_id}", file=sys.stderr, flush=True)
+        log(f"[step] {step_id}")
     elif event == "debug":
         text = target if isinstance(target, str) else json.dumps(target, ensure_ascii=False)
-        print(f"[debug] {step_id}: {text}", file=sys.stderr, flush=True)
+        log(f"[debug] {step_id}: {text}")
     else:
-        print(f"[transition] {step_id} --{label}--> {target}", file=sys.stderr, flush=True)
+        log(f"[transition] {step_id} --{label}--> {target}")
 
 
 def parse_input(text: str) -> dict | str:
