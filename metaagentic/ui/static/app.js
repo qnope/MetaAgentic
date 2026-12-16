@@ -42,6 +42,16 @@ function emptyWorkflow() {
 }
 const defaults = (kind) => (DEFAULTS[kind] ? DEFAULTS[kind]() : {});
 
+// What an agentic node shows under its id, to see at a glance which agent does what: its model and
+// effort ("défaut" for an unset model: the harness picks), shortened to fit the node (the node's
+// tooltip gives them in full).
+const AGENT_LINE_MAX = 26;
+const agentLine = (s) => {
+  const unset = !s.model && !s.effort;
+  const full = unset ? "modèle par défaut" : [s.model || "défaut", s.effort].filter(Boolean).join(" · ");
+  return { text: full.length > AGENT_LINE_MAX ? full.slice(0, AGENT_LINE_MAX - 1) + "…" : full, unset };
+};
+
 function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
   const [name, setName] = useState("");
   return html`<div class="pane">
@@ -390,6 +400,11 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
             <text x=${w / 2 + 30} y="26">${s.id}</text>`
           : isBox ? html`<text class="k" x="12" y="22">${s.kind === "box" ? "box" : "∥ for each"} · ${s.id}</text>
             ${s.kind === "parallel_for_each" && html`<text class="each" x=${w - 12} y="22" text-anchor="end"><title>${s.items}</title>${s.items.length > 22 ? s.items.slice(0, 21) + "…" : s.items}</text>`}`
+          : s.kind === "agentic" ? (({ text, unset } = agentLine(s)) => html`
+            <title>${`${s.id}\nclient : ${s.client || "claude"}\nmodèle : ${s.model || "par défaut"}\neffort : ${s.effort || "par défaut"}`}</title>
+            <text class="k" x=${w / 2} y="22" text-anchor="middle">agentic · ${s.client || "claude"}</text>
+            <text x=${w / 2} y="45" text-anchor="middle">${s.id}</text>
+            <text class=${"agent" + (unset ? " unset" : "")} x=${w / 2} y="68" text-anchor="middle">${text}</text>`)()
           : html`<text class="k" x=${w / 2} y="22" text-anchor="middle">${s.kind}</text>
             <text x=${w / 2} y="45" text-anchor="middle">${s.id}</text>`}
           ${isBox && html`<g transform=${`translate(${PAD},${HEADER})`}>${renderLevel(s.workflow, key + "/", inner)}</g>`}

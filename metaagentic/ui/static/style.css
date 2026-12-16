@@ -51,6 +51,7 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .edge-label { cursor: pointer; } .edge-label.sel { fill: var(--accent); font-weight: bold; }
 .ghost { vector-effect: non-scaling-stroke; stroke: var(--accent); stroke-dasharray: 5 4; fill: none; stroke-width: 2; pointer-events: none; }
 .node text { fill: var(--text); font-size: 17px; pointer-events: none; } .node text.k { fill: var(--dim); font-size: 12px; }
+.node text.agent { fill: #9cc0ff; font-size: 12px; } .node text.agent.unset { fill: var(--dim); font-style: italic; }
 .edge { fill: none; stroke: #5b6574; stroke-width: 1.5; } .edge-label { fill: var(--dim); font-size: 14px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; }
 .trrow { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
 .trcond { grid-column: 1 / -1; margin-top: -4px; }

@@ -1,6 +1,8 @@
 // Layered top-to-bottom layout ("arrange"): back edges (cycles) are ignored for layering,
 // layers are ordered by barycenter to reduce crossings.
 export const NODE_W = 170, NODE_H = 64;
+// Agentic steps get an extra line under their id: model and effort (see `agentLine` in app.js).
+export const AGENTIC_H = 82;
 const GAP_X = 50, GAP_Y = 70, MARGIN = 40;
 export const PAD = 28, HEADER = 34;
 
@@ -10,6 +12,7 @@ export const hasInner = (step) => !!step && typeof step.workflow === "object" &&
 
 // Size of a step: boxes grow to contain their children (positions are relative to the box's content area).
 export function stepSize(step, prefix, positions) {
+  if (step.kind === "agentic") return { w: NODE_W, h: AGENTIC_H };
   if (!hasInner(step)) return { w: NODE_W, h: NODE_H };
   const pfx = prefix + step.id + "/";
   let w = 0, h = 0;
