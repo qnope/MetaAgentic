@@ -21,16 +21,17 @@ def _reset():
 
 
 def work(data):
-    """Doubles `item` (after a short sleep, so runs overlap); item "boom" fails."""
+    """Doubles the item (after a short sleep, so runs overlap); item "boom" fails."""
+    item = data["output"]
     with _lock:
         _state["running"] += 1
         _state["peak"] = max(_state["peak"], _state["running"])
-        _state["started"].append(data["item"])
+        _state["started"].append(item)
     try:
         time.sleep(0.05)
-        if data["item"] == "boom":
+        if item == "boom":
             raise RuntimeError("exploded")
-        return {"value": data["item"] * 2, "index": data["index"]}
+        return {"value": item * 2}
     finally:
         with _lock:
             _state["running"] -= 1
@@ -60,7 +61,19 @@ class ParallelForEachTest(unittest.TestCase):
 
     def test_results_in_list_order(self):
         self.assertEqual(outer().run({"list": [3, 1, 2]}), {"results": [
-            {"value": 6, "index": 0}, {"value": 2, "index": 1}, {"value": 4, "index": 2}]})
+            {"value": 6}, {"value": 2}, {"value": 4}]})
+
+    def test_each_run_gets_the_element(self):
+        step = create_step({"kind": "parallel_for_each", "id": "e", "items": "input.list",
+                            "workflow": {
+                                "steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
+                                          {"kind": "script", "id": "s", "transitions": ["n"],
+                                           "script": "print(json.dumps(context['input']))"},
+                                          {"kind": "final", "id": "f"}],
+                                "transitions": {"i": {"go": "s"}, "s": {"n": "f"}}}})
+        out = step.run({"list": [{"title": "a"}, "text", 3, [1, 2]]})
+        self.assertEqual(out["results"], [{"title": "a"}, {"output": "text"}, {"output": 3},
+                                          {"output": [1, 2]}])
 
     def test_runs_in_parallel_up_to_max_parallel(self):
         outer().run({"list": list(range(10))})
@@ -71,6 +84,12 @@ class ParallelForEachTest(unittest.TestCase):
         _reset()
         outer(max_parallel=1).run({"list": [1, 2, 3]})
         self.assertEqual(_state["started"], [1, 2, 3])
+
+    def test_input_of_a_plain_item_renders_as_the_item(self):
+        from metaagentic.steps import template
+        for item, text in ((3, "3"), ("abc", "abc"), ([1, 2], "[\n  1,\n  2\n]")):
+            context = {"input": {"output": item}}
+            self.assertEqual(template.render("{{input}}", context)[0], text)
 
     def test_empty_list(self):
         self.assertEqual(outer().run({"list": []}), {"results": []})
@@ -105,7 +124,7 @@ class ParallelForEachTest(unittest.TestCase):
             with open(inner, "w") as f:
                 json.dump(INNER, f)
             self.assertEqual(outer(path=inner).run({"list": [5]}),
-                             {"results": [{"value": 10, "index": 0}]})
+                             {"results": [{"value": 10}]})
             loop = os.path.join(d, "loop.json")
             outer(path=loop, items="[1, 2]").save(loop)
             with self.assertRaisesRegex(StepError, "cycle"):
@@ -137,7 +156,7 @@ class ParallelForEachTest(unittest.TestCase):
                             "max_parallel": 3, "workflow": {
                                 "steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
                                           {"kind": "human", "id": "h", "transitions": ["n"],
-                                           "prompt": "{{input.item}}?"},
+                                           "prompt": "{{input}}?"},
                                           {"kind": "final", "id": "f"}],
                                 "transitions": {"i": {"go": "h"}, "h": {"n": "f"}}}})
         step.workflow.steps["h"]._ask = ask
@@ -155,8 +174,8 @@ class ForEachToolingTest(unittest.TestCase):
         from metaagentic.ui.scxml import to_scxml
         wf = outer()
         refs = all_references(wf.to_dict())
-        inner = [r["ref"] for r in refs["each/w"]["prompt"]]
-        self.assertIn("input.item", inner)
+        inner = {r["ref"]: r["info"] for r in refs["each/w"]["prompt"]}
+        self.assertIn("élément", inner["input"])
         self.assertIn("each.results", [r["ref"] for r in refs["f"]["prompt"]])
         self.assertIn('<state id="each" meta:kind="parallel_for_each" initial="i">', to_scxml(wf))
         with tempfile.TemporaryDirectory() as d:

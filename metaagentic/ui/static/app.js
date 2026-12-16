@@ -726,7 +726,7 @@ function SubWorkflow({ step, onCommit }) {
       <option value="inline">inline (dessiné dans l'étape)</option>
       <option value="file">fichier JSON (path)</option></select>
     ${!inline && html`<${Field} key=${step.id + "path"} label="path" value=${step.path} onCommit=${(v) => onCommit({ path: v })} />`}
-    <div class="hint">Chaque passage reçoit <code>{"item": élément, "index": i}</code> (<code>{{input.item}}</code>) ; sortie : <code>{"results": [...]}</code> dans l'ordre de la liste.</div>
+    <div class="hint">Chaque passage reçoit un élément de la liste comme entrée : un objet tel quel (<code>{{input.titre}}</code>), sinon <code>{{input}}</code> ; sortie : <code>{"results": [...]}</code> dans l'ordre de la liste.</div>
   </div>`;
 }
 

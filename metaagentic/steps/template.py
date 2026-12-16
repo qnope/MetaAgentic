@@ -5,7 +5,8 @@ output, the data it passed on), `input` (the workflow's input), `previous` (the 
 current step, i.e. what the previous step passed on) or `history`: `{{history.answer}}` is the
 list of every output step `answer` passed on so far, oldest first (empty before it runs), e.g.
 to gather all the answers of a question/answer loop. Keys go into dicts (and lists, by index).
-A dict holding a string `output` renders as that text, other non-string values as JSON.
+A dict holding a string `output` renders as that text, a dict holding only `output` renders
+as that value, other non-string values as JSON.
 
 A missing value (step not run yet, absent key) is an error, unless the reference ends with `?`
 (`{{review.comments?}}`), which renders it as an empty string. Unknown step ids are rejected
@@ -90,6 +91,8 @@ def to_text(value: Any) -> str:
         return value
     if isinstance(value, dict) and isinstance(value.get(OUTPUT_KEY), str):
         return value[OUTPUT_KEY]
+    if isinstance(value, dict) and list(value) == [OUTPUT_KEY]:  # e.g. a list item: {"output": 3}
+        return to_text(value[OUTPUT_KEY])
     return json.dumps(value, indent=2, ensure_ascii=False)
 
 

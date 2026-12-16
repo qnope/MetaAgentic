@@ -10,7 +10,7 @@ so it is always offered there; in a prompt, only when the step is in a loop.
 
 Works on the workflow JSON (`Workflow.to_dict`); boxes are scoped: a step inside a box only
 sees the steps of that box (its `input` is the box input). The inline sub-workflow of a
-`parallel_for_each` step is scoped the same way; its `input` is `{item, index}`.
+`parallel_for_each` step is scoped the same way; its `input` is the list item.
 """
 from __future__ import annotations
 
@@ -80,9 +80,7 @@ def _entries(step: dict) -> list[dict]:
 
 
 #: `input` of each run of a parallel_for_each sub-workflow.
-FOR_EACH_INPUT = [{"ref": INPUT_REF, "info": "entrée de ce passage : {item, index}"},
-                  {"ref": f"{INPUT_REF}.item", "info": "élément de la liste"},
-                  {"ref": f"{INPUT_REF}.index", "info": "position de l'élément (0, 1, ...)"}]
+FOR_EACH_INPUT = [{"ref": INPUT_REF, "info": "élément de la liste traité par ce passage"}]
 
 
 def step_references(wf: dict, step_id: str, inputs: list[dict] | None = None

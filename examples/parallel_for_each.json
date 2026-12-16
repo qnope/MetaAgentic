@@ -20,7 +20,7 @@
             "transitions": ["next"],
             "client": "claude",
             "system_prompt": "You explain technical topics in a short, plain paragraph.",
-            "prompt": "Topic {{input.index}}: explain {{input.item}} in three sentences."
+            "prompt": "Explain {{input}} in three sentences."
           },
           {"kind": "final", "id": "end"}
         ],
