@@ -52,12 +52,12 @@ class PersistenceTest(unittest.TestCase):
             open(path, "w").write(json.dumps(doc))
             out = StringIO()
             with redirect_stdout(out):
-                self.assertEqual(main([path, "--input", '{"a": 1}']), 0)
+                self.assertEqual(main([path, "--input", '{"a": 1}', "--no-log"]), 0)
             self.assertEqual(json.loads(out.getvalue()), {"a": 1})
             for text in ("write a haiku", '"write a haiku"'):
                 out = StringIO()
                 with redirect_stdout(out):
-                    self.assertEqual(main([path, "--input", text]), 0)
+                    self.assertEqual(main([path, "--input", text, "--no-log"]), 0)
                 self.assertEqual(json.loads(out.getvalue()), {"output": "write a haiku"})
             self.assertEqual(main([os.path.join(d, "nope.json")]), 1)
 
@@ -74,7 +74,7 @@ class PersistenceTest(unittest.TestCase):
             cwd = os.getcwd()
             out = StringIO()
             with redirect_stdout(out):
-                self.assertEqual(main([path, "--directory", target]), 0)
+                self.assertEqual(main([path, "--directory", target, "--no-log"]), 0)
             self.assertEqual(os.path.realpath(json.loads(out.getvalue())["cwd"]),
                              os.path.realpath(target))
             self.assertEqual(os.getcwd(), cwd)
