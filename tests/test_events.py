@@ -112,10 +112,18 @@ class RunLogFilesTest(unittest.TestCase):
         path = os.path.join(d, "demo.json")
         with open(path, "w") as f:
             json.dump(doc, f)
+        # Launched from `caller`, the workflow runs in `d`: the logs go to the caller's cwd.
+        caller = os.path.join(d, "caller")
+        os.mkdir(caller)
+        cwd = os.getcwd()
+        os.chdir(caller)
+        self.addCleanup(os.chdir, cwd)
         err = StringIO()
         with redirect_stdout(StringIO()), redirect_stderr(err):
             code = main([path, "--directory", d, *args])
-        return code, d, err.getvalue()
+        os.chdir(cwd)
+        self.assertFalse(os.path.exists(os.path.join(d, ".metaagentic")))
+        return code, caller, err.getvalue()
 
     @staticmethod
     def read(path):
@@ -133,7 +141,8 @@ class RunLogFilesTest(unittest.TestCase):
         (run,) = os.listdir(root)
         self.assertTrue(run.startswith("demo-"))
         run = os.path.join(root, run)
-        self.assertIn(f"[log] {run}", err.splitlines())
+        (shown,) = [l[len("[log] "):] for l in err.splitlines() if l.startswith("[log] ")]
+        self.assertEqual(os.path.realpath(shown), os.path.realpath(run))
         lines = self.read(os.path.join(run, "run.log"))
         self.assertTrue(lines[0].startswith("[workflow] "))
         self.assertIn("[step] each[1]/inner[0]/a", lines)
@@ -152,9 +161,7 @@ class RunLogFilesTest(unittest.TestCase):
                                   "[step] each[0]/inner[1]/z"])
         self.assertTrue(os.path.exists(os.path.join(run, "each[1]", "inner[0].log")))
         # A second run gets its own folder.
-        main_args = os.path.join(d, "demo.json")
-        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-            main([main_args, "--directory", d, "--input", '{"list": []}'])
+        self.run_cli(doc, "--log-dir", root, "--input", '{"list": []}')
         self.assertEqual(len(os.listdir(root)), 2)
 
     def test_error_is_logged(self):

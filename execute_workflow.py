@@ -3,7 +3,7 @@ python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]
                             [--log-dir DIR | --no-log].
 
 Besides stderr, each run is logged to files (`metaagentic/run_log.py`): a folder per run in
-`.metaagentic/logs` of the directory it runs in (or `--log-dir`), holding `run.log` and one
+`.metaagentic/logs` of the directory it is launched from (or `--log-dir`), holding `run.log` and one
 file per parallel_for_each element."""
 import argparse
 import json
@@ -16,7 +16,7 @@ from metaagentic.steps import StepError
 from metaagentic.workflow import Workflow, WorkflowError
 
 
-#: Folder of the log files, relative to the directory the workflow runs in.
+#: Folder of the log files, relative to the directory execute_workflow is launched from.
 DEFAULT_LOG_DIR = os.path.join(".metaagentic", "logs")
 
 _LOG_LOCK = threading.Lock()
@@ -72,7 +72,7 @@ def main(argv=None) -> int:
     logs = parser.add_mutually_exclusive_group()
     logs.add_argument("--log-dir", metavar="DIR",
                       help="folder receiving a folder of log files per run (default: "
-                           f"{DEFAULT_LOG_DIR} in the directory the workflow runs in)")
+                           f"{DEFAULT_LOG_DIR} in the current directory, even with --directory)")
     logs.add_argument("--no-log", action="store_true",
                       help="log to stderr only, write no log files")
     args = parser.parse_args(argv)
@@ -85,9 +85,8 @@ def main(argv=None) -> int:
         initial = parse_input(args.input)
         workflow = Workflow.load(args.workflow)  # the workflow path is relative to the caller's cwd
         if not args.no_log:
-            # --log-dir is relative to the caller's cwd, the default to the run directory.
-            log_dir = os.path.abspath(args.log_dir if args.log_dir is not None else
-                                      os.path.join(args.directory or ".", DEFAULT_LOG_DIR))
+            # Relative to the caller's cwd, not to --directory (resolved before the chdir).
+            log_dir = os.path.abspath(args.log_dir or DEFAULT_LOG_DIR)
             name = os.path.splitext(os.path.basename(args.workflow))[0]
             _RUN_LOG = RunLog(new_run_directory(log_dir, name))
             sys.stderr.write(f"[log] {_RUN_LOG.path}\n")
