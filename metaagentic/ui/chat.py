@@ -38,7 +38,7 @@ without it, it cannot write any file).
 {script_help}
 "human" steps: prompt, optional questions (an expression like a condition, e.g.
 "ask.questions", giving a list asked one at a time; output adds "answers":
-[{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "natural": function. "workflow": path (JSON file of another workflow). "box": workflow
+[{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "workflow": path (JSON file of another workflow). "box": workflow
 (a complete inline workflow object, with its own initial and final steps).
 To change the workflow, use the tools of the "metaagentic" MCP server (add_step,
 update_step, add_transition, set_condition, ...): each edit is checked and saved at once, and an

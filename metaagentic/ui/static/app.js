@@ -23,7 +23,6 @@ const FIELDS = {
             ["json_schema", "schema"], ["permissions", "permissions"], ["client_options", "json"]],
   script: [["language"], ["script", "text"]],
   human: [["prompt", "text"], ["questions"]],
-  natural: [["function", "text"]],
   workflow: [["path"]],
   box: [],
   initial: [], final: [],
@@ -32,7 +31,6 @@ const FIELDS = {
 const DEFAULTS = {
   agentic: () => ({ client: "claude", system_prompt: "", prompt: "{{previous}}" }),
   script: () => ({ script: "print('hello')" }),
-  natural: () => ({ function: "metaagentic.steps.natural:identity" }),
   human: () => ({ prompt: "" }),
   workflow: () => ({ path: "" }),
   box: () => ({ workflow: { steps: [{ kind: "initial", id: "start", transitions: ["next"] }, { kind: "final", id: "end" }], transitions: { start: { next: "end" } } } }),

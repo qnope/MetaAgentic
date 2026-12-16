@@ -3,6 +3,7 @@ import unittest
 from metaagentic.steps import StepError, create_step
 from metaagentic.steps.condition import evaluate, parse, references, rename
 from metaagentic.workflow import Workflow, WorkflowError
+import tests.fakes  # noqa: F401  (registers the test_function kind)
 
 CTX = {"input": {"mode": "strict"},
        "review": {"score": 8, "blockers": [], "tags": ["a", "b"], "ok": True}}
@@ -47,7 +48,7 @@ class ConditionTest(unittest.TestCase):
 def wf(conditions, transitions=("good", "bad")):
     return Workflow.from_dict({"steps": [
         {"kind": "initial", "id": "start", "transitions": ["next"]},
-        {"kind": "natural", "id": "review", "function": "tests.test_condition:score",
+        {"kind": "test_function", "id": "review", "function": "tests.test_condition:score",
          "transitions": list(transitions), "conditions": conditions},
         {"kind": "final", "id": "yes"}, {"kind": "final", "id": "no"}],
         "transitions": {"start": {"next": "review"},
