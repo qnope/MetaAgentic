@@ -10,12 +10,12 @@
       ]
     },
     {
-      "kind": "human",
+      "kind": "script",
       "id": "ask",
-      "prompt": "Décris ce que tu veux développer :",
       "transitions": [
         "next"
-      ]
+      ],
+      "script": "print(json.dumps(ask_user(\"Décris ce que tu veux développer :\").to_dict()))\n"
     },
     {
       "kind": "agentic",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 from .cli import CliClient
 
@@ -37,6 +38,11 @@ class ClaudeClient(CliClient):
         if system_prompt:
             argv += ["--append-system-prompt", system_prompt]
         return argv + self.mcp_args() + self.flag_args() + self.extra_args
+
+    def file_args(self, files):
+        # Claude Code reads only under its working directory and the `--add-dir` ones.
+        dirs = dict.fromkeys(os.path.dirname(os.path.abspath(f)) for f in files)
+        return [a for d in dirs for a in ("--add-dir", d)]
 
     def mcp_args(self):
         if not self.mcp_servers:

@@ -1,6 +1,6 @@
 import unittest
 
-from metaagentic.steps import FinalStep, HumanStep, InitialStep, StepError
+from metaagentic.steps import FinalStep, InitialStep, ScriptStep, StepError
 from metaagentic.workflow import Workflow, WorkflowError
 from tests.fakes import FunctionStep
 
@@ -22,13 +22,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(wf.run({"a": 1}), {"a": 1})
 
     def test_string_input(self):
-        shown = []
-        ask = step(HumanStep("ask", "Request: {{input}}", ask=lambda p: shown.append(p) or "ok"),
-                   "done")
-        wf = Workflow([step(InitialStep("i"), "go"), ask, FinalStep("f")],
-                      {"i": {"go": "ask"}, "ask": {"done": "f"}})
-        self.assertEqual(wf.run("write a haiku")["output"], "ok")
-        self.assertTrue(shown[0].startswith("Request: write a haiku"))
+        echo = step(ScriptStep("echo", "print('Request: ' + context['input']['output'])"),
+                    "done")
+        wf = Workflow([step(InitialStep("i"), "go"), echo, FinalStep("f")],
+                      {"i": {"go": "echo"}, "echo": {"done": "f"}})
+        self.assertEqual(wf.run("write a haiku")["output"], "Request: write a haiku")
 
     def test_step_picks_transition(self):
         def route(d):
@@ -199,16 +197,16 @@ class EditTest(unittest.TestCase):
         wf.update_step("s", {"script": "print(2)"})
         self.assertEqual(wf.steps["s"].script, "print(2)")
         with self.assertRaises(WorkflowError):
-            wf.update_step("s", {"kind": "human"})
+            wf.update_step("s", {"kind": "agentic"})
 
     def test_change_step_kind(self):
         wf = self.make()
-        wf.change_step_kind("s", "human", {"prompt": "?"})
-        self.assertEqual(wf.steps["s"].kind, "human")
+        wf.change_step_kind("s", "agentic", {"client": "claude", "prompt": "?"})
+        self.assertEqual(wf.steps["s"].kind, "agentic")
         self.assertEqual(wf.wiring["s"], {"next": "f"})
         with self.assertRaises(WorkflowError):
             wf.change_step_kind("s", "final")
-        self.assertEqual(wf.steps["s"].kind, "human")
+        self.assertEqual(wf.steps["s"].kind, "agentic")
 
 
 class NestedWorkflowTest(unittest.TestCase):

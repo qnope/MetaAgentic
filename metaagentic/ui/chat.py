@@ -36,9 +36,8 @@ and client_options (e.g. {{"flags": ["auto-edit"]}}: the agent may edit files wi
 without it, it cannot write any file).
 "script" steps: script, language ("python" by default, "bash", ...).
 {script_help}
-"human" steps: prompt, optional questions (an expression like a condition, e.g.
-"ask.questions", giving a list asked one at a time; output adds "answers":
-[{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "workflow": path (JSON file of another workflow;
+There is no "human" step: to ask the user something, a script step calls ask_user (above).
+"workflow": path (JSON file of another workflow;
 a relative path is relative to this workflow's file, e.g. "sub.json" next to it, `~` is expanded;
 the file must exist: the tools refuse an unknown file and list the workflow files there, so pick
 one of them or ask the user which workflow to run, never invent a file name). "box": workflow

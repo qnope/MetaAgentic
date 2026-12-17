@@ -5,8 +5,9 @@ output, the data it passed on), `input` (the workflow's input), `previous` (the 
 current step, i.e. what the previous step passed on) or `history`: `{{history.answer}}` is the
 list of every output step `answer` passed on so far, oldest first (empty before it runs), e.g.
 to gather all the answers of a question/answer loop. Keys go into dicts (and lists, by index).
-A dict holding a string `output` renders as that text, a dict holding only `output` renders
-as that value, other non-string values as JSON.
+A dict holding a string `output` renders as that text (followed by the paths of its
+attached `files`, e.g. an `ask_user` answer, see `attached_files`), a dict holding only
+`output` renders as that value, other non-string values as JSON.
 
 A missing value (step not run yet, absent key) is an error, unless the reference ends with `?`
 (`{{review.comments?}}`), which renders it as an empty string. Unknown step ids are rejected
@@ -22,6 +23,9 @@ from .base import OUTPUT_KEY, Data, StepError
 
 #: Latest output of each step (by id), plus `input` and `previous`.
 Context = dict[str, Any]
+
+#: Key of the files attached to a text `output` (an `ask_user` answer: `{"output", "files"}`).
+FILES_KEY = "files"
 
 #: Reference names that are not step ids (so they cannot be used as step ids).
 INPUT_REF = "input"
@@ -90,10 +94,49 @@ def to_text(value: Any) -> str:
     if isinstance(value, str):
         return value
     if isinstance(value, dict) and isinstance(value.get(OUTPUT_KEY), str):
-        return value[OUTPUT_KEY]
+        files = _own_files(value)
+        if not files:
+            return value[OUTPUT_KEY]
+        listing = "Attached files:\n" + "\n".join(f"- {f}" for f in files)
+        return f"{value[OUTPUT_KEY]}\n\n{listing}" if value[OUTPUT_KEY] else listing
     if isinstance(value, dict) and list(value) == [OUTPUT_KEY]:  # e.g. a list item: {"output": 3}
         return to_text(value[OUTPUT_KEY])
     return json.dumps(value, indent=2, ensure_ascii=False)
+
+
+def _own_files(value: dict) -> list[str]:
+    files = value.get(FILES_KEY)
+    if not isinstance(value.get(OUTPUT_KEY), str) or not isinstance(files, list):
+        return []
+    return [f for f in files if isinstance(f, str)]
+
+
+def attached_files(value: Any) -> list[str]:
+    """Paths of the files attached anywhere in `value`: the `files` of each dict holding a
+    text `output` and a list `files` (an `ask_user` answer), without duplicates."""
+    found: list[str] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, dict):
+            found.extend(_own_files(v))
+            for item in v.values():
+                walk(item)
+        elif isinstance(v, list):
+            for item in v:
+                walk(item)
+    walk(value)
+    return list(dict.fromkeys(found))
+
+
+def referenced_files(text: str, context: Context) -> list[str]:
+    """`attached_files` of the values `text` references (missing ones are skipped)."""
+    found: list[str] = []
+    for m in _REF.finditer(text or ""):
+        try:
+            found += attached_files(lookup(m.group(1) + m.group(2), context))
+        except TemplateError:
+            pass
+    return list(dict.fromkeys(found))
 
 
 def render(text: str, context: Context) -> tuple[str, bool]:

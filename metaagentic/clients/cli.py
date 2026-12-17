@@ -159,6 +159,11 @@ class CliClient(Client):
         """`(answer, tool calls)` of a traced run's output; None if it is not in that format."""
         return parse_messages_stream(stdout, self.mcp_servers)
 
+    def file_args(self, files: Sequence[str]) -> list[str]:
+        """Args letting the harness read `files` (attached by the user, maybe outside its
+        working directory). By default none: their paths are in the prompt."""
+        return []
+
     def flag_args(self) -> list[str]:
         return [a for f in self.flags for a in self.FLAGS[f]]
 
@@ -167,7 +172,7 @@ class CliClient(Client):
 
     def complete(self, prompt: str, system_prompt: str | None = None,
                  model: str | None = None, effort: str | None = None,
-                 json_schema: dict | None = None) -> str:
+                 json_schema: dict | None = None, files: Sequence[str] = ()) -> str:
         model = model or self.model
         effort = effort or self.effort
         self.validate_effort(effort)
@@ -175,7 +180,8 @@ class CliClient(Client):
             # No native option: the harness can only learn the schema from the prompt.
             prompt = (f"{prompt}\n\nAnswer with JSON only (no prose, no code fence) "
                       f"matching this JSON Schema:\n{json.dumps(json_schema)}")
-        argv = self.build_command(system_prompt, model, effort, json_schema) + self.output_args()
+        argv = (self.build_command(system_prompt, model, effort, json_schema)
+                + self.file_args(files) + self.output_args())
         try:
             proc = self._runner(argv, input=self.build_input(prompt, system_prompt),
                                 timeout=self.timeout)

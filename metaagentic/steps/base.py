@@ -7,7 +7,7 @@ from typing import Any
 #: Data flowing between steps: a JSON-serializable dictionary.
 Data = dict[str, Any]
 
-#: Key under which plain-text results are stored (agent answer, script stdout, human reply).
+#: Key under which plain-text results are stored (agent answer, script stdout).
 OUTPUT_KEY = "output"
 
 

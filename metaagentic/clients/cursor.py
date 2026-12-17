@@ -108,9 +108,10 @@ class CursorClient(CliClient):
         force = [] if "auto-edit" in self.flags else ["--force"]  # auto-edit adds it
         return ["--workspace", self._workspace, "--approve-mcps", *force]
 
-    def complete(self, prompt, system_prompt=None, model=None, effort=None, json_schema=None):
+    def complete(self, prompt, system_prompt=None, model=None, effort=None, json_schema=None,
+                 files=()):
         if not self.mcp_servers:
-            return super().complete(prompt, system_prompt, model, effort, json_schema)
+            return super().complete(prompt, system_prompt, model, effort, json_schema, files)
         with tempfile.TemporaryDirectory(prefix="metaagentic-cursor-") as tmp:
             folder = Path(tmp) / ".cursor"
             folder.mkdir()
@@ -118,7 +119,7 @@ class CursorClient(CliClient):
                 (folder / file).write_text(json.dumps(content, indent=2), encoding="utf-8")
             self._workspace = tmp
             try:
-                return super().complete(prompt, system_prompt, model, effort, json_schema)
+                return super().complete(prompt, system_prompt, model, effort, json_schema, files)
             finally:
                 self._workspace = None
 

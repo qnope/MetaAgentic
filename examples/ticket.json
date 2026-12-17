@@ -38,7 +38,7 @@
         }
       }
     },
-    {"kind": "human", "id": "details", "prompt": "The bug could not be reproduced: {{reproduce.missing?}}\nCan you give more details?", "transitions": ["next"]},
+    {"kind": "script", "id": "details", "transitions": ["next"], "script": "missing = context[\"reproduce\"].get(\"missing\", \"\")\na = ask_user(f\"The bug could not be reproduced: {missing}\\nCan you give more details?\")\nprint(json.dumps(a.to_dict()))\n"},
     {
       "kind": "box", "id": "spec", "transitions": ["next"],
       "workflow": {
@@ -66,7 +66,7 @@
               }
             }
           },
-          {"kind": "human", "id": "feedback", "prompt": "{{critique.question}}", "transitions": ["next"]},
+          {"kind": "script", "id": "feedback", "transitions": ["next"], "script": "print(json.dumps(ask_user(context[\"critique\"].get(\"question\", \"\")).to_dict()))\n"},
           {"kind": "final", "id": "end"}
         ],
         "transitions": {
@@ -143,8 +143,8 @@
       }
     },
     {
-      "kind": "human", "id": "approval",
-      "prompt": "The change is ready. Type `ok` to merge it, `spec` to rewrite the specification, or what should change.",
+      "kind": "script", "id": "approval",
+      "script": "a = ask_user(\"The change is ready. Type `ok` to merge it, `spec` to rewrite the specification, or what should change.\")\nprint(json.dumps(a.to_dict()))\n",
       "transitions": ["merge", "respec", "rework"],
       "conditions": {"merge": "approval.output == 'ok'", "respec": "approval.output == 'spec'"}
     },

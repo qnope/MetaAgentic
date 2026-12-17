@@ -92,7 +92,8 @@ class GrokClient(CliClient):
             return []
         return ["--cwd", str(self._workspace), "--allow", "MCPTool"]
 
-    def complete(self, prompt, system_prompt=None, model=None, effort=None, json_schema=None):
+    def complete(self, prompt, system_prompt=None, model=None, effort=None, json_schema=None,
+                 files=()):
         with tempfile.TemporaryDirectory(prefix="metaagentic-grok-") as tmp:
             self._tmp = tmp
             if self.mcp_servers:
@@ -100,7 +101,7 @@ class GrokClient(CliClient):
                 config.parent.mkdir(parents=True)
                 config.write_text(self.mcp_config(), encoding="utf-8")
             try:
-                return super().complete(prompt, system_prompt, model, effort, json_schema)
+                return super().complete(prompt, system_prompt, model, effort, json_schema, files)
             finally:
                 self._tmp = None
 

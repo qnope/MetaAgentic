@@ -1,4 +1,4 @@
-"""The AgenticProject example (examples/build_project.json), with fake agents and human."""
+"""The AgenticProject example (examples/build_project.json), with fake agents and a fake user."""
 import json
 import os
 import shutil
@@ -9,6 +9,7 @@ from unittest import mock
 
 import agentic_project as ap
 
+from metaagentic.ask_user import Asker
 from metaagentic.workflow import Workflow
 import tests.fakes  # noqa: F401  (registers the test_function kind)
 
@@ -18,10 +19,6 @@ IMPLEMENTED: list[str] = []
 
 def fake_spec(data):
     return {"output": "# Todo app\n\nA small todo app."}
-
-
-def fake_review(data):
-    return {"output": "ok"}
 
 
 def fake_plan(data):
@@ -39,7 +36,7 @@ class BuildProjectTest(unittest.TestCase):
     def test_example(self):
         data = json.loads(EXAMPLE.read_text("utf-8"))
         Workflow.from_dict(data)  # valid as is
-        fakes = {"write_spec": fake_spec, "review": fake_review, "plan": fake_plan,
+        fakes = {"write_spec": fake_spec, "plan": fake_plan,
                  "implement": fake_implement}
         for i, s in enumerate(data["steps"]):
             if s["id"] in fakes:
@@ -48,12 +45,15 @@ class BuildProjectTest(unittest.TestCase):
                                     "conditions": s.get("conditions", {}),
                                     "function": f"{__name__}:{fakes[s['id']].__name__}"}
         wf = Workflow.from_dict(data)
+        asked = []
+        wf.steps["review"].asker = Asker(lambda prompt: asked.append(prompt) or "ok")
         tmp = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, tmp)
         IMPLEMENTED.clear()
         with mock.patch.dict(os.environ, {"AGENTIC_PROJECTS_PATH": tmp}):
             wf.run({"project": "todo", "request": "a todo app"})
             self.assertEqual(IMPLEMENTED, ["model", "ui", "storage"])
+            self.assertTrue(asked[0].startswith("# Todo app\n\nA small todo app.\n\nApprove"))
             project = ap.create_or_get_project("todo")
             self.assertEqual(project.spec_state, "Approved")
             self.assertEqual(project.specification, "# Todo app\n\nA small todo app.")
