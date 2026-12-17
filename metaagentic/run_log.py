@@ -9,7 +9,9 @@ Run number `i` of a for-each step `each` logs its steps as `each[i]/step` (see
 subfolders: `review/each[0].log`, `each[1]/inner[2].log` (whose lines are also in
 `each[1].log`).
 
-Each line starts with the time it was written.
+Each line starts with the time it was written. A line holding indented JSON spans several
+lines of text: the next ones start with spaces instead of the time, so that the JSON stays
+aligned under the first one.
 """
 from __future__ import annotations
 
@@ -21,6 +23,7 @@ import threading
 from .events import SEPARATOR
 
 RUN_FILE = "run.log"
+TIME_FORMAT = "%H:%M:%S"
 LOG_EXTENSION = ".log"
 # The name of a for-each element ends with its number between brackets: `each[2]`.
 _ELEMENT_NAME = re.compile(r".*\[\d+\]$")
@@ -43,6 +46,17 @@ def element_scopes(step_id: str) -> list[str]:
         if _ELEMENT_NAME.match(name):
             scopes.append(SEPARATOR.join(names_before_the_step[:position + 1]))
     return scopes
+
+
+def with_time(line: str, time_text: str) -> str:
+    """`line` preceded by the time, ending with a newline. When `line` spans several lines
+    of text, the next ones are indented as much as the time instead."""
+    first_line, *next_lines = line.split("\n")
+    indentation = " " * (len(time_text) + 1)
+    text = f"{time_text} {first_line}\n"
+    for next_line in next_lines:
+        text += f"{indentation}{next_line}\n"
+    return text
 
 
 def new_run_directory(directory: str, workflow_name: str, now=None) -> str:
@@ -85,8 +99,8 @@ class RunLog:
     def write(self, line: str, step_id: str | None = None) -> None:
         """Writes `line` to `run.log` and, when `step_id` runs in for-each elements, to the
         file of each of those elements."""
-        time_text = self._current_time().strftime("%H:%M:%S")
-        line_with_time = f"{time_text} {line}\n"
+        time_text = self._current_time().strftime(TIME_FORMAT)
+        line_with_time = with_time(line, time_text)
         scopes: list[str | None] = [None]
         if step_id:
             scopes.extend(element_scopes(step_id))

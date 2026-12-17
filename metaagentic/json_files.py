@@ -6,6 +6,8 @@ import os
 import threading
 import time
 
+# Indentation of the JSON written for people to read (log lines), rather than for programs.
+READABLE_JSON_INDENT = 2
 REPLACE_ATTEMPTS = 20
 SECONDS_BETWEEN_REPLACE_ATTEMPTS = 0.05
 
@@ -13,6 +15,11 @@ SECONDS_BETWEEN_REPLACE_ATTEMPTS = 0.05
 def to_json(value) -> str:
     """`value` as JSON text. Values JSON does not know are written as their `str`."""
     return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def to_readable_json(value) -> str:
+    """`value` as indented JSON text, over several lines, for people to read."""
+    return json.dumps(value, ensure_ascii=False, default=str, indent=READABLE_JSON_INDENT)
 
 
 def write_json_file(path: str, data: dict) -> None:

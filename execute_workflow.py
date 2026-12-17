@@ -17,7 +17,7 @@ import threading
 
 from metaagentic import runs
 from metaagentic.ask_user import ASK_MODE_ENV, ASK_MODES
-from metaagentic.json_files import to_json
+from metaagentic.json_files import to_readable_json
 from metaagentic.run_log import RunLog, new_run_directory
 from metaagentic.runs import LiveRun
 from metaagentic.steps import StepError
@@ -51,7 +51,7 @@ class RunReporter:
         sys.stderr.write(f"[log] {self.run_log.path}\n")
         self.run_log.write(f"[workflow] {os.path.abspath(workflow_file)}")
         self.run_log.write(f"[directory] {os.path.abspath(run_directory or '.')}")
-        self.run_log.write(f"[input] {to_json(workflow_input)}")
+        self.run_log.write(f"[input] {to_readable_json(workflow_input)}")
         definition = runs.expand(workflow.to_dict(), workflow_file)
         self.live_run = LiveRun(self.run_log.path, workflow_file, definition,
                                 workflow_input, run_directory)
@@ -59,7 +59,8 @@ class RunReporter:
     def log(self, line: str, step_id: str | None = None) -> None:
         """Writes one line on the error output and in the log files. `step_id` is the step
         the line is about: the line also goes to the files of the for-each elements that
-        step runs in."""
+        step runs in. A line holding indented JSON spans several lines of text: they are
+        written together, never mixed with the lines of parallel runs."""
         with self._lock:
             sys.stderr.write(line + "\n")
             sys.stderr.flush()
@@ -77,15 +78,14 @@ class RunReporter:
         if event == "enter":
             self.log(f"[step] {step_id}", step_id)
         elif event == "debug":
-            debug_text = target if isinstance(target, str) else json.dumps(
-                target, ensure_ascii=False)
+            debug_text = target if isinstance(target, str) else to_readable_json(target)
             self.log(f"[debug] {step_id}: {debug_text}", step_id)
         else:
             self.log(f"[transition] {step_id} --{label}--> {target}", step_id)
 
     def run_succeeded(self, result) -> None:
         if self.run_log is not None:
-            self.run_log.write(f"[result] {to_json(result)}")
+            self.run_log.write(f"[result] {to_readable_json(result)}")
         if self.live_run is not None:
             self.live_run.finish(runs.DONE, result=result)
 
