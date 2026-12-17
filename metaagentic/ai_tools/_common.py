@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from metaagentic.steps import StepError  # noqa: E402
 from metaagentic.workflow import Workflow, WorkflowError, descend  # noqa: E402
+from metaagentic.ai_tools.sub_workflows import check_new_paths, sub_workflow_paths  # noqa: E402
 
 
 def json_object(text: str) -> dict:
@@ -44,11 +45,14 @@ def tool_parser(doc: str, path_help: str = "edit the workflow nested in this cha
 def run_tool(parser: argparse.ArgumentParser,
              edit: Callable[[Workflow, argparse.Namespace], str], nested: bool = True) -> None:
     """`edit` mutates the workflow selected by `--path` (the whole one when `nested` is
-    false) and returns a confirmation message; the file is saved only if it stays valid."""
+    false) and returns a confirmation message; the file is saved only if it stays valid and
+    every sub-workflow file it newly names exists (`sub_workflows.py`)."""
     args = parser.parse_args()
     try:
         workflow = Workflow.load(args.workflow)
+        before = sub_workflow_paths(workflow)
         message = edit(descend(workflow, split_path(args.path)) if nested else workflow, args)
+        check_new_paths(before, workflow, Path(args.workflow))
         workflow.save(args.workflow)
     except (WorkflowError, StepError) as e:
         sys.exit(f"error: {e}")
