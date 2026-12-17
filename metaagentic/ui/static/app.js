@@ -199,10 +199,13 @@ function Chat({ state, onUpdate, setError, clients }) {
     if (!text.trim() || busy) return;
     const message = text; setText(""); setBusy(true); setError("");
     onUpdate({ ...state, chat: [...state.chat, { role: "user", content: message }] });
-    const { client, model, effort } = settings.cfg;
+    const { client, model, effort } = settings.cfg, before = JSON.stringify(state.workflow);
     const effortOn = !effortDisabled(settings.info, settings.cfg, settings.efforts)
       && settings.efforts.includes(effort);
-    try { onUpdate(await api("POST", `/workflows/${state.name}/chat`, { message, client, model, effort: effortOn ? effort : "" })); }
+    try {
+      const s = await api("POST", `/workflows/${state.name}/chat`, { message, client, model, effort: effortOn ? effort : "" });
+      onUpdate(s, JSON.stringify(s.workflow) !== before);  // the reply edited the workflow: arrange it
+    }
     catch (err) { setError(err.message); }
     setBusy(false);
   };
@@ -295,7 +298,8 @@ function RunView({ id }) {
       try {
         const r = await api("GET", `/runs/${encodeURIComponent(id)}?since=${offset.current}`);
         if (stop) return;
-        if (r.workflow) { setPositions(fillMissing(r.workflow, r.positions || {})); }
+        // Always arranged, so the run is readable whatever the designer's own layout.
+        if (r.workflow) setPositions(arrangeAll(r.workflow));
         setData((d) => ({ ...d, ...(r.workflow ? { workflow: r.workflow, input: r.input } : {}), run: r.run }));
         offset.current = r.next;
         if (r.events.length) setEvents((es) => [...es, ...r.events]);
@@ -362,7 +366,8 @@ const splitKey = (key) => { const i = key.lastIndexOf("/"); return { prefix: key
 
 // `live` (run view, read-only): status of each step key ({status, visits, running}) under `nodes`,
 // transitions taken under `edges` ("key>label": count) and the latest one under `last`.
-function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, kinds, live }) {
+// Each change of `arrangeKey` (after a chat reply that edited the workflow) arranges the graph.
+function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, kinds, live, arrangeKey }) {
   const ro = !!live;
   const [mode, setMode] = useState("graph");
   const [kind, setKind] = useState("agentic");
@@ -393,6 +398,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
     return () => el.removeEventListener("wheel", wheel);
   }, [mode]);
   useEffect(() => { fit(); }, [state.name, mode]);
+  useEffect(() => { if (arrangeKey) doArrange(); }, [arrangeKey]);
   useEffect(() => {
     const key = (e) => {
       if (ro) return;
@@ -951,6 +957,7 @@ function App() {
   const [error, setError] = useState("");
   const [kinds, setKinds] = useState([]);
   const [chatClients, setChatClients] = useState([]);
+  const [arrangeKey, setArrangeKey] = useState(0);
   const savePositions = (p) => api("PUT", `/workflows/${state.name}/positions`, { positions: p }).catch(() => {});
 
   // Level the settings pane works on: the selected edge's, else the selected step's.
@@ -975,7 +982,7 @@ function App() {
     await api("DELETE", `/workflows/${n}`); if (state?.name === n) setState(null); refresh(); };
   const run = async (op, path = []) => { setError(""); try { const s = await api("POST", `/workflows/${state.name}/ops`, { ...op, path }); apply(s); refresh(); }
     catch (e) { setError(e.message); throw e; } };
-  const onChat = (s) => { apply(s); refresh(); };
+  const onChat = (s, edited) => { apply(s); refresh(); if (edited) setArrangeKey((k) => k + 1); };
   const quiet = (op, path) => run(op, path).catch(() => {});
 
   const selId = selected && !edgeSel ? splitKey(selected).id : null;
@@ -988,7 +995,7 @@ function App() {
     <div class="pane right">
       ${state ? html`
         <${Graph} state=${state} positions=${positions} setPositions=${setPositions} savePositions=${savePositions} selected=${selected}
-          setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${quiet} kinds=${kinds} />
+          setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${quiet} kinds=${kinds} arrangeKey=${arrangeKey} />
         ${lvWf && html`<${Settings} state=${{ ...state, workflow: lvWf }} selected=${selId}
           setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
           run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}
