@@ -1,7 +1,11 @@
 """`ask_user`: scripts asking the user questions while they run (metaagentic/ask_user.py)."""
 import json
 import os
+import base64
 import socket
+import threading
+import urllib.error
+import urllib.request
 import subprocess
 import sys
 import tempfile
@@ -13,6 +17,7 @@ from metaagentic import ask_user as au
 from metaagentic.agent import Agent
 from metaagentic.clients import Client
 from metaagentic.clients.claude import ClaudeClient
+from metaagentic.ask_browser import ask_in_browser
 from metaagentic.ask_user import ASK_HELP, Answer, Asker, AskServer
 from metaagentic.steps import AgenticStep, ScriptStep, StepError, template
 
@@ -212,6 +217,76 @@ class FilesGoToTheNextPromptTest(unittest.TestCase):
         self.assertEqual(dirs, [os.path.abspath("m"), os.path.abspath("n")])
         ClaudeClient(runner=runner).run("hi")
         self.assertNotIn("--add-dir", seen[1])
+
+
+#: Talks to the local page directly, whatever proxy the environment configures.
+LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+class BrowserTest(unittest.TestCase):
+    """`ask_browser.py`: the question in a browser page (driven here by urllib)."""
+
+    def answer_with(self, payload, shown=(), checks=None):
+        def opener(url):
+            def run():
+                try:  # a failed check must not leave the question waiting
+                    page = LOCAL.open(url).read().decode("utf-8")
+                    if checks:
+                        checks(url, page)
+                except Exception as e:
+                    errors.append(e)
+                req = urllib.request.Request(url + "answer", json.dumps(payload).encode(),
+                                             {"Content-Type": "application/json"})
+                LOCAL.open(req).read()
+            threading.Thread(target=run, daemon=True).start()
+        errors = []
+        out = ask_in_browser("Une capture <b>?</b>", list(shown), opener=opener,
+                             announce=lambda line: None)
+        if errors:
+            raise errors[0]
+        return out
+
+    def test_text_and_uploaded_files(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        shown = Path(tmp.name) / "avant.png"
+        shown.write_bytes(b"PNG-avant")
+        seen = {}
+
+        def checks(url, page):
+            seen["page"] = page
+            seen["file"] = LOCAL.open(url + "file/0").read()
+            with self.assertRaises(urllib.error.HTTPError):
+                LOCAL.open(url.rsplit("/", 2)[0] + "/wrong-token/")
+        files = [{"name": "capture.png", "data": base64.b64encode(b"PNG1").decode()},
+                 {"name": "capture.png", "data": base64.b64encode(b"PNG2").decode()},
+                 {"name": "../../etc/x:y.txt", "data": base64.b64encode(b"t").decode()}]
+        text, paths = self.answer_with({"text": "Voilà\nle bug", "files": files}, [shown], checks)
+        self.assertEqual(text, "Voilà\nle bug")
+        self.assertEqual([os.path.basename(p) for p in paths],
+                         ["capture.png", "capture-2.png", "x_y.txt"])
+        self.assertEqual([Path(p).read_bytes() for p in paths], [b"PNG1", b"PNG2", b"t"])
+        self.assertEqual(len({os.path.dirname(p) for p in paths}), 1)
+        self.assertIn("Une capture &lt;b&gt;?&lt;/b&gt;", seen["page"])  # escaped
+        self.assertIn('"image": true', seen["page"])
+        self.assertEqual(seen["file"], b"PNG-avant")
+
+    def test_mode_and_terminal_switch(self):
+        calls = []
+
+        def browser(question, files):
+            calls.append((question, files))
+            return "depuis la page", ["/tmp/a.png"]
+        ask, asked = replies("@browser")
+        asker = Asker(ask, browser=browser)
+        self.assertEqual(asker.ask("Q?", ["/x.png"]), Answer("depuis la page", [Path("/tmp/a.png")]))
+        self.assertEqual(calls, [("Q?", ["/x.png"])])
+        ask, asked = replies()
+        with mock.patch.dict(os.environ, {au.ASK_MODE_ENV: "browser"}):
+            self.assertEqual(Asker(ask, browser=browser).ask("R?").text, "depuis la page")
+        self.assertEqual(asked, [])  # nothing asked in the terminal
+        with self.assertRaisesRegex(ValueError, "unknown ask mode"):
+            Asker(ask, mode="window").ask("?")
 
 
 class AskServerTest(unittest.TestCase):

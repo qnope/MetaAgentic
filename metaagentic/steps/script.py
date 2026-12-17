@@ -62,7 +62,8 @@ files=[paths shown with it], open_files=False)` asks on the terminal and returns
 `str(a)` (the text), `a.to_dict()` ({"output": text, "files": [str]}). The user answers one
 line, or several between two lines \"\"\", and attaches files with a line @path or by
 dragging and dropping them into the terminal; a line @clipboard attaches the copied
-image (screenshot). Typical
+image (screenshot); @browser (or execute_workflow.py --ask browser) asks in a browser
+page where images can be pasted and files dropped. Typical
 step: a = ask_user(context["write_spec"]["output"] + "\\n\\nApprove? ok or remarks");
 print(json.dumps({**a.to_dict(), "transition": "approved" if a.text == "ok" else "changes"}))
 Other languages: "$METAAGENTIC_PYTHON" -m metaagentic.ask_user "question" [--file F] [--open]

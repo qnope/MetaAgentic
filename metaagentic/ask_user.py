@@ -52,12 +52,19 @@ MULTILINE = '"""'
 FILE_PREFIX = "@"
 #: Answer line attaching the image of the system clipboard (a screenshot, ...).
 CLIPBOARD = FILE_PREFIX + "clipboard"
+#: Environment variable choosing where questions are asked: "terminal" (default) or
+#: "browser" (a page where images can be pasted and files dropped, `ask_browser.py`).
+ASK_MODE_ENV = "METAAGENTIC_ASK_MODE"
+ASK_MODES = ("terminal", "browser")
+#: Answer line (in the terminal) moving the question to a browser page.
+BROWSER = FILE_PREFIX + "browser"
 #: Environment variable naming the file the clipboard image is written to (macOS, Windows).
 _CLIPBOARD_FILE_ENV = "METAAGENTIC_CLIPBOARD_FILE"
 #: Reminder shown the first time a script step asks.
 ASK_HELP = (f"(answer on one line; {MULTILINE} alone to type several lines, ended by "
             f"{MULTILINE}; a line {FILE_PREFIX}path, or files dragged and dropped here, attaches "
-            f"files, {CLIPBOARD} the copied image (screenshot); {FILE_PREFIX}{FILE_PREFIX} for a "
+            f"files, {CLIPBOARD} the copied image (screenshot); {BROWSER} to answer in a "
+            f"browser window (paste images, drop files); {FILE_PREFIX}{FILE_PREFIX} for a "
             f"literal {FILE_PREFIX})")
 #: Held while a question is asked, so that scripts running at the same time
 #: (`parallel_for_each`) ask one after the other instead of mixing their questions.
@@ -130,12 +137,32 @@ class Asker:
 
     def __init__(self, ask: Callable[[str], str],
                  opener: Callable[[str], None] = open_file,
-                 paste: Callable[[], str | None] | None = None):
+                 paste: Callable[[], str | None] | None = None,
+                 browser: Callable[[str, list[str]], tuple[str, list[str]]] | None = None,
+                 mode: str | None = None):
         self._ask, self._open, self._paste = ask, opener, paste
+        #: Asks in a browser page (`ask_browser.ask_in_browser` by default).
+        self._browser = browser
+        #: "terminal" or "browser"; None: `ASK_MODE_ENV`, else "terminal".
+        self.mode = mode
         self._hinted = False
 
+    def browser(self, question: str, files: list[str]) -> tuple[str, list[str]]:
+        if self._browser:
+            return self._browser(question, list(files))
+        from .ask_browser import ask_in_browser
+        return ask_in_browser(question, list(files),
+                              announce=lambda line: print(line, file=sys.stderr, flush=True))
+
     def ask(self, question: str, files: list[str] = (), open_files: bool = False) -> Answer:
+        mode = self.mode or os.environ.get(ASK_MODE_ENV) or "terminal"
+        if mode not in ASK_MODES:
+            raise ValueError(f"unknown ask mode {mode!r} (expected one of {', '.join(ASK_MODES)})")
         with TERMINAL:
+            if mode == "browser":
+                print(question, file=sys.stderr, flush=True)
+                text, paths = self.browser(question, files)
+                return Answer(text, [Path(p) for p in paths])
             parts = [question]
             if files:
                 parts.append("Files:\n" + "\n".join(f"  {f}" for f in files))
@@ -148,12 +175,15 @@ class Asker:
             if hint:
                 parts.append(ASK_HELP)
             prompt = "\n".join(p for p in parts if p) + "\n> "
-            text, paths = read_answer(self._ask, prompt, self._paste)
+            text, paths = read_answer(self._ask, prompt, self._paste,
+                                      lambda: self.browser(question, files))
         return Answer(text, [Path(p) for p in paths])
 
 
 def read_answer(ask: Callable[[str], str], prompt: str,
-                paste: Callable[[], str | None] | None = None) -> tuple[str, list[str]]:
+                paste: Callable[[], str | None] | None = None,
+                browser: Callable[[], tuple[str, list[str]]] | None = None
+                ) -> tuple[str, list[str]]:
     """Asks with `ask(prompt)` until the answer is valid; returns `(text, files)`.
 
     `MULTILINE` alone starts a multi-line answer, ended by that line again. A line `@path`
@@ -163,10 +193,13 @@ def read_answer(ask: Callable[[str], str], prompt: str,
     files are dragged and dropped into it (quoted or with `\\ ` escapes, `file://` URIs),
     attaches them too, without `@`. A line `@clipboard` attaches the image of the system
     clipboard, saved to a temporary PNG file by `paste` (`clipboard_image` by default).
-    `@@text` is the literal `@text`; a missing file or an empty clipboard asks again."""
+    The answer `@browser` asks `browser()` instead (a browser page). `@@text` is the
+    literal `@text`; a missing file or an empty clipboard asks again."""
     paste = paste or clipboard_image
     while True:
         answer = ask(prompt)
+        if browser and answer.strip() == BROWSER:
+            return browser()
         lines = _read_lines(ask) if answer.strip() == MULTILINE else [answer]
         text, files, error = [], [], None
         for line in lines:
