@@ -19,15 +19,21 @@ import errno
 import hmac
 import json
 import os
+import re
 import secrets
+import shlex
 import socket
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 #: Key of the answer's text in `Answer.to_dict` (the steps' `OUTPUT_KEY`, kept stdlib-only).
 OUTPUT_KEY = "output"
@@ -44,10 +50,15 @@ IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".
 MULTILINE = '"""'
 #: Prefix of an answer line attaching a file (`@@` keeps a literal `@`).
 FILE_PREFIX = "@"
+#: Answer line attaching the image of the system clipboard (a screenshot, ...).
+CLIPBOARD = FILE_PREFIX + "clipboard"
+#: Environment variable naming the file the clipboard image is written to (macOS, Windows).
+_CLIPBOARD_FILE_ENV = "METAAGENTIC_CLIPBOARD_FILE"
 #: Reminder shown the first time a script step asks.
 ASK_HELP = (f"(answer on one line; {MULTILINE} alone to type several lines, ended by "
-            f"{MULTILINE}; a line {FILE_PREFIX}path attaches a file, {FILE_PREFIX}{FILE_PREFIX} "
-            f"for a literal {FILE_PREFIX})")
+            f"{MULTILINE}; a line {FILE_PREFIX}path, or files dragged and dropped here, attaches "
+            f"files, {CLIPBOARD} the copied image (screenshot); {FILE_PREFIX}{FILE_PREFIX} for a "
+            f"literal {FILE_PREFIX})")
 #: Held while a question is asked, so that scripts running at the same time
 #: (`parallel_for_each`) ask one after the other instead of mixing their questions.
 TERMINAL = threading.RLock()
@@ -118,8 +129,9 @@ class Asker:
     """Asks questions with `ask` (like `input`): the first one shows `ASK_HELP`."""
 
     def __init__(self, ask: Callable[[str], str],
-                 opener: Callable[[str], None] = open_file):
-        self._ask, self._open = ask, opener
+                 opener: Callable[[str], None] = open_file,
+                 paste: Callable[[], str | None] | None = None):
+        self._ask, self._open, self._paste = ask, opener, paste
         self._hinted = False
 
     def ask(self, question: str, files: list[str] = (), open_files: bool = False) -> Answer:
@@ -136,36 +148,133 @@ class Asker:
             if hint:
                 parts.append(ASK_HELP)
             prompt = "\n".join(p for p in parts if p) + "\n> "
-            text, paths = read_answer(self._ask, prompt)
+            text, paths = read_answer(self._ask, prompt, self._paste)
         return Answer(text, [Path(p) for p in paths])
 
 
-def read_answer(ask: Callable[[str], str], prompt: str) -> tuple[str, list[str]]:
+def read_answer(ask: Callable[[str], str], prompt: str,
+                paste: Callable[[], str | None] | None = None) -> tuple[str, list[str]]:
     """Asks with `ask(prompt)` until the answer is valid; returns `(text, files)`.
 
     `MULTILINE` alone starts a multi-line answer, ended by that line again. A line `@path`
     (alone or in a multi-line answer; relative to the current directory, `~` expanded)
     attaches that file: its absolute path goes to `files`, the other lines make the text.
-    `@@text` is the literal `@text`; a missing file asks again."""
+    A line holding only absolute paths of existing files, as a terminal pastes them when
+    files are dragged and dropped into it (quoted or with `\\ ` escapes, `file://` URIs),
+    attaches them too, without `@`. A line `@clipboard` attaches the image of the system
+    clipboard, saved to a temporary PNG file by `paste` (`clipboard_image` by default).
+    `@@text` is the literal `@text`; a missing file or an empty clipboard asks again."""
+    paste = paste or clipboard_image
     while True:
         answer = ask(prompt)
         lines = _read_lines(ask) if answer.strip() == MULTILINE else [answer]
         text, files, error = [], [], None
         for line in lines:
-            if not line.startswith(FILE_PREFIX):
-                text.append(line)
-            elif line.startswith(FILE_PREFIX + FILE_PREFIX):
+            if line.startswith(FILE_PREFIX + FILE_PREFIX):
                 text.append(line[1:])
-            else:
-                path = os.path.abspath(os.path.expanduser(line[1:].strip()))
-                if not os.path.isfile(path):
-                    error = f"cannot read {path!r}: {os.strerror(errno.ENOENT)}"
+            elif line.strip() == CLIPBOARD:
+                image = paste()
+                if not image:
+                    error = "no image in the clipboard (copy one, e.g. take a screenshot)"
                     break
-                files.append(path)
+                files.append(image)
+            elif line.startswith(FILE_PREFIX):
+                rest = line[1:].strip()
+                paths = dropped_paths(rest, absolute=False) or [_full_path(rest)]
+                missing = [p for p in paths if not os.path.isfile(p)]
+                if missing:
+                    error = f"cannot read {missing[0]!r}: {os.strerror(errno.ENOENT)}"
+                    break
+                files += paths
+            else:
+                paths = dropped_paths(line)
+                if paths:
+                    files += paths
+                else:
+                    text.append(line)
         if error is None:
-            return "\n".join(text), files
+            return "\n".join(text), list(dict.fromkeys(files))
         prompt = (f"{error}. Answer again "
                   f"({FILE_PREFIX}{FILE_PREFIX} for a literal {FILE_PREFIX})\n> ")
+
+
+def clipboard_image(run: Callable = subprocess.run) -> str | None:
+    """Saves the image of the system clipboard to a new PNG file in the temporary folder
+    (`metaagentic-clipboard/`, kept for the steps that follow) and returns its path; None
+    when the clipboard holds no image or cannot be read. macOS: `osascript`; Windows:
+    PowerShell (System.Windows.Forms); Linux: `wl-paste` (Wayland) or `xclip` (X11)."""
+    folder = os.path.join(tempfile.gettempdir(), "metaagentic-clipboard")
+    os.makedirs(folder, exist_ok=True)
+    fd, path = tempfile.mkstemp(prefix=time.strftime("clipboard-%Y%m%d-%H%M%S-"),
+                                suffix=".png", dir=folder)
+    os.close(fd)
+    env = {**os.environ, _CLIPBOARD_FILE_ENV: path}
+    if sys.platform == "darwin":
+        commands = [["osascript",
+                     "-e", f'set f to open for access (POSIX file (system attribute '
+                           f'"{_CLIPBOARD_FILE_ENV}")) with write permission',
+                     "-e", "try", "-e", "write (the clipboard as «class PNGf») to f",
+                     "-e", "on error", "-e", "close access f", "-e", 'error "no image"',
+                     "-e", "end try", "-e", "close access f"]]
+    elif sys.platform == "win32":
+        commands = [["powershell", "-NoProfile", "-STA", "-Command",
+                     "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
+                     "$i = [System.Windows.Forms.Clipboard]::GetImage(); "
+                     "if ($i -eq $null) { exit 1 }; "
+                     f"$i.Save($env:{_CLIPBOARD_FILE_ENV}, "
+                     "[System.Drawing.Imaging.ImageFormat]::Png)"]]
+    else:
+        wayland = [["wl-paste", "--no-newline", "--type", "image/png"]]
+        x11 = [["xclip", "-selection", "clipboard", "-t", "image/png", "-o"]]
+        commands = wayland + x11 if os.environ.get("WAYLAND_DISPLAY") else x11 + wayland
+    for command in commands:
+        to_stdout = sys.platform not in ("darwin", "win32")
+        try:
+            proc = run(command, capture_output=True, env=env, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if proc.returncode != 0:
+            continue
+        if to_stdout:
+            if not proc.stdout:
+                continue
+            with open(path, "wb") as f:
+                f.write(proc.stdout)
+        if os.path.getsize(path) > 0:
+            return path
+    os.unlink(path)
+    return None
+
+
+def _full_path(path: str) -> str:
+    return os.path.abspath(os.path.expanduser(path))
+
+
+def dropped_paths(line: str, absolute: bool = True) -> list[str]:
+    """The files named by `line` as a terminal pastes dropped files: paths separated by
+    spaces, quoted ('...' or "...") or with backslash-escaped spaces (not on Windows, where
+    backslash separates folders), or `file://` URIs. Empty unless every one is an existing
+    file (and, with `absolute`, written as an absolute path: plain text is never taken for
+    a file of the current directory)."""
+    line = line.strip()
+    if not line:
+        return []
+    if sys.platform == "win32":
+        tokens = [t.strip('"') for t in re.findall(r'"[^"]+"|\S+', line)]
+    else:
+        try:
+            tokens = shlex.split(line)
+        except ValueError:
+            return []
+    paths = []
+    for token in tokens:
+        if token.startswith("file://"):
+            token = url2pathname(urlparse(token).path)
+        token = os.path.expanduser(token)
+        if absolute and not os.path.isabs(token):
+            return []
+        paths.append(os.path.abspath(token))
+    return paths if all(os.path.isfile(p) for p in paths) else []
 
 
 def _read_lines(ask: Callable[[str], str]) -> list[str]:

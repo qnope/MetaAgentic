@@ -3,6 +3,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -65,6 +66,73 @@ class AskUserScriptTest(unittest.TestCase):
         step = ScriptStep("s", "print(json.dumps(ask_user('Image?').to_dict()))", ask=ask)
         self.assertEqual(step.run({}), {"output": "", "files": [str(self.image)]})
         self.assertTrue(asked[1].startswith("cannot read"))
+
+    def test_files_dragged_and_dropped(self):
+        spaced = self.tmp / "ma maquette.png"
+        spaced.write_bytes(b"x")
+        escaped = str(spaced).replace(" ", "\\ ")
+        cases = {
+            f"{escaped} ": [str(spaced)],                        # macOS Terminal, iTerm
+            f"'{spaced}' '{self.notes}' ": [str(spaced), str(self.notes)],  # GNOME
+            self.image.as_uri(): [str(self.image)],             # file:// URI
+            f"@'{spaced}'": [str(spaced)],                      # @ then dropped
+        }
+        if sys.platform == "win32":
+            cases = {f'"{spaced}" {self.image}': [str(spaced), str(self.image)]}
+        for line, files in cases.items():
+            with self.subTest(line=line):
+                ask, _ = replies('"""', "Regarde :", line, '"""')
+                self.assertEqual(au.read_answer(ask, "?"), ("Regarde :", files))
+        # Plain text is never taken for a file: relative paths, missing files.
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.tmp)
+        for line in ("notes.md", f"{self.image} et la suite", str(self.tmp / "nope.png")):
+            with self.subTest(line=line):
+                self.assertEqual(au.read_answer(replies(line)[0], "?"), (line, []))
+
+    def test_pasted_image(self):
+        ask, asked = replies('"""', "Le bug :", "@clipboard", '"""', "@clipboard")
+        pasted = iter([None, str(self.image)])
+        step = ScriptStep("s", "print(json.dumps(ask_user('Capture ?').to_dict()))", ask=ask)
+        step.asker = Asker(ask, paste=lambda: next(pasted))
+        self.assertEqual(step.run({}), {"output": "", "files": [str(self.image)]})
+        self.assertTrue(asked[4].startswith("no image in the clipboard"))  # asked again
+
+    def test_clipboard_image_per_platform(self):
+        def fake_run(command, env, **kw):
+            calls.append(command[0])
+            if command[0] in ("osascript", "powershell"):  # they write the file themselves
+                Path(env["METAAGENTIC_CLIPBOARD_FILE"]).write_bytes(b"\x89PNG")
+                return subprocess.CompletedProcess(command, 0, b"", b"")
+            if command[0] == "xclip":
+                raise FileNotFoundError(command[0])
+            return subprocess.CompletedProcess(command, 0, b"\x89PNG-wl", b"")
+        for platform, tool, data in (("darwin", "osascript", b"\x89PNG"),
+                                     ("win32", "powershell", b"\x89PNG"),
+                                     ("linux", "wl-paste", b"\x89PNG-wl")):
+            calls = []
+            with self.subTest(platform=platform), \
+                    mock.patch.object(au.sys, "platform", platform), \
+                    mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": ""}):
+                path = au.clipboard_image(fake_run)
+                self.addCleanup(os.unlink, path)
+                self.assertTrue(path.endswith(".png"))
+                self.assertEqual(Path(path).read_bytes(), data)
+                self.assertEqual(calls[-1], tool)
+        empty = lambda command, **kw: subprocess.CompletedProcess(command, 1, b"", b"")
+        folder = Path(tempfile.gettempdir()) / "metaagentic-clipboard"
+        before = set(folder.iterdir())
+        with mock.patch.object(au.sys, "platform", "darwin"):
+            self.assertIsNone(au.clipboard_image(empty))
+        self.assertEqual(set(folder.iterdir()), before)  # no file left behind
+
+    def test_windows_dropped_paths(self):
+        with mock.patch.object(au.sys, "platform", "win32"), \
+                mock.patch.object(au.os.path, "isfile", return_value=True), \
+                mock.patch.object(au.os.path, "isabs", return_value=True), \
+                mock.patch.object(au.os.path, "abspath", side_effect=lambda p: p):
+            self.assertEqual(au.dropped_paths('"C:\\Mes images\\a.png" C:\\b.png'),
+                             ["C:\\Mes images\\a.png", "C:\\b.png"])
 
     def test_files_shown_and_opened(self):
         opened = []

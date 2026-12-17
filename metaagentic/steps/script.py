@@ -60,7 +60,9 @@ Asking the user (there is no human step: a script does it): `a = ask_user(questi
 files=[paths shown with it], open_files=False)` asks on the terminal and returns an `Answer`:
 `a.text`, `a.files` (pathlib.Path list: files the user attached, e.g. images), `a.images`,
 `str(a)` (the text), `a.to_dict()` ({"output": text, "files": [str]}). The user answers one
-line, or several between two lines \"\"\", and attaches a file with a line @path. Typical
+line, or several between two lines \"\"\", and attaches files with a line @path or by
+dragging and dropping them into the terminal; a line @clipboard attaches the copied
+image (screenshot). Typical
 step: a = ask_user(context["write_spec"]["output"] + "\\n\\nApprove? ok or remarks");
 print(json.dumps({**a.to_dict(), "transition": "approved" if a.text == "ok" else "changes"}))
 Other languages: "$METAAGENTIC_PYTHON" -m metaagentic.ask_user "question" [--file F] [--open]
