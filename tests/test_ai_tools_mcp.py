@@ -68,6 +68,42 @@ class WorkflowToolsTest(unittest.TestCase):
         t.move_step("ask", path=["b"], dest=[])
         self.assertIn("ask", self.ids())
 
+    def test_sub_workflow_file_must_exist(self):
+        t, before = self.tools, self.file.read_text(encoding="utf-8")
+        (self.file.parent / "sub").mkdir()
+        (self.file.parent / "sub" / "real.json").write_text(json.dumps(BASE), encoding="utf-8")
+        (self.file.parent / "broken.json").write_text("{", encoding="utf-8")
+        with self.assertRaisesRegex(WorkflowError, r"'workflow.json' does not exist.*sub/real.json"):
+            t.add_step({"kind": "workflow", "id": "s", "path": "workflow.json"}, {"next": "end"})
+        with self.assertRaisesRegex(WorkflowError, "not a valid workflow"):
+            t.add_step({"kind": "workflow", "id": "s", "path": "broken.json"}, {"next": "end"})
+        with self.assertRaisesRegex(WorkflowError, "reference cycle"):
+            t.add_step({"kind": "workflow", "id": "s", "path": "w.json"}, {"next": "end"})
+        inline_missing = {"kind": "parallel_for_each", "id": "e", "items": "input.l",
+                          "path": "nope.json"}
+        with self.assertRaisesRegex(WorkflowError, "does not exist"):
+            t.add_step(inline_missing, {"next": "end"})
+        t.add_step({"kind": "box", "id": "b", "workflow": BOX}, {"next": "end"})
+        with self.assertRaisesRegex(WorkflowError, "does not exist"):  # inside a box too
+            t.add_step({"kind": "workflow", "id": "s", "path": "x.json"}, {"next": "be"}, path=["b"])
+        self.assertNotIn("s", self.ids(json.loads(t.get_workflow(path=["b"]))))
+        # An existing file, relative to the edited workflow's directory, is accepted.
+        t.add_step({"kind": "workflow", "id": "s", "path": "sub/real.json"}, {"next": "end"})
+        with self.assertRaisesRegex(WorkflowError, "does not exist"):
+            t.update_step("s", {"path": "sub/other.json"})
+        self.assertEqual(Workflow.load(self.file).steps["s"].path, "sub/real.json")
+        self.assertNotEqual(self.file.read_text(encoding="utf-8"), before)
+
+    def test_missing_paths_already_there_are_tolerated(self):
+        data = json.loads(self.file.read_text(encoding="utf-8"))
+        data["steps"].insert(1, {"kind": "workflow", "id": "s", "path": "sub.json",
+                                 "transitions": ["next"]})
+        data["transitions"] = {"start": {"next": "s"}, "s": {"next": "end"}}
+        self.file.write_text(json.dumps(data), encoding="utf-8")
+        self.tools.add_step({"kind": "human", "id": "ask", "prompt": "?"}, {"next": "end"})
+        self.tools.rename_step("s", "sub")
+        self.assertIn("ask", self.ids())
+
     def test_bound_to_its_file(self):
         with self.assertRaisesRegex(ValueError, "only edits"):
             self.tools.get_workflow(workflow=str(self.file.with_name("other.json")))

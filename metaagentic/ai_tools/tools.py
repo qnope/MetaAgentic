@@ -3,7 +3,7 @@
 Each method loads the workflow file, applies one edit (to the box selected by `path`, a chain
 of box ids, top level when empty), saves the file only if the result is valid, and returns a
 confirmation message. An invalid edit raises `WorkflowError`/`StepError` and leaves the file
-untouched. Keep in sync with the CLI scripts of this directory.
+untouched; so does an edit naming a sub-workflow file that does not exist (`sub_workflows.py`). Keep in sync with the CLI scripts of this directory.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from typing import Callable
 from ..steps import available_steps, create_step
 from ..steps.script import SCRIPT_HELP
 from ..workflow import Workflow, descend, move_step
+from .sub_workflows import check_new_paths, sub_workflow_paths
 
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
@@ -51,7 +52,9 @@ class WorkflowTools:
               edit: Callable[[Workflow], str], nested: bool = True) -> str:
         file = self._file(workflow)
         wf = Workflow.load(file)
+        before = sub_workflow_paths(wf)
         message = edit(descend(wf, path or []) if nested else wf)
+        check_new_paths(before, wf, Path(file))
         wf.save(file)
         return message
 
@@ -76,7 +79,10 @@ class WorkflowTools:
     def add_step(self, step: dict, transitions: dict[str, str] | None = None,
                  path: list[str] | None = None, workflow: str | None = None) -> str:
         """Add a step. `step` is its JSON object, e.g. {"kind": "script", "id": "lint",
-        "script": "..."}; `transitions` wires its outgoing labels: {label: target step id}."""
+        "script": "..."}; `transitions` wires its outgoing labels: {label: target step id}.
+        A "workflow" step (or a parallel_for_each with `path`) must name an existing workflow
+        file, relative to the edited workflow's directory: otherwise the error lists the
+        workflow files found there; use one or ask the user, never invent a name."""
         def edit(wf):
             new = create_step(step)
             wf.add_step(new, transitions or {})

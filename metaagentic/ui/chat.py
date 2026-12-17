@@ -39,7 +39,9 @@ without it, it cannot write any file).
 "human" steps: prompt, optional questions (an expression like a condition, e.g.
 "ask.questions", giving a list asked one at a time; output adds "answers":
 [{{"question", "answer"}}]); output {{"prompt": shown text, "output": answer}}. "workflow": path (JSON file of another workflow;
-a relative path is relative to this workflow's file, e.g. "sub.json" next to it, `~` is expanded). "box": workflow
+a relative path is relative to this workflow's file, e.g. "sub.json" next to it, `~` is expanded;
+the file must exist: the tools refuse an unknown file and list the workflow files there, so pick
+one of them or ask the user which workflow to run, never invent a file name). "box": workflow
 (a complete inline workflow object, with its own initial and final steps).
 "parallel_for_each": items (an expression like a condition giving a list, e.g. "plan.tasks"),
 the sub-workflow either inline (workflow, like a box; edit its steps with `path`: [step id])

@@ -29,6 +29,9 @@ file only if the workflow stays valid; otherwise it returns the error and nothin
 `path` selects a box (chain of box ids, e.g. ["review_box"]; the inline sub-workflow of a
 parallel_for_each step counts as a box); omit it for the top level.
 Call get_workflow to see the current state.
+A "workflow" step (or a parallel_for_each with `path`) must name an existing workflow file
+(relative to the edited workflow's directory): an unknown file is refused with the workflow
+files found there. Use one of them or ask the user; never invent a file name.
 
 Script steps: """ + SCRIPT_HELP
 
