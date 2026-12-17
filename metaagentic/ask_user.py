@@ -52,10 +52,11 @@ MULTILINE = '"""'
 FILE_PREFIX = "@"
 #: Answer line attaching the image of the system clipboard (a screenshot, ...).
 CLIPBOARD = FILE_PREFIX + "clipboard"
-#: Environment variable choosing where questions are asked: "terminal" (default) or
-#: "browser" (a page where images can be pasted and files dropped, `ask_browser.py`).
+#: Environment variable choosing where questions are asked: "browser" (default: a page where
+#: images can be pasted and files dropped, `ask_browser.py`) or "terminal" (e.g. over SSH).
 ASK_MODE_ENV = "METAAGENTIC_ASK_MODE"
-ASK_MODES = ("terminal", "browser")
+ASK_MODES = ("browser", "terminal")
+DEFAULT_ASK_MODE = "browser"
 #: Answer line (in the terminal) moving the question to a browser page.
 BROWSER = FILE_PREFIX + "browser"
 #: Environment variable naming the file the clipboard image is written to (macOS, Windows).
@@ -143,7 +144,7 @@ class Asker:
         self._ask, self._open, self._paste = ask, opener, paste
         #: Asks in a browser page (`ask_browser.ask_in_browser` by default).
         self._browser = browser
-        #: "terminal" or "browser"; None: `ASK_MODE_ENV`, else "terminal".
+        #: "terminal" or "browser"; None: `ASK_MODE_ENV`, else `DEFAULT_ASK_MODE`.
         self.mode = mode
         self._hinted = False
 
@@ -155,7 +156,7 @@ class Asker:
                               announce=lambda line: print(line, file=sys.stderr, flush=True))
 
     def ask(self, question: str, files: list[str] = (), open_files: bool = False) -> Answer:
-        mode = self.mode or os.environ.get(ASK_MODE_ENV) or "terminal"
+        mode = self.mode or os.environ.get(ASK_MODE_ENV) or DEFAULT_ASK_MODE
         if mode not in ASK_MODES:
             raise ValueError(f"unknown ask mode {mode!r} (expected one of {', '.join(ASK_MODES)})")
         with TERMINAL:

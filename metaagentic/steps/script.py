@@ -57,7 +57,8 @@ AgenticProject library (`agentic_project`, and its names directly: `create_or_ge
 output) and `history` ({step id: [outputs]}). A script prints its output: a JSON object (which
 may set "transition") or plain text (becomes {"output": text}).
 Asking the user (there is no human step: a script does it): `a = ask_user(question,
-files=[paths shown with it], open_files=False)` asks on the terminal and returns an `Answer`:
+files=[paths shown with it], open_files=False)` asks the user (a browser page by default)
+and returns an `Answer`:
 `a.text`, `a.files` (pathlib.Path list: files the user attached, e.g. images), `a.images`,
 `str(a)` (the text), `a.to_dict()` ({"output": text, "files": [str]}). The user answers one
 line, or several between two lines \"\"\", and attaches files with a line @path or by

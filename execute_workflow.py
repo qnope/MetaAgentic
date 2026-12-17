@@ -1,6 +1,6 @@
 """Run a workflow JSON file:
 python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]
-                            [--log-dir DIR | --no-log] [--ask terminal|browser].
+                            [--log-dir DIR | --no-log] [--ask browser|terminal].
 
 Besides stderr, each run is logged to files (`metaagentic/run_log.py`): a folder per run in
 `.metaagentic/logs` of the directory it is launched from (or `--log-dir`), holding `run.log` and one
@@ -79,10 +79,10 @@ def main(argv=None) -> int:
                              "their current directory (default: the current directory); "
                              "relative sub-workflow paths stay relative to the workflow file")
     parser.add_argument("--ask", choices=ASK_MODES,
-                        help="where scripts ask the user (ask_user): in the terminal, or in a "
-                             "browser page where images can be pasted and files dropped "
-                             f"(default: ${ASK_MODE_ENV}, else terminal; in the terminal, "
-                             "the answer @browser opens the page)")
+                        help="where scripts ask the user (ask_user): in a browser page where "
+                             "images can be pasted and files dropped, or in the terminal "
+                             f"(e.g. over SSH) (default: ${ASK_MODE_ENV}, else browser; in "
+                             "the terminal, the answer @browser opens the page)")
     logs = parser.add_mutually_exclusive_group()
     logs.add_argument("--log-dir", metavar="DIR",
                       help="folder receiving a folder of log files per run (default: "
