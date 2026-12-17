@@ -161,3 +161,13 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .legend i { width: 12px; height: 12px; border-radius: 3px; border: 2px solid; display: inline-block; margin-left: 6px; }
 .legend i.st-running { border-color: #5fd18a; } .legend i.st-done { border-color: #5b6574; } .legend i.st-failed { border-color: var(--err); }
 .legend i.st-idle { border-color: #5b6574; opacity: .4; }
+.dataview { margin-top: 4px; }
+.datatools { display: flex; align-items: center; gap: 4px; }
+button.small { padding: 1px 7px; font-size: 11px; color: var(--dim); }
+button.small.on { color: var(--text); border-color: var(--accent); }
+pre.json .j-key { color: #9cc0ff; } pre.json .j-str { color: #a8d8a0; } pre.json .j-num { color: #e0a050; } pre.json .j-lit { color: #d29ce0; }
+.ev.output .out { cursor: pointer; } .ev.output .out:hover { text-decoration: underline; }
+.overlay { position: fixed; inset: 0; background: #000a; display: flex; align-items: center; justify-content: center; z-index: 50; }
+.jsondialog { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; width: min(1000px, 92vw); max-height: 88vh; display: flex; flex-direction: column; padding: 12px; gap: 8px; }
+.jsondialog .row0 { display: flex; align-items: center; gap: 6px; } .jsondialog h3 { margin: 0; word-break: break-all; }
+.jsondialog pre { flex: 1; min-height: 0; margin: 0; padding: 10px; overflow: auto; background: var(--bg); border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }

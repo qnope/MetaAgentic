@@ -270,12 +270,85 @@ const asText = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.
 const clock = (t) => new Date(t * 1000).toLocaleTimeString();
 const short = (v, n = 90) => { const t = asText(v) ?? ""; const one = t.replace(/\s+/g, " "); return one.length > n ? one.slice(0, n - 1) + "…" : one; };
 
-function EventLine({ e }) {
+function EventLine({ e, onOpen }) {
+  const openOutput = () => onOpen({ title: `${e.step} · ${clock(e.t)}`, value: e.target });
   const body = e.event === "enter" ? html`<b>${e.step}</b>`
-    : e.event === "output" ? html`<b>${e.step}</b> → <span class="out">${short(e.target)}</span>`
+    : e.event === "output" ? html`<b>${e.step}</b> → <span class="out" onClick=${openOutput} title="voir le JSON complet">${short(e.target)}</span>`
     : e.event === "transition" ? html`<b>${e.step}</b> <span class="lbl">--${e.label}--></span> ${e.target}`
     : html`<b>${e.step}</b> <span class="out">${short(e.target)}</span>`;
   return html`<div class=${"ev " + e.event}><span class="t">${clock(e.t)}</span><span class="k">${{ enter: "▶", output: "✓", transition: "↦", debug: "debug" }[e.event] || e.event}</span> ${body}</div>`;
+}
+
+// Full JSON of a step's data, indented, with keys, strings, numbers and literals colored.
+const JSON_TOKEN = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+const fullJson = (value) => JSON.stringify(value, null, 2) ?? "null";
+
+function tokenClass(match) {
+  if (match[1]) return match[2] ? "key" : "str";
+  if (match[3]) return "lit";
+  return "num";
+}
+
+function highlightJson(text) {
+  const pieces = [];
+  let position = 0;
+  for (const match of text.matchAll(JSON_TOKEN)) {
+    pieces.push(text.slice(position, match.index));
+    pieces.push(html`<span class=${"j-" + tokenClass(match)}>${match[0]}</span>`);
+    position = match.index + match[0].length;
+  }
+  pieces.push(text.slice(position));
+  return pieces;
+}
+
+function JsonBlock({ value }) {
+  return html`<pre class="json">${highlightJson(fullJson(value))}</pre>`;
+}
+
+function CopyButton({ text }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1500);
+  };
+  return html`<button class="small" onClick=${copy} title="copier le JSON">${copied ? "copié ✓" : "copier"}</button>`;
+}
+
+// Data of a step: as text by default (a plain-text result shows as that text), or its full JSON;
+// "agrandir" opens the full JSON in a dialog.
+function DataView({ value, title, onOpen }) {
+  const [asJson, setAsJson] = useState(false);
+  const text = asText(value);
+  const json = fullJson(value);
+  const textDiffersFromJson = text !== json;
+  return html`<div class="dataview">
+    <div class="datatools">
+      ${textDiffersFromJson && html`<button class=${"small" + (asJson ? "" : " on")} onClick=${() => setAsJson(false)}>texte</button>
+        <button class=${"small" + (asJson ? " on" : "")} onClick=${() => setAsJson(true)}>JSON</button>`}
+      <span class="grow"></span>
+      <${CopyButton} text=${json} />
+      <button class="small" onClick=${() => onOpen({ title, value })} title="voir le JSON complet">agrandir ⤢</button>
+    </div>
+    ${asJson || !textDiffersFromJson ? html`<${JsonBlock} value=${value} />` : html`<pre>${text}</pre>`}
+  </div>`;
+}
+
+// Dialog showing the full JSON of one piece of data; Escape or a click outside closes it.
+function JsonDialog({ title, value, onClose }) {
+  useEffect(() => {
+    const closeOnEscape = (event) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+  const stopClick = (event) => event.stopPropagation();
+  return html`<div class="overlay" onClick=${onClose}>
+    <div class="jsondialog" onClick=${stopClick}>
+      <div class="row0"><h3>${title}</h3><span class="grow"></span>
+        <${CopyButton} text=${fullJson(value)} /><button onClick=${onClose} title="fermer (Échap)">×</button></div>
+      <${JsonBlock} value=${value} />
+    </div>
+  </div>`;
 }
 
 // Window following one run (opened from the run list): the workflow as it was when the run
@@ -288,6 +361,9 @@ function RunView({ id }) {
   const [positions, setPositions] = useState({});
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
+  // Data shown in the full JSON dialog: { title, value }, or null when it is closed.
+  const [opened, setOpened] = useState(null);
+  const closeDialog = useCallback(() => setOpened(null), []);
   const offset = useRef(0);
   const journal = useRef();
   useEffect(() => {
@@ -337,19 +413,21 @@ function RunView({ id }) {
           <div class=${"status " + st.status}>${liveTitle(st)}</div>
           ${st.outputs.length ? html`<label>Sorties (la plus récente d'abord)</label>
             ${st.outputs.slice(-20).reverse().map((o, i) => html`<details key=${o.t + o.step} open=${i === 0} class="output">
-              <summary>${clock(o.t)}${o.step !== selected ? ` · ${o.step}` : ""}</summary><pre>${asText(o.target)}</pre></details>`)}`
+              <summary>${clock(o.t)}${o.step !== selected ? ` · ${o.step}` : ""}</summary>
+              <${DataView} value=${o.target} title=${`${o.step} · ${clock(o.t)}`} onOpen=${setOpened} /></details>`)}`
           : html`<div class="dim">Pas encore de sortie.</div>`}
         </div>` : html`<div class="settings stepinfo">
           <div class="dim">Clique sur une étape pour voir ses sorties.</div>
-          <details><summary>Entrée</summary><pre>${asText(data.input)}</pre></details>
-          ${run.status === "done" && html`<details open><summary>Résultat</summary><pre>${asText(run.result)}</pre></details>`}
+          <details><summary>Entrée</summary><${DataView} value=${data.input} title="Entrée" onOpen=${setOpened} /></details>
+          ${run.status === "done" && html`<details open><summary>Résultat</summary><${DataView} value=${run.result} title="Résultat" onOpen=${setOpened} /></details>`}
           ${run.error && html`<div class="err">${run.error}</div>`}
         </div>`}
         <h2 class="chathead">Journal${selected ? ` · ${selected}` : ""}
           <label class="follow"><input type="checkbox" checked=${follow} onChange=${(e) => setFollow(e.target.checked)} /> suivre</label></h2>
-        <div class="journal" ref=${journal}>${shown.slice(-500).map((e, i) => html`<${EventLine} key=${i} e=${e} />`)}</div>
+        <div class="journal" ref=${journal}>${shown.slice(-500).map((e, i) => html`<${EventLine} key=${i} e=${e} onOpen=${setOpened} />`)}</div>
       </div>
     </div>
+    ${opened && html`<${JsonDialog} title=${opened.title} value=${opened.value} onClose=${closeDialog} />`}
   </div>`;
 }
 
