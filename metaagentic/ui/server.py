@@ -155,8 +155,8 @@ class App:
     def run_state(self, run_id: str, since: int = 0) -> dict:
         """A run followed live (`runs.py`): its `run` info and its `events` after byte offset
         `since`, with `next`, the offset to ask from next. From offset 0 it also gives the
-        workflow as it was when the run started (`workflow`, `references`) and the node
-        positions of the designer's file of the same name, if it is this workflow."""
+        workflow as it was when the run started (`workflow`) and its `input`; the live view
+        arranges the graph itself."""
         info = runs.load(run_id)
         if info is None:
             raise ApiError(f"unknown run {run_id!r}", 404)
@@ -166,11 +166,7 @@ class App:
             state["run"]["result"] = info.get("result")
         if not since:
             definition = info.get("definition") or {"steps": [], "transitions": {}}
-            state.update(workflow=definition, input=info.get("input"), positions={})
-            name = Path(info.get("workflow", "")).stem
-            if NAME_RE.match(name) and Path(info["workflow"]).resolve() == \
-                    self.store._path(name).resolve():
-                state["positions"] = self.store.side(name)["positions"]
+            state.update(workflow=definition, input=info.get("input"))
         return state
 
     def handle(self, method: str, path: str, body: dict) -> tuple[int, object]:

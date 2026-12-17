@@ -163,8 +163,6 @@ class RunsTest(unittest.TestCase):
     def test_ui_api(self):
         root = Path(self.d) / "workflows"
         root.mkdir()
-        (root / ".ui").mkdir()
-        (root / ".ui" / "demo.json").write_text(json.dumps({"positions": {"s": {"x": 5, "y": 6}}}))
         path = root / "demo.json"
         path.write_text(json.dumps(DOC))
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
@@ -176,7 +174,6 @@ class RunsTest(unittest.TestCase):
         status, state = app.handle("GET", f"/api/runs/{run['id']}", {})
         self.assertEqual(status, 200)
         self.assertEqual(state["workflow"]["name"], "demo")
-        self.assertEqual(state["positions"], {"s": {"x": 5, "y": 6}})
         self.assertEqual(state["run"]["result"], {"n": 3})
         self.assertTrue(state["events"])
         status, later = app.handle("GET", f"/api/runs/{run['id']}?since={state['next']}", {})
