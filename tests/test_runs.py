@@ -110,6 +110,56 @@ class RunsTest(unittest.TestCase):
         self.assertEqual([e["step"] for e in runs.read_events(live.info, offset)[0]], ["b"])
         live.finish(runs.DONE)
 
+    def test_sub_workflow_files_are_put_inline(self):
+        sub = os.path.join(self.d, "sub")
+        os.makedirs(sub)
+        with open(os.path.join(sub, "inner.json"), "w") as f:
+            json.dump(DOC, f)
+        # outer.json (in sub/) runs inner.json, relative to its own folder.
+        outer = {"steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
+                           {"kind": "workflow", "id": "w", "path": "inner.json",
+                            "transitions": ["go"]},
+                           {"kind": "final", "id": "f"}],
+                 "transitions": {"i": {"go": "w"}, "w": {"go": "f"}}}
+        with open(os.path.join(sub, "outer.json"), "w") as f:
+            json.dump(outer, f)
+        loop = json.loads(json.dumps(outer))
+        loop["steps"][1]["path"] = "loop.json"
+        with open(os.path.join(sub, "loop.json"), "w") as f:
+            json.dump(loop, f)
+        doc = {"steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
+                         {"kind": "parallel_for_each", "id": "each", "items": "input.xs",
+                          "path": "sub/outer.json", "transitions": ["go"]},
+                         {"kind": "box", "id": "b", "transitions": ["go"], "workflow": {
+                             "steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
+                                       {"kind": "workflow", "id": "l", "path": "sub/loop.json",
+                                        "transitions": ["go"]},
+                                       {"kind": "final", "id": "f"}],
+                             "transitions": {"i": {"go": "l"}, "l": {"go": "f"}}}},
+                         {"kind": "workflow", "id": "gone", "path": "nope.json",
+                          "transitions": ["go"]},
+                         {"kind": "final", "id": "f"}],
+               "transitions": {"i": {"go": "each"}, "each": {"go": "b"}, "b": {"go": "gone"},
+                               "gone": {"go": "f"}}}
+        out = runs.expand(doc, os.path.join(self.d, "main.json"))
+        each = out["steps"][1]
+        self.assertEqual(each["file"], os.path.join(self.d, "sub", "outer.json"))
+        w = each["workflow"]["steps"][1]
+        self.assertEqual(w["file"], os.path.join(sub, "inner.json"))
+        self.assertEqual([s["id"] for s in w["workflow"]["steps"]], ["start", "s", "end"])
+        # A cycle stops at the file seen twice.
+        l = out["steps"][2]["workflow"]["steps"][1]
+        self.assertEqual(l["workflow"]["steps"][1]["file_error"], "reference cycle")
+        self.assertIn("file_error", out["steps"][3])
+        self.assertNotIn("workflow", out["steps"][3])
+        self.assertNotIn("file", doc["steps"][1])  # the definition itself is untouched
+        # execute_workflow stores the expanded definition.
+        path = os.path.join(sub, "outer.json")
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(main([path, "--log-dir", os.path.join(self.d, "logs")]), 0)
+        info = runs.load(runs.list_runs()[0]["id"])
+        self.assertEqual(info["definition"]["steps"][1]["workflow"]["steps"][1]["id"], "s")
+
     def test_ui_api(self):
         root = Path(self.d) / "workflows"
         root.mkdir()

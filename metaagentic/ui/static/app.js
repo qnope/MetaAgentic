@@ -560,8 +560,9 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
             <text x=${w / 2 + 28} y=${h - 12}>${s.id}</text>`
           : s.kind === "final" ? html`<circle class="marker-out" cx=${w / 2} cy="20" r="19" /><circle class="marker" cx=${w / 2} cy="20" r="11" />
             <text x=${w / 2 + 30} y="26">${s.id}</text>`
-          : isBox ? html`<text class="k" x="12" y="22">${s.kind === "box" ? "box" : "∥ for each"} · ${s.id}</text>
-            ${s.kind === "parallel_for_each" && html`<text class="each" x=${w - 12} y="22" text-anchor="end"><title>${s.items}</title>${s.items.length > 22 ? s.items.slice(0, 21) + "…" : s.items}</text>`}`
+          : isBox ? html`<text class="k" x="12" y="22">${{ box: "box", workflow: "workflow" }[s.kind] || "∥ for each"} · ${s.id}</text>
+            ${s.kind === "parallel_for_each" ? html`<text class="each" x=${w - 12} y="22" text-anchor="end"><title>${s.items}</title>${s.items.length > 22 ? s.items.slice(0, 21) + "…" : s.items}</text>`
+            : s.kind === "workflow" && html`<text class="each" x=${w - 12} y="22" text-anchor="end"><title>${s.file || s.path}</title>${s.path.length > 22 ? "…" + s.path.slice(-21) : s.path}</text>`}`
           : s.kind === "agentic" ? (({ text, unset } = agentLine(s)) => html`
             <title>${`${s.id}\nclient : ${s.client || "claude"}\nmodèle : ${s.model || "par défaut"}\neffort : ${s.effort || "par défaut"}`}</title>
             <text class="k" x=${w / 2} y="22" text-anchor="middle">agentic · ${s.client || "claude"}</text>

@@ -2,7 +2,7 @@
 
 A run logged to files (`run_log.py`) also writes, in its log folder:
 - `run.json`: what the run is (`id`, `workflow` file, `name`, `definition`: the workflow as it
-  was when the run started, `directory`, `input`, `pid`, `started`) and its `status`: `running`,
+  was when the run started, its sub-workflow files put inline (`expand`), `directory`, `input`, `pid`, `started`) and its `status`: `running`,
   then `done` (with `result`) or `failed` (with `error`), and `ended`;
 - `events.jsonl`: one JSON object per run event (`Workflow.run`'s `on_event`), in order:
   `{"t", "event", "step", "label", "target"}`; `step` is prefixed for sub-workflows
@@ -69,6 +69,39 @@ def _read_json(path: str) -> dict | None:
         return data if isinstance(data, dict) else None
     except (OSError, ValueError):
         return None
+
+
+def expand(definition: dict, source: str | os.PathLike | None, _stack: tuple = ()) -> dict:
+    """A copy of a workflow definition where the sub-workflows loaded from files (`path` of
+    a workflow step or of a parallel_for_each) are put inline, under `workflow`, with the
+    resolved `file`, so that the live view draws their steps like a box's. Relative paths are
+    relative to the directory of `source`, the file holding the definition (as at run time).
+    A file that cannot be loaded, or a reference cycle, is left as is with `file_error`."""
+    from .workflow import Workflow  # circular import
+    out = dict(definition)
+    steps = []
+    for step in definition.get("steps", []):
+        step = dict(step)
+        inner = step.get("workflow")
+        if isinstance(inner, dict):
+            step["workflow"] = expand(inner, source, _stack)
+        elif step.get("path") and step.get("kind") in ("workflow", "parallel_for_each"):
+            path = os.path.expanduser(step["path"])
+            if not os.path.isabs(path):
+                path = os.path.join(os.path.dirname(os.path.abspath(source)) if source
+                                    else os.getcwd(), path)
+            path = os.path.normpath(path)
+            step["file"] = path
+            if path in _stack:
+                step["file_error"] = "reference cycle"
+            else:
+                try:
+                    step["workflow"] = expand(Workflow.load(path).to_dict(), path, _stack + (path,))
+                except Exception as e:  # shown in the live view; the run reports it too
+                    step["file_error"] = str(e)
+        steps.append(step)
+    out["steps"] = steps
+    return out
 
 
 def pid_alive(pid) -> bool:
