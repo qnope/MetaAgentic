@@ -1,199 +1,134 @@
 """Workflow: steps connected by transitions."""
 from __future__ import annotations
 
-import contextvars
+import contextlib
 import json
 import os
 from pathlib import Path
 from typing import Callable, Iterable
 
 from . import events
-from .steps import DEBUG_KEY, OUTPUT_KEY, TRANSITION_KEY, Data, FinalStep, InitialStep, Step, StepError, create_step
+from .steps import DEBUG_KEY, OUTPUT_KEY, Data, FinalStep, Step, create_step
 from .steps import condition
 from .steps.template import HISTORY_REF, INPUT_REF, PREVIOUS_REF, RESERVED
+from .workflow_error import WorkflowError
+from .workflow_paths import base_directory, resolve_path
+from .workflow_transitions import choose_transition
+from .workflow_validation import validate_workflow
 
+__all__ = ["Workflow", "WorkflowError", "descend", "move_step", "resolve_path"]
 
-def _references(step: Step) -> set[str]:
-    """Names referenced by a step: its texts (prompts) and its transition conditions."""
-    refs = set(step.references())
-    for expression in step.conditions.values():
-        refs |= condition.references(expression)
-    return refs
-
-
-class WorkflowError(ValueError):
-    """Raised when a workflow is invalid or fails at run time."""
-
-
-#: Directory of the workflow file being run (None: not run from a file). Nested workflows
-#: defined inline (boxes, inline `parallel_for_each`) keep the directory of their file.
-_BASE_DIR: contextvars.ContextVar[Path | None] = contextvars.ContextVar("_base_dir", default=None)
-
-
-def resolve_path(path: str | os.PathLike) -> Path:
-    """Absolute path of a sub-workflow file named in a workflow (`WorkflowStep`,
-    `parallel_for_each`): `~` is expanded, an absolute path is kept, a relative path is
-    relative to the directory of the workflow file being run (else to the current
-    directory)."""
-    p = Path(os.path.expanduser(os.fspath(path)))
-    if not p.is_absolute():
-        p = (_BASE_DIR.get() or Path.cwd()) / p
-    return p.resolve()
+DEFAULT_MAX_STEPS = 1000
+WORKFLOW_FIELDS = {"name", "max_steps", "steps", "transitions"}
+FIELDS_WITH_THEIR_OWN_OPERATION = {"id", "kind", "transitions"}
 
 
 class Workflow:
-    """Starts at the single `InitialStep`, follows the transitions emitted by each step,
-    ends on a `FinalStep` whose input is the result. Cycles are allowed (loops);
-    `max_steps` bounds them.
+    """Starts at the single `InitialStep`, follows the transition each step emits and ends
+    on a `FinalStep`, whose input is the result. Loops are allowed; `max_steps` bounds them.
 
-    A step only declares the transition labels it can emit; the workflow wires them:
-    `wiring[step_id][label] = target step id`.
+    A step only declares the transition labels it can emit. The workflow says where each
+    one leads: `wiring[step id][label]` is the id of the target step.
     """
 
     def __init__(self, steps: Iterable[Step], wiring: dict[str, dict[str, str]],
-                 name: str = "", max_steps: int = 1000):
+                 name: str = "", max_steps: int = DEFAULT_MAX_STEPS):
         self.name = name
         self.max_steps = max_steps
-        #: Absolute path of the file it was loaded from (`load`), else None: relative
-        #: sub-workflow paths of its steps are relative to that file's directory.
+        # Absolute path of the file the workflow was loaded from (set by `load`), else None.
         self.source: Path | None = None
         self.steps: dict[str, Step] = {}
         for step in steps:
             if step.id in self.steps:
                 raise WorkflowError(f"duplicate step id {step.id!r}")
             self.steps[step.id] = step
-        self.wiring = {sid: dict(labels) for sid, labels in wiring.items()}
+        self.wiring = {step_id: dict(targets_by_label)
+                       for step_id, targets_by_label in wiring.items()}
         self._validate()
 
     def _validate(self) -> None:
-        initials = [s.id for s in self.steps.values() if isinstance(s, InitialStep)]
-        finals = [s.id for s in self.steps.values() if isinstance(s, FinalStep)]
-        if len(initials) != 1:
-            raise WorkflowError(f"expected exactly one initial step, found {len(initials)}")
-        if not finals:
-            raise WorkflowError("no final step")
-        self.initial = initials[0]
-        for step in self.steps.values():
-            if step.id in RESERVED:
-                raise WorkflowError(f"{step.id!r} is reserved (references), not a valid step id")
-            unknown = sorted(_references(step) - RESERVED - set(self.steps))
-            if unknown:
-                raise WorkflowError(f"step {step.id!r} references unknown step {unknown[0]!r}")
-        for sid in self.wiring:
-            if sid not in self.steps:
-                raise WorkflowError(f"transitions given for unknown step {sid!r}")
-        for step in self.steps.values():
-            wired = self.wiring.get(step.id, {})
-            if isinstance(step, FinalStep):
-                if step.transitions or wired:
-                    raise WorkflowError(f"final step {step.id!r} cannot have transitions")
-                continue
-            if not step.transitions:
-                raise WorkflowError(f"step {step.id!r} declares no transition")
-            undeclared = sorted(set(step.conditions) - set(step.transitions))
-            if undeclared:
-                raise WorkflowError(
-                    f"step {step.id!r}: condition for undeclared label {undeclared[0]!r}")
-            if set(wired) != set(step.transitions):
-                raise WorkflowError(
-                    f"step {step.id!r}: wired transitions {sorted(wired)} "
-                    f"do not match its declared ones {sorted(step.transitions)}")
-            for label, target in wired.items():
-                if target not in self.steps:
-                    raise WorkflowError(
-                        f"step {step.id!r}, transition {label!r}: unknown step {target!r}")
-                if target == self.initial:
-                    raise WorkflowError(
-                        f"step {step.id!r}, transition {label!r}: "
-                        f"initial step {target!r} cannot have incoming transitions")
-        reachable, todo = set(), [self.initial]
-        while todo:
-            sid = todo.pop()
-            if sid not in reachable:
-                reachable.add(sid)
-                todo += self.wiring.get(sid, {}).values()
-        if not reachable & set(finals):
-            raise WorkflowError("no final step is reachable from the initial step")
+        self.initial = validate_workflow(self.steps, self.wiring)
+
+    # ---- Editing. Every edit must leave the workflow valid: otherwise the workflow is
+    # ---- left unchanged and an error is raised.
 
     def add_step(self, step: Step, wiring: dict[str, str] | None = None) -> None:
-        """Adds a step with its outgoing transitions `wiring` ({label: target id}, which also
-        become the step's declared labels when it declares none). The workflow must stay
-        valid, otherwise it is left unchanged and an error is raised."""
+        """Adds a step with its outgoing transitions `wiring` ({label: target step id}).
+        When the step declares no label, the labels of `wiring` become its declared ones."""
         if step.id in self.steps:
             raise WorkflowError(f"duplicate step id {step.id!r}")
-        wiring = dict(wiring or {})
-
-        def apply() -> None:
+        targets_by_label = dict(wiring or {})
+        with self._undo_changes_if_invalid():
             if not step.transitions:
-                step.transitions = list(wiring)
+                step.transitions = list(targets_by_label)
             self.steps[step.id] = step
-            if wiring:
-                self.wiring[step.id] = wiring
-        self._mutate(apply)
+            if targets_by_label:
+                self.wiring[step.id] = targets_by_label
 
     def update_step(self, step_id: str, fields: dict) -> None:
-        """Changes kind-specific fields of a step (not `id`, `kind` nor `transitions`, which
-        have their own operations). The workflow must stay valid, otherwise it is left
-        unchanged and an error is raised."""
-        self._replace_step(step_id, self._step(step_id).to_dict(), fields)
+        """Changes fields of a step that are specific to its kind (not `id`, `kind` nor
+        `transitions`, which have their own operations)."""
+        current_fields = self._step(step_id).to_dict()
+        self._replace_step(step_id, current_fields, fields)
 
     def change_step_kind(self, step_id: str, kind: str, fields: dict | None = None) -> None:
-        """Replaces a step by one of another `kind` (with its kind-specific `fields`), keeping
-        its id, declared transitions and wiring. The workflow must stay valid, otherwise it is
-        left unchanged and an error is raised."""
-        base = {"kind": kind, "id": step_id, "transitions": list(self._step(step_id).transitions)}
-        self._replace_step(step_id, base, fields or {})
+        """Replaces a step by one of another `kind` (with the `fields` of that kind),
+        keeping its id, its declared transitions and its wiring."""
+        declared_labels = list(self._step(step_id).transitions)
+        kept_fields = {"kind": kind, "id": step_id, "transitions": declared_labels}
+        self._replace_step(step_id, kept_fields, fields or {})
 
-    def _replace_step(self, step_id: str, base: dict, fields: dict) -> None:
-        forbidden = set(fields) & {"id", "kind", "transitions"}
-        if forbidden:
-            raise WorkflowError(f"cannot update {sorted(forbidden)} of step {step_id!r}")
-        new = create_step({**base, **fields})
-        self._mutate(lambda: self.steps.__setitem__(step_id, new))
+    def _replace_step(self, step_id: str, current_fields: dict, new_fields: dict) -> None:
+        forbidden_fields = set(new_fields) & FIELDS_WITH_THEIR_OWN_OPERATION
+        if forbidden_fields:
+            raise WorkflowError(
+                f"cannot update {sorted(forbidden_fields)} of step {step_id!r}")
+        all_fields = dict(current_fields)
+        all_fields.update(new_fields)
+        new_step = create_step(all_fields)
+        with self._undo_changes_if_invalid():
+            self.steps[step_id] = new_step
 
     def add_transition(self, step_id: str, label: str, target: str) -> None:
-        """Declares the transition `label` on `step_id` and wires it to `target`. The
-        workflow must stay valid, otherwise it is left unchanged and an error is raised."""
+        """Declares the transition `label` on `step_id` and makes it lead to `target`."""
         step = self._step(step_id)
         self._step(target)
         if label in self.wiring.get(step_id, {}):
             raise WorkflowError(f"step {step_id!r} already has a transition {label!r}")
-
-        def apply() -> None:
+        with self._undo_changes_if_invalid():
             if label not in step.transitions:
                 step.transitions.append(label)
             self.wiring.setdefault(step_id, {})[label] = target
-        self._mutate(apply)
 
     def remove_transition(self, step_id: str, label: str) -> None:
-        """Removes the transition `label` of `step_id` (its wiring and its declaration).
-        The workflow must stay valid, otherwise it is left unchanged and an error is raised."""
-        self._wired(step_id, label)
-        self._mutate(lambda: self._drop_transition(step_id, label))
+        """Removes the transition `label` of `step_id`: its target and its declaration."""
+        self._wired_transitions(step_id, label)
+        with self._undo_changes_if_invalid():
+            self._drop_transition(step_id, label)
 
     def retarget_transition(self, step_id: str, label: str, target: str) -> None:
-        """Points the transition `label` of `step_id` to another step. The workflow must
-        stay valid, otherwise it is left unchanged and an error is raised."""
-        wired = self._wired(step_id, label)
+        """Makes the transition `label` of `step_id` lead to another step."""
+        targets_by_label = self._wired_transitions(step_id, label)
         self._step(target)
-        self._mutate(lambda: wired.__setitem__(label, target))
+        with self._undo_changes_if_invalid():
+            targets_by_label[label] = target
 
     def set_condition(self, step_id: str, label: str, expression: str | None) -> None:
-        """Sets the condition of the transition `label` of `step_id` (None or empty: removes
-        it, the label becomes a fallback). The workflow must stay valid, otherwise it is left
-        unchanged and an error is raised."""
+        """Sets the condition of the transition `label` of `step_id`. With None or an empty
+        expression the condition is removed: the label becomes a fallback."""
         step = self._step(step_id)
         if label not in step.transitions:
             raise WorkflowError(f"step {step_id!r} has no transition {label!r}")
-        if expression and expression.strip():
-            condition.parse(expression)
-            self._mutate(lambda: step.conditions.__setitem__(label, expression.strip()))
-        else:
+        if not expression or not expression.strip():
             step.conditions.pop(label, None)
+            return
+        condition.parse(expression)
+        with self._undo_changes_if_invalid():
+            step.conditions[label] = expression.strip()
 
     def rename_step(self, step_id: str, new_id: str) -> None:
-        """Changes the id of a step, updating the transitions leaving it and those targeting
-        it. Raises an error (workflow unchanged) if `new_id` is empty or already used."""
+        """Changes the id of a step, in the transitions leaving it, in those leading to it
+        and in the references of the other steps."""
         step = self._step(step_id)
         if not new_id:
             raise WorkflowError("new step id must be non-empty")
@@ -203,45 +138,57 @@ class Workflow:
             raise WorkflowError(f"duplicate step id {new_id!r}")
         if new_id in RESERVED:
             raise WorkflowError(f"{new_id!r} is reserved (references), not a valid step id")
+
+        def renamed(some_step_id: str) -> str:
+            return new_id if some_step_id == step_id else some_step_id
+
         step.id = new_id
-        for other in self.steps.values():
-            other.rename_reference(step_id, new_id)
-            other.conditions = {label: condition.rename(e, step_id, new_id)
-                                for label, e in other.conditions.items()}
-        self.steps = {(new_id if k == step_id else k): v for k, v in self.steps.items()}
-        self.wiring = {(new_id if k == step_id else k):
-                       {label: (new_id if t == step_id else t) for label, t in m.items()}
-                       for k, m in self.wiring.items()}
-        self.initial = new_id if self.initial == step_id else self.initial
+        for other_step in self.steps.values():
+            other_step.rename_reference(step_id, new_id)
+            other_step.conditions = {
+                label: condition.rename(expression, step_id, new_id)
+                for label, expression in other_step.conditions.items()}
+        self.steps = {renamed(some_step_id): some_step
+                      for some_step_id, some_step in self.steps.items()}
+        new_wiring = {}
+        for source_step_id, targets_by_label in self.wiring.items():
+            new_wiring[renamed(source_step_id)] = {
+                label: renamed(target_step_id)
+                for label, target_step_id in targets_by_label.items()}
+        self.wiring = new_wiring
+        self.initial = renamed(self.initial)
 
     def remove_step(self, step_id: str) -> None:
-        """Removes a step, the transitions leaving it and those targeting it (which are
-        also undeclared from their source step). The workflow must stay valid, otherwise
-        it is left unchanged and an error is raised."""
+        """Removes a step, the transitions leaving it and those leading to it (which are
+        also removed from the labels their source step declares)."""
         self._step(step_id)
-
-        def apply() -> None:
-            for sid, labels in list(self.wiring.items()):
-                for label, target in list(labels.items()):
-                    if target == step_id and sid != step_id:
-                        self._drop_transition(sid, label)
+        with self._undo_changes_if_invalid():
+            for source_step_id, label in self.transitions_leading_to(step_id):
+                self._drop_transition(source_step_id, label)
             self.wiring.pop(step_id, None)
             del self.steps[step_id]
-        self._mutate(apply)
+
+    def transitions_leading_to(self, step_id: str) -> list[tuple[str, str]]:
+        """The (source step id, label) of each transition another step has to `step_id`."""
+        transitions = []
+        for source_step_id, targets_by_label in self.wiring.items():
+            for label, target_step_id in targets_by_label.items():
+                if target_step_id == step_id and source_step_id != step_id:
+                    transitions.append((source_step_id, label))
+        return transitions
 
     def _step(self, step_id: str) -> Step:
-        try:
-            return self.steps[step_id]
-        except KeyError:
-            raise WorkflowError(f"unknown step {step_id!r}") from None
+        if step_id not in self.steps:
+            raise WorkflowError(f"unknown step {step_id!r}")
+        return self.steps[step_id]
 
-    def _wired(self, step_id: str, label: str) -> dict[str, str]:
-        """The wiring of `step_id`, which must hold `label`."""
+    def _wired_transitions(self, step_id: str, label: str) -> dict[str, str]:
+        """The {label: target step id} of `step_id`, which must hold `label`."""
         self._step(step_id)
-        wired = self.wiring.get(step_id, {})
-        if label not in wired:
+        targets_by_label = self.wiring.get(step_id, {})
+        if label not in targets_by_label:
             raise WorkflowError(f"step {step_id!r} has no wired transition {label!r}")
-        return wired
+        return targets_by_label
 
     def _drop_transition(self, step_id: str, label: str) -> None:
         step = self.steps[step_id]
@@ -252,127 +199,125 @@ class Workflow:
             step.transitions.remove(label)
         step.conditions.pop(label, None)
 
-    def _mutate(self, apply: Callable[[], None]) -> None:
-        """Applies `apply` then re-validates; restores the previous state on failure."""
-        steps = dict(self.steps)
-        wiring = {sid: dict(m) for sid, m in self.wiring.items()}
-        declared = {sid: (list(s.transitions), dict(s.conditions))
-                    for sid, s in self.steps.items()}
+    @contextlib.contextmanager
+    def _undo_changes_if_invalid(self):
+        """Validates the workflow after the changes made inside the block. When a change
+        or the validation fails, puts the workflow back as it was and raises the error."""
+        saved_steps = dict(self.steps)
+        saved_wiring = {step_id: dict(targets_by_label)
+                        for step_id, targets_by_label in self.wiring.items()}
+        saved_labels = {step_id: list(step.transitions)
+                        for step_id, step in self.steps.items()}
+        saved_conditions = {step_id: dict(step.conditions)
+                            for step_id, step in self.steps.items()}
         try:
-            apply()
+            yield
             self._validate()
         except Exception:
-            self.steps, self.wiring = steps, wiring
-            for sid, (labels, conditions) in declared.items():
-                steps[sid].transitions[:] = labels
-                steps[sid].conditions = conditions
+            self.steps = saved_steps
+            self.wiring = saved_wiring
+            for step_id, step in saved_steps.items():
+                step.transitions[:] = saved_labels[step_id]
+                step.conditions = saved_conditions[step_id]
             raise
+
+    # ---- Running
 
     def resolve_transition(self, step: Step, output: Data,
                            context: dict | None = None) -> tuple[str, Data]:
-        """Returns (label emitted by `step`, data to pass on without the reserved key).
-        The label is the one the step set, else the first whose condition holds (evaluated
-        in `context`, where the step's id maps to `data`), else its single fallback."""
-        data = dict(output)
-        label = data.pop(TRANSITION_KEY, None)
-        if label is None:
-            scope = {**(context or {}), step.id: data}
-            for candidate in step.transitions:
-                if candidate not in step.conditions:
-                    continue
-                try:
-                    holds = condition.evaluate(step.conditions[candidate], scope)
-                except StepError as e:
-                    raise WorkflowError(f"step {step.id!r}, transition {candidate!r}: {e}") from e
-                if holds:
-                    label = candidate
-                    break
-        if label is None:
-            fallback = [t for t in step.transitions if t not in step.conditions]
-            if len(fallback) != 1:
-                raise WorkflowError(
-                    f"step {step.id!r}: no transition condition holds and there is no single "
-                    f"fallback label" if step.conditions else
-                    f"step {step.id!r} must set {TRANSITION_KEY!r} "
-                    f"(one of {sorted(step.transitions)})")
-            label = fallback[0]
-        if label not in step.transitions:
-            raise WorkflowError(f"step {step.id!r} emitted unknown transition {label!r} "
-                                f"(known: {sorted(step.transitions)})")
-        return label, data
+        """Returns (label emitted by `step`, data to pass on without the reserved key
+        `transition`). See `choose_transition`."""
+        return choose_transition(step, output, context)
 
     def run(self, input: Data | str | None = None,
             on_event: Callable[[str, str, str | None, str | None], None] | None = None) -> Data:
-        """Runs the workflow. While it runs, relative sub-workflow paths are relative to the
-        directory of its file (`source`), if it was loaded from one. `on_event(event, step_id, label, target)` is called with
-        event "enter" before a step runs, "output" with the data it returned as `target`,
-        "debug" when that output holds a `debug` value and "transition" after it emitted a
-        label. Without `on_event`, the run reports to the
-        sink of the run it is nested in, if any (see `events.py`): sub-workflows (boxes,
-        workflow steps, parallel_for_each runs) report with prefixed step ids.
+        """Runs the workflow and returns the data its final step received.
 
-        Each step gets a context for its `{{...}}` references: `input` (this workflow's
-        input), `previous` (the step's own input), by step id the latest data each step
-        passed on and, under `history`, all the data each step passed on (oldest first).
-        Nested workflows (boxes) get their own context. A plain-string input becomes
-        `{"output": text}`, so `{{input}}` renders as that text."""
-        token = _BASE_DIR.set(self.source.parent) if self.source else None
-        try:
-            with events.sink(on_event or events.current()) as sink:
-                return self._run(input, sink)
-        finally:
-            if token is not None:
-                _BASE_DIR.reset(token)
+        A plain-text input becomes `{"output": text}`, so `{{input}}` renders that text.
 
-    def _run(self, input: Data | str | None, on_event) -> Data:
-        data: Data = {OUTPUT_KEY: input} if isinstance(input, str) else dict(input or {})
-        history: dict[str, list[Data]] = {sid: [] for sid in self.steps}
+        `on_event(event, step_id, label, target)` is called while it runs with the event:
+        - "enter" before a step runs;
+        - "output" with the data the step returned as `target`;
+        - "debug" when that data holds a `debug` value (given as `target`);
+        - "transition" once the step emitted `label`, leading to step `target`.
+        Without `on_event`, a nested run reports to the listener of the run it is nested in
+        (see `events.py`).
+
+        Each step gets a context, which its `{{...}}` references read: `input` (the
+        workflow's input), `previous` (the step's own input), under each step id the latest
+        data that step passed on and, under `history`, the list of all the data each step
+        passed on, oldest first. A nested workflow (box) has its own context.
+
+        While it runs, relative sub-workflow paths are relative to the directory of the
+        file the workflow was loaded from, if any."""
+        directory_of_file = self.source.parent if self.source else None
+        with base_directory(directory_of_file):
+            with events.sink(on_event or events.current()) as event_listener:
+                return self._run(input, event_listener)
+
+    def _run(self, input: Data | str | None, event_listener) -> Data:
+        def report(event: str, step_id: str, label: str | None, target) -> None:
+            if event_listener:
+                event_listener(event, step_id, label, target)
+
+        if isinstance(input, str):
+            data: Data = {OUTPUT_KEY: input}
+        else:
+            data = dict(input or {})
+        history: dict[str, list[Data]] = {step_id: [] for step_id in self.steps}
         context: dict = {INPUT_REF: data, HISTORY_REF: history}
-        current = self.initial
+        current_step_id = self.initial
         for _ in range(self.max_steps):
-            step = self.steps[current]
-            if on_event:
-                on_event("enter", step.id, None, None)
+            step = self.steps[current_step_id]
+            report("enter", step.id, None, None)
             context[PREVIOUS_REF] = data
             data = step.run(data, context)
-            if on_event:
-                on_event("output", step.id, None, data)
-            if on_event and isinstance(data, dict) and data.get(DEBUG_KEY):
-                on_event("debug", step.id, None, data[DEBUG_KEY])
+            report("output", step.id, None, data)
+            if isinstance(data, dict) and data.get(DEBUG_KEY):
+                report("debug", step.id, None, data[DEBUG_KEY])
             if isinstance(step, FinalStep):
                 return data
             label, data = self.resolve_transition(step, data, context)
             context[step.id] = data
             history[step.id].append(data)
-            current = self.wiring[step.id][label]
-            if on_event:
-                on_event("transition", step.id, label, current)
+            current_step_id = self.wiring[step.id][label]
+            report("transition", step.id, label, current_step_id)
         raise WorkflowError(f"exceeded max_steps={self.max_steps} (infinite loop?)")
+
+    # ---- Reading and writing JSON
 
     @classmethod
     def from_dict(cls, data: dict) -> "Workflow":
-        """JSON: {"name", "max_steps", "steps": [{"kind", "id", "transitions": [labels], ...}],
+        """Builds a workflow from its JSON object:
+        {"name", "max_steps", "steps": [{"kind", "id", "transitions": [labels], ...}],
         "transitions": {step id: {label: target step id}}}."""
         if not isinstance(data, dict):
             raise WorkflowError("workflow must be a JSON object")
-        extra = set(data) - {"name", "max_steps", "steps", "transitions"}
-        if extra:
-            raise WorkflowError(f"unknown workflow fields {sorted(extra)}")
+        unknown_fields = set(data) - WORKFLOW_FIELDS
+        if unknown_fields:
+            raise WorkflowError(f"unknown workflow fields {sorted(unknown_fields)}")
         if "steps" not in data:
             raise WorkflowError("workflow has no `steps`")
-        steps = [create_step(s) for s in data["steps"]]
+        steps = [create_step(step_data) for step_data in data["steps"]]
         wiring = data.get("transitions", {})
-        if not (isinstance(wiring, dict) and all(
-                isinstance(m, dict) and all(isinstance(t, str) for t in m.values())
-                for m in wiring.values())):
+        if not _is_valid_wiring(wiring):
             raise WorkflowError("`transitions` must map step ids to {label: target step id}")
-        return cls(steps, wiring, data.get("name", ""), data.get("max_steps", 1000))
+        return cls(steps, wiring, data.get("name", ""),
+                   data.get("max_steps", DEFAULT_MAX_STEPS))
 
     def to_dict(self) -> dict:
-        """Inverse of `from_dict`."""
-        return {"name": self.name, "max_steps": self.max_steps,
-                "steps": [s.to_dict() for s in self.steps.values()],
-                "transitions": {sid: dict(m) for sid, m in self.wiring.items()}}
+        """The JSON object of the workflow (the inverse of `from_dict`)."""
+        return {
+            "name": self.name,
+            "max_steps": self.max_steps,
+            "steps": [step.to_dict() for step in self.steps.values()],
+            "transitions": {step_id: dict(targets_by_label)
+                            for step_id, targets_by_label in self.wiring.items()},
+        }
+
+    @classmethod
+    def from_json(cls, text: str) -> "Workflow":
+        return cls.from_dict(json.loads(text))
 
     def to_json(self, indent: int | None = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False)
@@ -382,59 +327,87 @@ class Workflow:
 
     @classmethod
     def load(cls, path: str | os.PathLike) -> "Workflow":
-        """Loads a workflow file; it remembers it (`source`), so the relative sub-workflow
-        paths of its steps are relative to that file's directory."""
+        """Loads a workflow file. The workflow remembers the file (`source`): the relative
+        sub-workflow paths of its steps are relative to that file's directory."""
         try:
             text = Path(path).read_text(encoding="utf-8")
-        except OSError as e:
-            raise WorkflowError(f"cannot read workflow file {str(path)!r}: {e}") from e
+        except OSError as error:
+            raise WorkflowError(
+                f"cannot read workflow file {str(path)!r}: {error}") from error
         try:
             workflow = cls.from_json(text)
-        except json.JSONDecodeError as e:
-            raise WorkflowError(f"{str(path)!r} is not valid JSON: {e}") from e
+        except json.JSONDecodeError as error:
+            raise WorkflowError(f"{str(path)!r} is not valid JSON: {error}") from error
         workflow.source = Path(path).resolve()
         return workflow
 
-    @classmethod
-    def from_json(cls, text: str) -> "Workflow":
-        return cls.from_dict(json.loads(text))
+
+def _is_valid_wiring(wiring) -> bool:
+    """Whether `wiring` has the shape {step id: {label: target step id}}."""
+    if not isinstance(wiring, dict):
+        return False
+    for targets_by_label in wiring.values():
+        if not isinstance(targets_by_label, dict):
+            return False
+        for target_step_id in targets_by_label.values():
+            if not isinstance(target_step_id, str):
+                return False
+    return True
 
 
-def descend(wf: Workflow, path: list) -> Workflow:
-    """The workflow nested in the chain of box steps `path` (empty: `wf` itself). A
-    `parallel_for_each` step with an inline sub-workflow counts as a box."""
-    for step_id in path:
-        inner = getattr(wf.steps.get(step_id), "workflow", None)
-        if not isinstance(inner, Workflow):
-            raise WorkflowError(f"{step_id!r} is not a box step")
-        wf = inner
-    return wf
+def descend(workflow: Workflow, path: list) -> Workflow:
+    """The workflow nested inside the chain of box step ids `path` (empty: `workflow`
+    itself). A `parallel_for_each` step with an inline sub-workflow counts as a box."""
+    for box_step_id in path:
+        box_step = workflow.steps.get(box_step_id)
+        inner_workflow = getattr(box_step, "workflow", None)
+        if not isinstance(inner_workflow, Workflow):
+            raise WorkflowError(f"{box_step_id!r} is not a box step")
+        workflow = inner_workflow
+    return workflow
 
 
-def move_step(wf: Workflow, src_path: list, dest_path: list, step_id: str,
+def move_step(workflow: Workflow, src_path: list, dest_path: list, step_id: str,
               new_id: str | None = None) -> None:
-    """Moves a step to another level (re-parenting). Its transitions are dropped (they
-    pointed into the old level) and its predecessors are rewired to its successor; in the
-    new level it is wired to the final step."""
-    src, dst = descend(wf, src_path), descend(wf, dest_path)
-    step = src._step(step_id)
+    """Moves a step to another level (into or out of a box).
+
+    Its transitions are dropped, since they led to steps of the old level. The steps that
+    led to it now lead to its successor. In the new level it leads to the final step."""
+    source_workflow = descend(workflow, src_path)
+    destination_workflow = descend(workflow, dest_path)
+    step = source_workflow._step(step_id)
     if step.kind in ("initial", "final"):
         raise WorkflowError("initial and final steps cannot be moved to another level")
-    if dest_path[:len(src_path) + 1] == src_path + [step_id]:
+    path_of_the_step_itself = src_path + [step_id]
+    if dest_path[:len(path_of_the_step_itself)] == path_of_the_step_itself:
         raise WorkflowError("a box cannot be moved into itself")
     new_id = new_id or step_id
-    if new_id in dst.steps:
+    if new_id in destination_workflow.steps:
         raise WorkflowError(f"duplicate step id {new_id!r}")
-    # Predecessors are bypassed: they now point to the step's successor.
-    successor = next((t for t in src.wiring.get(step_id, {}).values() if t != step_id), None)
-    if successor is not None:
-        for sid, labels in list(src.wiring.items()):
-            for label, target in list(labels.items()):
-                if target == step_id and sid != step_id:
-                    src.retarget_transition(sid, label, successor)
-    src.remove_step(step_id)
+
+    successor_step_id = _first_other_target(source_workflow, step_id)
+    if successor_step_id is not None:
+        for source_step_id, label in source_workflow.transitions_leading_to(step_id):
+            source_workflow.retarget_transition(source_step_id, label, successor_step_id)
+    source_workflow.remove_step(step_id)
+
     step.id = new_id
     labels = list(step.transitions) or ["next"]
-    final = next(s for s in dst.steps.values() if s.kind == "final")
     step.transitions = []
-    dst.add_step(step, {label: final.id for label in labels})
+    final_step_id = _first_final_step_id(destination_workflow)
+    destination_workflow.add_step(step, {label: final_step_id for label in labels})
+
+
+def _first_other_target(workflow: Workflow, step_id: str) -> str | None:
+    """The first step `step_id` leads to, other than itself (None if there is none)."""
+    for target_step_id in workflow.wiring.get(step_id, {}).values():
+        if target_step_id != step_id:
+            return target_step_id
+    return None
+
+
+def _first_final_step_id(workflow: Workflow) -> str:
+    for step in workflow.steps.values():
+        if step.kind == "final":
+            return step.id
+    raise WorkflowError("no final step")

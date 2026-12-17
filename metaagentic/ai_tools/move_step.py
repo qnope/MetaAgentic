@@ -13,9 +13,12 @@ parser.add_argument("--dest", default="", metavar="BOX/BOX",
 parser.add_argument("--new-id", help="id in the destination (default: unchanged)")
 
 
-def edit(wf, args):
-    move_step(wf, split_path(args.path), split_path(args.dest), args.step_id, args.new_id)
-    return f"moved step {args.step_id!r} to {args.dest or 'top level'!r}"
+def edit(whole_workflow, arguments):
+    source_path = split_path(arguments.path)
+    destination_path = split_path(arguments.dest)
+    move_step(whole_workflow, source_path, destination_path, arguments.step_id,
+              arguments.new_id)
+    return f"moved step {arguments.step_id!r} to {arguments.dest or 'top level'!r}"
 
 
 run_tool(parser, edit, nested=False)

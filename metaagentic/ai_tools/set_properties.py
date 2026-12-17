@@ -7,14 +7,14 @@ parser.add_argument("--name")
 parser.add_argument("--max-steps", type=int)
 
 
-def edit(wf, args):
-    if args.name is None and args.max_steps is None:
+def edit(workflow, arguments):
+    if arguments.name is None and arguments.max_steps is None:
         parser.error("give --name and/or --max-steps")
-    if args.name is not None:
-        wf.name = args.name
-    if args.max_steps is not None:
-        wf.max_steps = args.max_steps
-    return f"properties: name={wf.name!r} max_steps={wf.max_steps}"
+    if arguments.name is not None:
+        workflow.name = arguments.name
+    if arguments.max_steps is not None:
+        workflow.max_steps = arguments.max_steps
+    return f"properties: name={workflow.name!r} max_steps={workflow.max_steps}"
 
 
 run_tool(parser, edit)

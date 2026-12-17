@@ -8,9 +8,10 @@ parser.add_argument("label")
 parser.add_argument("target")
 
 
-def edit(wf, args):
-    wf.add_transition(args.step_id, args.label, args.target)
-    return f"added transition {args.step_id!r} --{args.label}--> {args.target!r}"
+def edit(workflow, arguments):
+    workflow.add_transition(arguments.step_id, arguments.label, arguments.target)
+    return (f"added transition {arguments.step_id!r} --{arguments.label}--> "
+            f"{arguments.target!r}")
 
 
 run_tool(parser, edit)

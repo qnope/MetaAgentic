@@ -1,4 +1,4 @@
-"""JSON helpers: extract JSON from model answers and validate it with `jsonschema`."""
+"""JSON helpers: find the JSON in the answer of a model and check it against a schema."""
 from __future__ import annotations
 
 import json
@@ -6,37 +6,57 @@ import re
 
 from jsonschema.validators import validator_for
 
+_WHOLE_TEXT_IN_CODE_FENCE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL)
+
 
 def validate(value, schema) -> list[str]:
-    """Return error messages (empty when `value` matches `schema`).
+    """The error messages of `value` checked against `schema` (an empty list when it
+    matches). Each message starts with where the error is: `$.items[0].name: ...`.
 
-    Raises `jsonschema.SchemaError` if `schema` is not itself a valid schema.
-    """
-    cls = validator_for(schema)
-    cls.check_schema(schema)
-    errors = sorted(cls(schema).iter_errors(value), key=lambda e: list(map(str, e.path)))
-    return [f"${''.join(f'[{p}]' if isinstance(p, int) else f'.{p}' for p in e.absolute_path)}"
-            f": {e.message}" for e in errors]
+    Raises `jsonschema.SchemaError` if `schema` is not itself a valid schema."""
+    validator_class = validator_for(schema)
+    validator_class.check_schema(schema)
+    errors = list(validator_class(schema).iter_errors(value))
+    errors.sort(key=_sort_key_of_error)
+    return [f"{_location_of(error.absolute_path)}: {error.message}" for error in errors]
+
+
+def _sort_key_of_error(error) -> list[str]:
+    return [str(path_part) for path_part in error.path]
+
+
+def _location_of(path) -> str:
+    """Where a value is in a JSON document: `$` followed by `.key` or `[index]` parts."""
+    location = "$"
+    for path_part in path:
+        if isinstance(path_part, int):
+            location += f"[{path_part}]"
+        else:
+            location += f".{path_part}"
+    return location
 
 
 def extract_json(text: str):
-    """Parse JSON from a model answer, tolerating code fences and surrounding prose.
+    """The JSON value written in the answer of a model. A code fence around it and prose
+    before or after it are accepted.
 
-    Raises ValueError when no JSON value can be found.
-    """
+    Raises ValueError when no JSON value can be found."""
     text = text.strip()
-    fence = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, re.DOTALL)
-    if fence:
-        text = fence.group(1)
+    code_fence = _WHOLE_TEXT_IN_CODE_FENCE.match(text)
+    if code_fence:
+        text = code_fence.group(1)
     try:
         return json.loads(text)
     except json.JSONDecodeError:
         pass
+    # Prose around the JSON: try to read a value from each `{` or `[` of the text.
     decoder = json.JSONDecoder()
-    for i, ch in enumerate(text):
-        if ch in "{[":
-            try:
-                return decoder.raw_decode(text[i:])[0]
-            except json.JSONDecodeError:
-                continue
+    for position, character in enumerate(text):
+        if character not in "{[":
+            continue
+        try:
+            json_value, _end_position = decoder.raw_decode(text[position:])
+        except json.JSONDecodeError:
+            continue
+        return json_value
     raise ValueError("no valid JSON found in the answer")

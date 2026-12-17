@@ -36,99 +36,127 @@ files found there. Use one of them or ask the user; never invent a file name.
 Script steps: """ + SCRIPT_HELP
 
 
-def _summary(kwargs: dict, width: int = 120) -> str:
-    text = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False, default=str)}"
-                     for k, v in kwargs.items() if v is not None)
-    return text if len(text) <= width else text[:width - 1] + "…"
+LONGEST_ARGUMENTS_SUMMARY = 120
+ERRORS_OF_AN_INVALID_EDIT = (WorkflowError, StepError, ValueError, KeyError, TypeError, OSError)
+SECONDS_BETWEEN_START_CHECKS = 0.05
+
+
+def summarize_arguments(arguments: dict, longest: int = LONGEST_ARGUMENTS_SUMMARY) -> str:
+    """The arguments of a tool call on one line (`name=value, ...`), cut when too long.
+    Arguments that were not given (None) are left out."""
+    written_arguments = []
+    for name, value in arguments.items():
+        if value is not None:
+            value_as_json = json.dumps(value, ensure_ascii=False, default=str)
+            written_arguments.append(f"{name}={value_as_json}")
+    text = ", ".join(written_arguments)
+    if len(text) <= longest:
+        return text
+    return text[:longest - 1] + "…"
 
 
 def build_server(workflow: str | Path | None = None, directory: str | Path | None = None,
                  log: Callable[[str], None] | None = None):
-    """`log`, if given, receives one line per tool call (name, arguments, outcome)."""
+    """Builds the MCP server exposing the tools of `WorkflowTools(workflow, directory)`.
+    `log`, if given, receives one line per tool call (name, arguments, outcome)."""
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
 
-    def reported(fn):
-        """Invalid edits come back to the agent as the error message (not a bare failure)."""
-        @functools.wraps(fn)
-        def call(*args, **kwargs):
+    def reporting_errors(tool_function):
+        """Wraps a tool so that an invalid edit comes back to the agent as its error
+        message (not as a bare failure), and so that each call is logged."""
+        @functools.wraps(tool_function)
+        def call_tool(*positional_arguments, **named_arguments):
             outcome = "ok"
             try:
-                return fn(*args, **kwargs)
-            except (WorkflowError, StepError, ValueError, KeyError, TypeError, OSError) as e:
-                outcome = f"error: {e}"
-                raise ToolError(f"error: {e}") from e
-            except Exception as e:
-                outcome = f"error: {e!r}"
+                return tool_function(*positional_arguments, **named_arguments)
+            except ERRORS_OF_AN_INVALID_EDIT as error:
+                outcome = f"error: {error}"
+                raise ToolError(f"error: {error}") from error
+            except Exception as error:
+                outcome = f"error: {error!r}"
                 raise
             finally:
                 if log:
-                    log(f"[mcp {SERVER_NAME}] {fn.__name__}({_summary(kwargs)}) -> {outcome}")
-        return call
+                    arguments_summary = summarize_arguments(named_arguments)
+                    log(f"[mcp {SERVER_NAME}] {tool_function.__name__}"
+                        f"({arguments_summary}) -> {outcome}")
+        return call_tool
 
-    tools = WorkflowTools(workflow, directory)
+    workflow_tools = WorkflowTools(workflow, directory)
     server = MCPServer(SERVER_NAME, instructions=INSTRUCTIONS)
-    for name in WorkflowTools.TOOLS:
-        server.add_tool(reported(getattr(tools, name)), name=name)
+    for tool_name in WorkflowTools.TOOLS:
+        tool_function = getattr(workflow_tools, tool_name)
+        server.add_tool(reporting_errors(tool_function), name=tool_name)
     return server
 
 
 def command(workflow: str | Path | None = None) -> dict:
-    """MCP config entry (`{"command", "args", "env"}`) launching this server with the current
-    interpreter, e.g. for a client's `mcp_servers` option."""
-    args = ["-m", "metaagentic.ai_tools.mcp_server"]
+    """The MCP config entry (`{"command", "args", "env"}`) that launches this server with
+    the Python running now, e.g. for the `mcp_servers` option of a client."""
+    arguments = ["-m", "metaagentic.ai_tools.mcp_server"]
     if workflow:
-        args += ["--workflow", str(Path(workflow).resolve())]
-    root = str(Path(__file__).resolve().parent.parent.parent)
-    return {"command": sys.executable, "args": args, "env": {"PYTHONPATH": root}}
+        arguments += ["--workflow", str(Path(workflow).resolve())]
+    repository_root = str(Path(__file__).resolve().parent.parent.parent)
+    return {"command": sys.executable, "args": arguments,
+            "env": {"PYTHONPATH": repository_root}}
 
 
 def http_app(directory: str | Path, host: str = "127.0.0.1",
              log: Callable[[str], None] | None = None):
-    """ASGI app serving the tools over streamable HTTP at `/mcp`, for the workflows of
-    `directory`."""
+    """The web application (ASGI) serving the tools over streamable HTTP at `/mcp`, for
+    the workflows of `directory`."""
     return build_server(directory=directory, log=log).streamable_http_app(host=host)
 
 
-def _print(line: str) -> None:
+def _print_line(line: str) -> None:
     print(line, flush=True)
 
 
+def _do_nothing() -> None:
+    pass
+
+
 def start_http(directory: str | Path, port: int, host: str = "127.0.0.1",
-               log: Callable[[str], None] | None = _print):
-    """Serve the tools over HTTP in a background thread (used by the designer UI), printing
-    each tool call (`log`). Returns `(url, stop)`; `stop()` shuts the server down."""
+               log: Callable[[str], None] | None = _print_line):
+    """Serves the tools over HTTP in a background thread (used by the designer UI), giving
+    each tool call to `log`. Returns `(url, stop)`: calling `stop()` shuts the server
+    down."""
     import threading
 
     import uvicorn
 
-    server = uvicorn.Server(uvicorn.Config(http_app(directory, host, log), host=host, port=port,
-                                           log_level="warning"))
-    server.install_signal_handlers = lambda: None  # not the main thread
-    thread = threading.Thread(target=server.run, name="mcp-http", daemon=True)
-    thread.start()
-    while not server.started:
-        if not thread.is_alive():
+    web_server = uvicorn.Server(uvicorn.Config(
+        http_app(directory, host, log), host=host, port=port, log_level="warning"))
+    # Signal handlers can only be installed from the main thread.
+    web_server.install_signal_handlers = _do_nothing
+    server_thread = threading.Thread(target=web_server.run, name="mcp-http", daemon=True)
+    server_thread.start()
+    while not web_server.started:
+        if not server_thread.is_alive():
             raise RuntimeError(f"MCP server could not start on {host}:{port}")
-        thread.join(0.05)
+        server_thread.join(SECONDS_BETWEEN_START_CHECKS)
 
     def stop():
-        server.should_exit = True
-        thread.join()
+        web_server.should_exit = True
+        server_thread.join()
+
     return f"http://{host}:{port}/mcp", stop
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    target = parser.add_mutually_exclusive_group()
-    target.add_argument("--workflow", help="workflow JSON file the tools edit")
-    target.add_argument("--directory", help="directory of the workflows the tools edit (by name)")
+    first_line_of_module_doc = __doc__.splitlines()[0]
+    parser = argparse.ArgumentParser(description=first_line_of_module_doc)
+    edited_files = parser.add_mutually_exclusive_group()
+    edited_files.add_argument("--workflow", help="workflow JSON file the tools edit")
+    edited_files.add_argument(
+        "--directory", help="directory of the workflows the tools edit (by name)")
     parser.add_argument("--http", type=int, metavar="PORT",
                         help="serve streamable HTTP on 127.0.0.1:PORT/mcp instead of stdio")
-    args = parser.parse_args(argv)
-    server = build_server(args.workflow, args.directory)
-    if args.http:
-        server.run("streamable-http", port=args.http)
+    arguments = parser.parse_args(argv)
+    server = build_server(arguments.workflow, arguments.directory)
+    if arguments.http:
+        server.run("streamable-http", port=arguments.http)
     else:
         server.run("stdio")
     return 0

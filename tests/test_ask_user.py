@@ -320,7 +320,7 @@ class AskUserOutsideAStepTest(unittest.TestCase):
         for platform, command in (("darwin", "open"), ("linux", "xdg-open")):
             with self.subTest(platform=platform), \
                     mock.patch.object(au.sys, "platform", platform), \
-                    mock.patch.object(au.subprocess, "Popen") as popen:
+                    mock.patch("subprocess.Popen") as popen:
                 au.open_file("/x.png")
                 self.assertEqual(popen.call_args.args[0], [command, "/x.png"])
         with mock.patch.object(au.sys, "platform", "win32"), \

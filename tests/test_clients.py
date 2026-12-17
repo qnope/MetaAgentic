@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from metaagentic.clients.cli import _default_runner, resolve_command
+from metaagentic.clients.cli import run_command, resolve_command
 from metaagentic.clients import (ClaudeClient, Client, ClientError, CursorClient, GrokClient,
                                  available_clients, create_client, register_client)
 
@@ -222,19 +222,19 @@ class DefaultRunnerEncodingTest(unittest.TestCase):
         # The child echoes stdin's raw bytes, then writes UTF-8 bytes itself.
         code = ("import sys; data = sys.stdin.buffer.read(); "
                 "sys.stdout.buffer.write(data + ' t\\u2019aider \\xe0 r\\xe9pondre'.encode('utf-8'))")
-        proc = _default_runner([sys.executable, "-c", code], input="Café — é", timeout=30)
+        proc = run_command([sys.executable, "-c", code], input="Café — é", timeout=30)
         self.assertEqual(proc.stdout, "Café — é t’aider à répondre")
 
     def test_explicit_encoding(self):
         with mock.patch("metaagentic.clients.cli.subprocess.run") as run:
-            _default_runner(["claude", "-p"], input="é")
+            run_command(["claude", "-p"], input="é")
         kwargs = run.call_args.kwargs
         self.assertEqual(kwargs["encoding"], "utf-8")
         self.assertEqual(kwargs["errors"], "replace")
 
     def test_invalid_bytes_do_not_crash(self):
         code = "import sys; sys.stdout.buffer.write(b'ok \\xff')"
-        proc = _default_runner([sys.executable, "-c", code], timeout=30)
+        proc = run_command([sys.executable, "-c", code], timeout=30)
         self.assertEqual(proc.stdout, "ok \ufffd")
 
 

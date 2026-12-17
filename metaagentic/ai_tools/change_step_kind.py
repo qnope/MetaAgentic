@@ -10,9 +10,9 @@ parser.add_argument("fields", type=json_object, nargs="?", default={},
                     help="JSON object of the new kind's options")
 
 
-def edit(wf, args):
-    wf.change_step_kind(args.step_id, args.kind, args.fields)
-    return f"step {args.step_id!r} is now of kind {args.kind!r}"
+def edit(workflow, arguments):
+    workflow.change_step_kind(arguments.step_id, arguments.kind, arguments.fields)
+    return f"step {arguments.step_id!r} is now of kind {arguments.kind!r}"
 
 
 run_tool(parser, edit)

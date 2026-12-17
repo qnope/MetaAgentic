@@ -8,24 +8,32 @@ from .. import events
 from .base import Data, Step, StepError
 from .registry import register_step
 
-#: Files of the `WorkflowStep`s being run, to detect reference cycles.
-_RUNNING: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar("_running", default=())
+# Paths of the workflow files being run, outermost first, to detect reference cycles.
+_running_workflow_files: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
+    "running_workflow_files", default=())
+
+
+def build_inline_workflow(step_description: str, workflow_data: dict):
+    """Builds the workflow a step defines inline (`workflow_data`: its JSON object).
+    `step_description` (e.g. "box step 'review'") starts the error message."""
+    # Imported here: `workflow.py` itself imports the steps.
+    from ..workflow import Workflow, WorkflowError
+    try:
+        return Workflow.from_dict(workflow_data)
+    except (WorkflowError, StepError) as error:
+        raise StepError(f"{step_description}: {error}") from error
 
 
 @register_step
 class BoxStep(Step):
     """Runs a workflow defined inline (`workflow`: a workflow JSON object with its own
-    initial and final steps). Its input feeds the inner initial step; the inner final
-    step's output is this step's output (which may set `transition`, like any step)."""
+    initial and final steps). The step's input is the input of the inner workflow, whose
+    result is the step's output (it may set `transition`, like any step output)."""
     kind = "box"
 
     def __init__(self, id: str, workflow: dict):
         super().__init__(id)
-        from ..workflow import Workflow, WorkflowError  # circular import
-        try:
-            self.workflow = Workflow.from_dict(workflow)
-        except (WorkflowError, StepError) as e:
-            raise StepError(f"box step {id!r}: {e}") from e
+        self.workflow = build_inline_workflow(f"box step {id!r}", workflow)
 
     def options(self) -> dict:
         return {"workflow": self.workflow.to_dict()}
@@ -37,10 +45,11 @@ class BoxStep(Step):
 
 @register_step
 class WorkflowStep(Step):
-    """Runs another workflow, loaded from the JSON file `path` (reusable across workflows).
-    `~` is expanded; a relative path is relative to the directory of the workflow file
-    holding this step (the current directory if it was not loaded from a file), so a set
-    of workflows can be moved together. A reference cycle is an error."""
+    """Runs another workflow, loaded from the JSON file `path`.
+
+    `~` is expanded. A relative path is relative to the directory of the workflow file
+    holding this step (the current directory if that workflow was not loaded from a file).
+    A workflow that ends up running itself (a reference cycle) is an error."""
     kind = "workflow"
 
     def __init__(self, id: str, path: str):
@@ -53,26 +62,30 @@ class WorkflowStep(Step):
         return {"path": self.path}
 
     def run(self, input: Data, context: dict | None = None) -> Data:
-        with load_workflow(self.id, self.path) as workflow, events.scope(self.id):
-            return workflow.run(input)
+        with load_workflow(self.id, self.path) as workflow:
+            with events.scope(self.id):
+                return workflow.run(input)
 
 
 @contextlib.contextmanager
 def load_workflow(step_id: str, path: str):
-    """Loads the workflow file `path` for step `step_id` (resolved by `resolve_path`:
-    relative to the workflow file being run) and marks it as running while the block runs
-    (a file that is already running is a reference cycle). Code run in other threads must
-    copy the context (`contextvars.copy_context`) inside the block."""
-    from ..workflow import Workflow, WorkflowError, resolve_path  # circular import
-    resolved = str(resolve_path(path))
-    stack = _RUNNING.get()
-    if resolved in stack:
-        raise StepError(f"step {step_id!r}: reference cycle "
-                        f"{' -> '.join(stack + (resolved,))}")
-    token = _RUNNING.set(stack + (resolved,))
+    """Loads the workflow file `path` for the step `step_id` and gives the workflow to the
+    block. While the block runs the file counts as running: loading it again is a
+    reference cycle, hence an error.
+
+    Code the block runs in other threads must copy the context
+    (`contextvars.copy_context`) inside the block."""
+    # Imported here: `workflow.py` itself imports the steps.
+    from ..workflow import Workflow, WorkflowError, resolve_path
+    file_path = str(resolve_path(path))
+    running_files = _running_workflow_files.get()
+    if file_path in running_files:
+        cycle = " -> ".join(running_files + (file_path,))
+        raise StepError(f"step {step_id!r}: reference cycle {cycle}")
+    token = _running_workflow_files.set(running_files + (file_path,))
     try:
-        yield Workflow.load(resolved)
-    except WorkflowError as e:
-        raise StepError(f"step {step_id!r}: {e}") from e
+        yield Workflow.load(file_path)
+    except WorkflowError as error:
+        raise StepError(f"step {step_id!r}: {error}") from error
     finally:
-        _RUNNING.reset(token)
+        _running_workflow_files.reset(token)

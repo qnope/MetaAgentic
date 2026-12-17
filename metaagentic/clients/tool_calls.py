@@ -1,7 +1,8 @@
 """Tool calls reported by a harness: which tools the agent used, and from which MCP server.
 
-Harnesses report them in their streaming JSON output (`ClaudeClient`, `GrokClient`: the
-Messages `stream-json` format; `CursorClient`: its own `stream-json`), parsed here.
+A harness reports them as JSON events, one per line of its output. Two formats are read
+here: the Messages `stream-json` format (`ClaudeClient`, `GrokClient`) and the one of
+`cursor-agent` (`CursorClient`).
 """
 from __future__ import annotations
 
@@ -9,134 +10,191 @@ import json
 from dataclasses import asdict, dataclass, field
 from typing import Callable, Iterable
 
-#: Called with each tool call a harness reports (see `Client.on_tool_call`).
+# A function called with each tool call a harness reports (see `Client.on_tool_call`).
 ToolCallback = Callable[["ToolCall"], None]
+
+MCP_PREFIX = "mcp__"
+CURSOR_TOOL_SUFFIX = "ToolCall"
+CURSOR_MCP_TOOL = "mcpToolCall"
 
 
 @dataclass
 class ToolCall:
-    """One tool call: `name` is the tool's own name (`add_step`, `Read`...), `server` the MCP
-    server providing it (None for a tool built into the harness), `error` its error message if
-    it failed."""
+    """One tool call."""
+    # The tool's own name (`add_step`, `Read`...).
     name: str
+    # The MCP server providing the tool (None for a tool built into the harness).
     server: str | None = None
+    # The arguments the agent gave to the tool.
     input: dict = field(default_factory=dict)
+    # The error message when the call failed.
     error: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
 
     def __str__(self) -> str:
-        where = f"MCP {self.server}" if self.server else "built-in"
-        return f"{self.name} ({where}){' failed: ' + self.error if self.error else ''}"
+        provider = f"MCP {self.server}" if self.server else "built-in"
+        failure = f" failed: {self.error}" if self.error else ""
+        return f"{self.name} ({provider}){failure}"
 
 
 def split_mcp_name(name: str, servers: Iterable[str] = ()) -> tuple[str | None, str]:
-    """`(server, tool)` of a harness tool name: `mcp__<server>__<tool>` (Claude), or a known
-    server's name followed by a separator; `(None, name)` for a built-in tool."""
-    for server in sorted(servers, key=len, reverse=True):
-        for prefix in (f"mcp__{server}__", f"{server}__", f"{server}-", f"{server}.",
-                       f"{server}/", f"{server}:"):
+    """(server, tool) of a tool name as a harness writes it: `mcp__<server>__<tool>`
+    (Claude), or the name of a known server followed by a separator. For a tool built into
+    the harness: (None, name)."""
+    longest_server_names_first = sorted(servers, key=len, reverse=True)
+    for server in longest_server_names_first:
+        possible_prefixes = (f"{MCP_PREFIX}{server}__", f"{server}__", f"{server}-",
+                             f"{server}.", f"{server}/", f"{server}:")
+        for prefix in possible_prefixes:
             if name.startswith(prefix) and len(name) > len(prefix):
                 return server, name[len(prefix):]
-    if name.startswith("mcp__") and "__" in name[5:]:
-        server, tool = name[5:].split("__", 1)
+    name_without_prefix = name[len(MCP_PREFIX):]
+    if name.startswith(MCP_PREFIX) and "__" in name_without_prefix:
+        server, tool = name_without_prefix.split("__", 1)
         return server, tool
     return None, name
 
 
-def _events(stdout: str) -> list[dict]:
-    events = []
+def read_json_events(stdout: str) -> list[dict]:
+    """The JSON events of an output: its lines that are JSON objects with a `type`."""
+    json_events = []
     for line in stdout.splitlines():
         try:
-            event = json.loads(line)
+            json_event = json.loads(line)
         except ValueError:
             continue
-        if isinstance(event, dict) and "type" in event:
-            events.append(event)
-    return events
+        if isinstance(json_event, dict) and "type" in json_event:
+            json_events.append(json_event)
+    return json_events
 
 
-def _text(content) -> str:
-    """Text of a tool result's content (a string or a list of blocks)."""
+def _content_of_message(json_event: dict):
+    return (json_event.get("message") or {}).get("content")
+
+
+def _text_of_tool_result(content) -> str:
+    """The text of what a tool returned: `content` is a string or a list of blocks."""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "\n".join(b.get("text", "") for b in content if isinstance(b, dict))
-    return json.dumps(content) if content is not None else ""
+        return "\n".join(block.get("text", "") for block in content
+                         if isinstance(block, dict))
+    if content is None:
+        return ""
+    return json.dumps(content)
 
 
 def parse_messages_stream(stdout: str, servers: Iterable[str] = ()
                           ) -> tuple[str, list[ToolCall]] | None:
-    """`(answer, tool calls)` of a Messages `stream-json` output (`assistant` messages with
-    `tool_use` blocks, `user` messages with `tool_result` blocks, a final `result`); None if
-    `stdout` holds no such event."""
-    events = _events(stdout)
-    if not events:
+    """(answer, tool calls) of an output in the Messages `stream-json` format; None if
+    `stdout` holds no JSON event.
+
+    The events read: `assistant` messages (blocks `text` and `tool_use`), `user` messages
+    (blocks `tool_result`) and the final `result`. The answer is the final result, else
+    the texts of the assistant."""
+    json_events = read_json_events(stdout)
+    if not json_events:
         return None
-    calls: dict[str, ToolCall] = {}
-    texts, answer = [], None
-    for event in events:
-        kind = event["type"]
-        content = (event.get("message") or {}).get("content")
-        if kind in ("assistant", "user") and isinstance(content, list):
-            for i, block in enumerate(b for b in content if isinstance(b, dict)):
-                if block.get("type") == "tool_use":
-                    server, name = split_mcp_name(str(block.get("name", "")), servers)
-                    calls[block.get("id") or f"{len(calls)}:{i}"] = ToolCall(
-                        name, server, block.get("input") or {})
-                elif block.get("type") == "tool_result" and block.get("is_error"):
-                    call = calls.get(block.get("tool_use_id"))
-                    if call:
-                        call.error = _text(block.get("content")) or "error"
-                elif block.get("type") == "text" and kind == "assistant":
-                    texts.append(block.get("text", ""))
-        elif kind == "result":
-            if event.get("structured_output") is not None:
-                answer = json.dumps(event["structured_output"])
-            elif isinstance(event.get("result"), str):
-                answer = event["result"]
-    return (answer if answer is not None else "\n".join(texts)), list(calls.values())
+    tool_calls_by_id: dict[str, ToolCall] = {}
+    assistant_texts: list[str] = []
+    final_answer = None
+    for json_event in json_events:
+        event_type = json_event["type"]
+        content = _content_of_message(json_event)
+        if event_type in ("assistant", "user") and isinstance(content, list):
+            blocks = [block for block in content if isinstance(block, dict)]
+            for block_index, block in enumerate(blocks):
+                block_type = block.get("type")
+                if block_type == "tool_use":
+                    server, tool_name = split_mcp_name(str(block.get("name", "")), servers)
+                    call_id = block.get("id") or f"{len(tool_calls_by_id)}:{block_index}"
+                    tool_calls_by_id[call_id] = ToolCall(
+                        tool_name, server, block.get("input") or {})
+                elif block_type == "tool_result" and block.get("is_error"):
+                    failed_call = tool_calls_by_id.get(block.get("tool_use_id"))
+                    if failed_call:
+                        failed_call.error = (_text_of_tool_result(block.get("content"))
+                                             or "error")
+                elif block_type == "text" and event_type == "assistant":
+                    assistant_texts.append(block.get("text", ""))
+        elif event_type == "result":
+            if json_event.get("structured_output") is not None:
+                final_answer = json.dumps(json_event["structured_output"])
+            elif isinstance(json_event.get("result"), str):
+                final_answer = json_event["result"]
+    if final_answer is None:
+        final_answer = "\n".join(assistant_texts)
+    return final_answer, list(tool_calls_by_id.values())
 
 
 def parse_cursor_stream(stdout: str, servers: Iterable[str] = ()
                         ) -> tuple[str, list[ToolCall]] | None:
-    """`(answer, tool calls)` of `cursor-agent --output-format stream-json`: `tool_call` events
-    (`started`/`completed`) wrapping `{"<kind>ToolCall": {"args"|"result"}}`, MCP calls being
-    `mcpToolCall` (`providerIdentifier`, `toolName`, `args`); None if `stdout` holds no event."""
-    events = _events(stdout)
-    if not events:
+    """(answer, tool calls) of the output of `cursor-agent --output-format stream-json`;
+    None if `stdout` holds no JSON event.
+
+    A `tool_call` event (`started`, then `completed`) holds
+    `{"<kind>ToolCall": {"args": ..., "result": ...}}`. A call to an MCP tool is a
+    `mcpToolCall`, whose `args` name the server, the tool and the tool's own arguments."""
+    json_events = read_json_events(stdout)
+    if not json_events:
         return None
-    calls: dict[str, ToolCall] = {}
-    texts, answer = [], None
-    for event in events:
-        kind = event["type"]
-        if kind == "tool_call" and isinstance(event.get("tool_call"), dict):
-            key, body = next(iter(event["tool_call"].items()), ("", {}))
-            body = body if isinstance(body, dict) else {}
-            call_id = event.get("call_id") or f"{len(calls)}"
-            if event.get("subtype") == "started" or call_id not in calls:
-                args = body.get("args") if isinstance(body.get("args"), dict) else {}
-                if key == "mcpToolCall":
-                    server = args.get("providerIdentifier") or args.get("serverName")
-                    name = args.get("toolName") or args.get("name") or "?"
-                    if not server:
-                        server, name = split_mcp_name(name, servers)
-                    tool_input = args.get("args") or args.get("arguments") or {}
-                else:
-                    server, name = None, key[:-len("ToolCall")] if key.endswith("ToolCall") else key
-                    tool_input = args
-                calls[call_id] = ToolCall(name, server, tool_input)
-            result = body.get("result")
-            if isinstance(result, dict) and result.get("error"):
-                error = result["error"]
-                calls[call_id].error = (error.get("errorMessage") or error.get("message")
-                                        or json.dumps(error)) if isinstance(error, dict) else str(error)
-        elif kind == "assistant":
-            content = (event.get("message") or {}).get("content")
+    tool_calls_by_id: dict[str, ToolCall] = {}
+    assistant_texts: list[str] = []
+    final_answer = None
+    for json_event in json_events:
+        event_type = json_event["type"]
+        if event_type == "tool_call" and isinstance(json_event.get("tool_call"), dict):
+            _read_cursor_tool_call(json_event, tool_calls_by_id, servers)
+        elif event_type == "assistant":
+            content = _content_of_message(json_event)
             if isinstance(content, list):
-                texts += [b.get("text", "") for b in content
-                          if isinstance(b, dict) and b.get("type") == "text"]
-        elif kind == "result" and isinstance(event.get("result"), str):
-            answer = event["result"]
-    return (answer if answer is not None else "".join(texts)), list(calls.values())
+                for block in content:
+                    if isinstance(block, dict) and block.get("type") == "text":
+                        assistant_texts.append(block.get("text", ""))
+        elif event_type == "result" and isinstance(json_event.get("result"), str):
+            final_answer = json_event["result"]
+    if final_answer is None:
+        final_answer = "".join(assistant_texts)
+    return final_answer, list(tool_calls_by_id.values())
+
+
+def _read_cursor_tool_call(json_event: dict, tool_calls_by_id: dict[str, ToolCall],
+                           servers: Iterable[str]) -> None:
+    """Records the tool call of a `tool_call` event of Cursor in `tool_calls_by_id`, and
+    its error when the event tells one."""
+    tool_kind, details = "", {}
+    for first_key, first_value in json_event["tool_call"].items():
+        tool_kind, details = first_key, first_value
+        break
+    if not isinstance(details, dict):
+        details = {}
+    call_id = json_event.get("call_id") or f"{len(tool_calls_by_id)}"
+    if json_event.get("subtype") == "started" or call_id not in tool_calls_by_id:
+        arguments = details.get("args") if isinstance(details.get("args"), dict) else {}
+        tool_calls_by_id[call_id] = _cursor_tool_call(tool_kind, arguments, servers)
+    result = details.get("result")
+    if isinstance(result, dict) and result.get("error"):
+        tool_calls_by_id[call_id].error = _cursor_error_message(result["error"])
+
+
+def _cursor_tool_call(tool_kind: str, arguments: dict, servers: Iterable[str]) -> ToolCall:
+    if tool_kind == CURSOR_MCP_TOOL:
+        server = arguments.get("providerIdentifier") or arguments.get("serverName")
+        tool_name = arguments.get("toolName") or arguments.get("name") or "?"
+        if not server:
+            server, tool_name = split_mcp_name(tool_name, servers)
+        tool_input = arguments.get("args") or arguments.get("arguments") or {}
+        return ToolCall(tool_name, server, tool_input)
+    if tool_kind.endswith(CURSOR_TOOL_SUFFIX):
+        tool_name = tool_kind[:-len(CURSOR_TOOL_SUFFIX)]
+    else:
+        tool_name = tool_kind
+    return ToolCall(tool_name, None, arguments)
+
+
+def _cursor_error_message(error) -> str:
+    if isinstance(error, dict):
+        return error.get("errorMessage") or error.get("message") or json.dumps(error)
+    return str(error)

@@ -8,9 +8,9 @@ parser.add_argument("label")
 parser.add_argument("target", help="new target step id")
 
 
-def edit(wf, args):
-    wf.retarget_transition(args.step_id, args.label, args.target)
-    return f"transition {args.step_id!r} --{args.label}--> {args.target!r}"
+def edit(workflow, arguments):
+    workflow.retarget_transition(arguments.step_id, arguments.label, arguments.target)
+    return f"transition {arguments.step_id!r} --{arguments.label}--> {arguments.target!r}"
 
 
 run_tool(parser, edit)

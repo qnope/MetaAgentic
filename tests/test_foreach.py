@@ -204,15 +204,15 @@ class ForEachToolingTest(unittest.TestCase):
     def test_client_call_state_is_per_thread(self):
         from metaagentic.clients.grok import GrokClient
         client, seen = GrokClient(), []
-        client._tmp = "main"
+        client._temporary_folder = "main"
 
         def other():
-            seen.append(client._tmp)
-            client._tmp = "other"
+            seen.append(client._temporary_folder)
+            client._temporary_folder = "other"
         t = threading.Thread(target=other)
         t.start()
         t.join()
-        self.assertEqual((seen, client._tmp), ([None], "main"))
+        self.assertEqual((seen, client._temporary_folder), ([None], "main"))
 
 
 if __name__ == "__main__":

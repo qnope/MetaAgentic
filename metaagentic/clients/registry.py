@@ -1,31 +1,37 @@
-"""Extension point: plugins register new Clients here by name."""
+"""Extension point: plugins register new Clients here, by name."""
 from __future__ import annotations
 
 from .base import Client
 
-_REGISTRY: dict[str, type[Client]] = {}
+_client_classes_by_name: dict[str, type[Client]] = {}
 
 
-def register_client(cls: type[Client]) -> type[Client]:
-    if not cls.name:
-        raise ValueError(f"{cls.__name__} must define a non-empty `name`")
-    if cls.name in _REGISTRY and _REGISTRY[cls.name] is not cls:
-        raise ValueError(f"client {cls.name!r} already registered")
-    _REGISTRY[cls.name] = cls
-    return cls
+def register_client(client_class_to_add: type[Client]) -> type[Client]:
+    """Makes a client class known under its `name`."""
+    name = client_class_to_add.name
+    if not name:
+        raise ValueError(f"{client_class_to_add.__name__} must define a non-empty `name`")
+    already_registered_class = _client_classes_by_name.get(name)
+    if (already_registered_class is not None
+            and already_registered_class is not client_class_to_add):
+        raise ValueError(f"client {name!r} already registered")
+    _client_classes_by_name[name] = client_class_to_add
+    return client_class_to_add
 
 
 def client_class(name: str) -> type[Client]:
-    try:
-        return _REGISTRY[name]
-    except KeyError:
-        raise ValueError(
-            f"unknown client {name!r} (known: {', '.join(sorted(_REGISTRY))})") from None
+    """The client class registered under `name`."""
+    if name not in _client_classes_by_name:
+        known_names = ", ".join(sorted(_client_classes_by_name))
+        raise ValueError(f"unknown client {name!r} (known: {known_names})")
+    return _client_classes_by_name[name]
 
 
 def create_client(name: str, **options) -> Client:
+    """A new client of the class registered under `name`, built with `options`."""
     return client_class(name)(**options)
 
 
 def available_clients() -> list[str]:
-    return sorted(_REGISTRY)
+    """The names of the registered clients, sorted."""
+    return sorted(_client_classes_by_name)

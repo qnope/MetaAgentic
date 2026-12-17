@@ -8,9 +8,9 @@ parser.add_argument("step_id")
 parser.add_argument("fields", type=json_object, help="JSON object of fields to set")
 
 
-def edit(wf, args):
-    wf.update_step(args.step_id, args.fields)
-    return f"updated step {args.step_id!r}"
+def edit(workflow, arguments):
+    workflow.update_step(arguments.step_id, arguments.fields)
+    return f"updated step {arguments.step_id!r}"
 
 
 run_tool(parser, edit)

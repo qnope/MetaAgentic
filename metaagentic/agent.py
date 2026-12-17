@@ -1,4 +1,4 @@
-"""Agent: a named persona (system prompt) bound to a Client."""
+"""Agent: a named persona (a system prompt) bound to a Client."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -17,8 +17,9 @@ class Agent:
     json_schema: dict | None = None
 
     def run(self, prompt: str, files: Sequence[str] = ()) -> str:
-        """Run the client with this agent's system prompt, model and effort; `files`: paths
-        of files the prompt names, that the harness must be able to read."""
+        """Runs the client with the system prompt, model and effort of the agent and
+        returns its answer. `files`: paths of the files the prompt names, which the
+        harness must be able to read."""
         return self.client.run(prompt, self.system_prompt,
                                model=self.model, effort=self.effort,
                                json_schema=self.json_schema, files=files)
