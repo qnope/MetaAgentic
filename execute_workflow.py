@@ -101,7 +101,8 @@ def main(argv=None) -> int:
             _RUN_LOG.write(f"[workflow] {os.path.abspath(args.workflow)}")
             _RUN_LOG.write(f"[directory] {os.path.abspath(args.directory or '.')}")
             _RUN_LOG.write(f"[input] {to_json(initial)}")
-            _LIVE = LiveRun(_RUN_LOG.path, args.workflow, workflow.to_dict(), initial,
+            _LIVE = LiveRun(_RUN_LOG.path, args.workflow,
+                            runs.expand(workflow.to_dict(), args.workflow), initial,
                             args.directory)
         if args.directory is not None:
             os.chdir(args.directory)
