@@ -149,7 +149,8 @@ class RunLogFilesTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("[workflow] "))
         self.assertIn("[step] each[1]/inner[0]/a", lines)
         self.assertIn("[transition] each --done--> f", lines)
-        self.assertTrue(lines[-1].startswith("[result] "))
+        # The result is indented JSON: the following lines of run.log hold the rest of it.
+        self.assertTrue(any(line.startswith("[result] {") for line in lines))
         # Each line of the terminal is in run.log.
         terminal = [l for l in err.splitlines() if not l.startswith("[log]")]
         self.assertEqual([l for l in lines if l in terminal], terminal)
@@ -186,6 +187,26 @@ class RunLogFilesTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertFalse(os.path.exists(os.path.join(d, ".metaagentic")))
         self.assertNotIn("[log]", err)
+
+    def test_json_is_indented_in_the_logs(self):
+        doc = wrap({"kind": "script", "id": "s",
+                    "script": "print(json.dumps({'debug': {'score': 7}}))"})
+        code, d, err = self.run_cli(doc, "--input", '{"request": "x"}')
+        self.assertEqual(code, 0)
+        self.assertIn('[debug] s: {\n  "score": 7\n}\n', err)
+        root = os.path.join(d, ".metaagentic", "logs")
+        (run,) = os.listdir(root)
+        with open(os.path.join(root, run, "run.log"), encoding="utf-8") as f:
+            text = f.read()
+        # The next lines of a JSON value are aligned under the first one, without the time.
+        self.assertRegex(text, r'\d\d:\d\d:\d\d \[input\] \{\n {9}  "request": "x"\n {9}\}\n')
+        self.assertRegex(text, r'\d\d:\d\d:\d\d \[debug\] s: \{\n {9}  "score": 7\n {9}\}\n')
+
+    def test_with_time(self):
+        from metaagentic.run_log import with_time
+        self.assertEqual(with_time("[step] a", "12:00:00"), "12:00:00 [step] a\n")
+        self.assertEqual(with_time("[result] {\n  \"a\": 1\n}", "12:00:00"),
+                         '12:00:00 [result] {\n           "a": 1\n         }\n')
 
     def test_file_names_are_safe(self):
         from metaagentic.run_log import RunLog, element_scopes
