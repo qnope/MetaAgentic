@@ -34,9 +34,9 @@ class WorkflowToolsTest(unittest.TestCase):
 
     def test_edit_steps_and_transitions(self):
         t = self.tools
-        t.add_step({"kind": "human", "id": "ask", "prompt": "?"}, {"next": "end"})
+        t.add_step({"kind": "script", "id": "ask", "script": "print('?')"}, {"next": "end"})
         t.update_transition("start", "next", "ask")
-        t.update_step("ask", {"prompt": "What?"})
+        t.update_step("ask", {"script": "print('What?')"})
         t.add_transition("ask", "again", "ask")
         t.set_condition("ask", "again", "len(history.ask) < 3")
         t.rename_step("ask", "question")
@@ -46,7 +46,7 @@ class WorkflowToolsTest(unittest.TestCase):
         self.assertEqual(wf.wiring["start"], {"next": "question"})
         data = json.loads(t.get_workflow())
         q = [s for s in data["steps"] if s["id"] == "question"][0]
-        self.assertEqual(q["prompt"], "What?")
+        self.assertEqual(q["script"], "print('What?')")
         self.assertEqual(q["conditions"], {"again": "len(history.question) < 3"})
         t.remove_transition("question", "again")
         t.change_step_kind("question", "script", {"script": "echo hi"})
@@ -63,7 +63,7 @@ class WorkflowToolsTest(unittest.TestCase):
     def test_boxes_and_move(self):
         t = self.tools
         t.add_step({"kind": "box", "id": "b", "workflow": BOX}, {"next": "end"})
-        t.add_step({"kind": "human", "id": "ask", "prompt": "?"}, {"next": "be"}, path=["b"])
+        t.add_step({"kind": "script", "id": "ask", "script": "print('?')"}, {"next": "be"}, path=["b"])
         self.assertIn("ask", self.ids(json.loads(t.get_workflow(path=["b"]))))
         t.move_step("ask", path=["b"], dest=[])
         self.assertIn("ask", self.ids())
@@ -100,7 +100,7 @@ class WorkflowToolsTest(unittest.TestCase):
                                  "transitions": ["next"]})
         data["transitions"] = {"start": {"next": "s"}, "s": {"next": "end"}}
         self.file.write_text(json.dumps(data), encoding="utf-8")
-        self.tools.add_step({"kind": "human", "id": "ask", "prompt": "?"}, {"next": "end"})
+        self.tools.add_step({"kind": "script", "id": "ask", "script": "print('?')"}, {"next": "end"})
         self.tools.rename_step("s", "sub")
         self.assertIn("ask", self.ids())
 
@@ -114,7 +114,7 @@ class WorkflowToolsTest(unittest.TestCase):
 
     def test_directory_takes_workflow_names(self):
         tools = WorkflowTools(directory=self.file.parent)
-        tools.add_step({"kind": "human", "id": "ask", "prompt": "?"}, {"next": "end"}, workflow="w")
+        tools.add_step({"kind": "script", "id": "ask", "script": "print('?')"}, {"next": "end"}, workflow="w")
         self.assertIn("ask", self.ids())
         for bad in ("nope", "../w", None):
             with self.assertRaises(ValueError):
@@ -138,7 +138,7 @@ class McpServerTest(unittest.TestCase):
             async with Client(StdioServerParameters(**command(file))) as client:
                 names = [t.name for t in (await client.list_tools()).tools]
                 added = await client.call_tool("add_step", {
-                    "step": {"kind": "human", "id": "ask", "prompt": "?"},
+                    "step": {"kind": "script", "id": "ask", "script": "print('?')"},
                     "transitions": {"next": "end"}})
                 bad = await client.call_tool("remove_step", {"step_id": "end"})
                 return names, added, bad
@@ -172,7 +172,7 @@ class McpServerTest(unittest.TestCase):
         async def session():
             async with Client(url) as client:
                 ok = await client.call_tool("add_step", {
-                    "workflow": "w", "step": {"kind": "human", "id": "ask", "prompt": "?"},
+                    "workflow": "w", "step": {"kind": "script", "id": "ask", "script": "print('?')"},
                     "transitions": {"next": "end"}})
                 bad = await client.call_tool("remove_step", {"workflow": "w", "step_id": "end"})
                 return ok, bad
@@ -183,7 +183,7 @@ class McpServerTest(unittest.TestCase):
         self.assertIn("ask", [s["id"] for s in json.loads(file.read_text())["steps"]])
         # Each tool call is logged (the designer UI prints them in its console).
         self.assertEqual(len(lines), 2, lines)
-        self.assertTrue(lines[0].startswith('[mcp metaagentic] add_step(step={"kind": "human"'), lines[0])
+        self.assertTrue(lines[0].startswith('[mcp metaagentic] add_step(step={"kind": "script"'), lines[0])
         self.assertTrue(lines[0].endswith('workflow="w") -> ok'), lines[0])
         self.assertIn("remove_step(", lines[1])
         self.assertIn("-> error:", lines[1])

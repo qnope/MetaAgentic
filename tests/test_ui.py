@@ -48,7 +48,7 @@ class UiTest(unittest.TestCase):
     def test_ops_edit_and_reject_invalid(self):
         self.call("POST", "/api/workflows", {"name": "w"})
         status, state = self.call("POST", "/api/workflows/w/ops", {
-            "op": "add_step", "step": {"kind": "human", "id": "ask", "prompt": "?"},
+            "op": "add_step", "step": {"kind": "script", "id": "ask", "script": "print('?')"},
             "wiring": {"next": "end"}})
         self.assertEqual(status, 200)
         self.assertEqual([s["id"] for s in state["workflow"]["steps"]], ["start", "end", "ask"])
@@ -252,7 +252,7 @@ class UiTest(unittest.TestCase):
         self.assertEqual(status, 200)
         status, state = self.call("POST", "/api/workflows/w/ops", {
             "path": ["b"], "op": "add_step",
-            "step": {"kind": "human", "id": "ask", "prompt": "?"}, "wiring": {"next": "be"}})
+            "step": {"kind": "script", "id": "ask", "script": "print('?')"}, "wiring": {"next": "be"}})
         self.assertEqual(status, 200)
         box = [s for s in state["workflow"]["steps"] if s["id"] == "b"][0]
         self.assertEqual([s["id"] for s in box["workflow"]["steps"]], ["bs", "be", "ask"])
@@ -267,7 +267,7 @@ class UiTest(unittest.TestCase):
                                    {"kind": "final", "id": "be"}], "transitions": {"bs": {"next": "be"}}}},
             "wiring": {"next": "end"}})
         self.call("POST", "/api/workflows/w/ops", {"op": "add_step",
-            "step": {"kind": "human", "id": "ask", "prompt": "?"}, "wiring": {"next": "end"}})
+            "step": {"kind": "script", "id": "ask", "script": "print('?')"}, "wiring": {"next": "end"}})
         status, state = self.call("POST", "/api/workflows/w/ops", {"op": "move_step", "step": "ask", "dest": ["b"]})
         self.assertEqual(status, 200, state)
         ids = [s["id"] for s in state["workflow"]["steps"]]

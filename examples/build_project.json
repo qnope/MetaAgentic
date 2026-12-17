@@ -29,7 +29,7 @@
       "prompt": "Write the specification of this project: {{input.request}}\n\nPrevious drafts and the user's remarks on them, if any:\n{{history.review}}\n\nAnswer with the specification only."
     },
     {
-      "kind": "human",
+      "kind": "script",
       "id": "review",
       "transitions": [
         "approved",
@@ -38,7 +38,7 @@
       "conditions": {
         "approved": "review.output in ['ok', 'yes', 'y', 'oui', 'o']"
       },
-      "prompt": "{{write_spec}}\n\nApprove this specification? Answer ok, or write your remarks:"
+      "script": "a = ask_user(context[\"write_spec\"][\"output\"] + \"\\n\\nApprove this specification? Answer ok, or write your remarks:\")\nprint(json.dumps(a.to_dict()))\n"
     },
     {
       "kind": "script",

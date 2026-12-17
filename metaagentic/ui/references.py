@@ -4,8 +4,7 @@ For each step: `previous`, `input`, then the steps that can run before it (those
 is reachable through transitions, nearest first), each as `{{id}}`, one `{{id.field}}` per field
 it is known to output and `{{history.id}}`. A step's fields come from its `json_schema` when it
 has one (top-level properties, also those of its `allOf`/`oneOf`/`anyOf` branches, the reserved
-`transition` excepted), else `output` (plus
-`prompt`/`answers` for a human step). In a condition, the step's own id is its current output,
+`transition` excepted), else `output`. In a condition, the step's own id is its current output,
 so it is always offered there; in a prompt, only when the step is in a loop.
 
 Works on the workflow JSON (`Workflow.to_dict`); boxes are scoped: a step inside a box only
@@ -18,7 +17,6 @@ from collections import deque
 
 from ..steps.base import OUTPUT_KEY, TRANSITION_KEY
 from ..steps.foreach import RESULTS_KEY
-from ..steps.human import ANSWERS_KEY, PROMPT_KEY
 from ..steps.template import HISTORY_REF, INPUT_REF, PREVIOUS_REF
 
 
@@ -34,8 +32,6 @@ def fields(step: dict) -> list[str]:
             return list(dict.fromkeys(keys))
     if kind == "parallel_for_each":
         return [RESULTS_KEY]
-    if kind == "human":
-        return [OUTPUT_KEY, PROMPT_KEY] + ([ANSWERS_KEY] if step.get("questions") else [])
     return [OUTPUT_KEY]
 
 

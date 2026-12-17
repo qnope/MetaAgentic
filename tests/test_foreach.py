@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 
+from metaagentic.ask_user import Asker
 from metaagentic.steps import StepError, create_step
 from metaagentic.workflow import Workflow, WorkflowError, descend
 
@@ -155,7 +156,7 @@ class ParallelForEachTest(unittest.TestCase):
             with self.subTest(fields=fields), self.assertRaisesRegex(StepError, message):
                 create_step({**base, **fields})
 
-    def test_human_steps_ask_one_at_a_time(self):
+    def test_scripts_ask_the_user_one_at_a_time(self):
         asking, overlap = threading.Lock(), []
 
         def ask(prompt):
@@ -170,11 +171,12 @@ class ParallelForEachTest(unittest.TestCase):
         step = create_step({"kind": "parallel_for_each", "id": "e", "items": "input.list",
                             "max_parallel": 3, "workflow": {
                                 "steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
-                                          {"kind": "human", "id": "h", "transitions": ["n"],
-                                           "prompt": "{{input}}?"},
+                                          {"kind": "script", "id": "h", "transitions": ["n"],
+                                           "script": "a = ask_user(context['input']['output'])"
+                                                     "\nprint(json.dumps(a.to_dict()))"},
                                           {"kind": "final", "id": "f"}],
                                 "transitions": {"i": {"go": "h"}, "h": {"n": "f"}}}})
-        step.workflow.steps["h"]._ask = ask
+        step.workflow.steps["h"].asker = Asker(ask)
         out = step.run({"list": ["a", "b", "c"]})
         self.assertEqual([r["output"] for r in out["results"]], ["ok", "ok", "ok"])
         self.assertEqual(overlap, [])

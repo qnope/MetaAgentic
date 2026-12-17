@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from typing import Callable
+from typing import Callable, Sequence
 
 from ..schema import extract_json, validate
 from .tool_calls import ToolCallback
@@ -63,17 +63,19 @@ class Client(ABC):
     @abstractmethod
     def complete(self, prompt: str, system_prompt: str | None = None,
                  model: str | None = None, effort: str | None = None,
-                 json_schema: dict | None = None) -> str:
+                 json_schema: dict | None = None, files: Sequence[str] = ()) -> str:
         """Single harness call. `model` and `effort` override the client's defaults.
 
         `json_schema` is passed to the harness when it supports it natively;
-        nothing here checks the output.
+        nothing here checks the output. `files`: paths of files the prompt names (attached by
+        the user), which the harness must be allowed to read (`run` passes it only when not
+        empty).
         """
 
     def run(self, prompt: str, system_prompt: str | None = None,
             model: str | None = None, effort: str | None = None,
             json_schema: dict | None = None,
-            validator: Validator | None = None) -> str:
+            validator: Validator | None = None, files: Sequence[str] = ()) -> str:
         """Call the harness until the output is valid (at most `max_attempts` times).
 
         The output must satisfy `json_schema` (if given) and `validator` (if given).
@@ -84,7 +86,8 @@ class Client(ABC):
             checks.append(validator)
         current, errors = prompt, []
         for _ in range(self.max_attempts):
-            output = self.complete(current, system_prompt, model, effort, json_schema)
+            extra = {"files": list(files)} if files else {}
+            output = self.complete(current, system_prompt, model, effort, json_schema, **extra)
             errors = [e for check in checks for e in check(output)]
             if not errors:
                 return json.dumps(extract_json(output)) if json_schema else output

@@ -22,7 +22,6 @@ const FIELDS = {
   agentic: [["client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
             ["json_schema", "schema"], ["permissions", "permissions"], ["client_options", "json"]],
   script: [["language"], ["script", "text"]],
-  human: [["prompt", "text"], ["questions"]],
   workflow: [["path"]],
   box: [],
   parallel_for_each: [["items"], ["sub-workflow", "subworkflow"], ["max_parallel", "int"]],
@@ -32,7 +31,6 @@ const FIELDS = {
 const DEFAULTS = {
   agentic: () => ({ client: "claude", system_prompt: "", prompt: "{{previous}}" }),
   script: () => ({ script: "print('hello')" }),
-  human: () => ({ prompt: "" }),
   // A workflow step needs a non-empty `path` (checked by `WorkflowStep`): start from a
   // placeholder file name, like a parallel_for_each switched to a file.
   workflow: () => ({ path: "sub.json" }),
@@ -888,7 +886,7 @@ function Permissions({ step, clients, onCommit }) {
 }
 
 // Fields holding a template (`{{ref}}`) or an expression over references.
-const REF_FIELDS = { prompt: "template", system_prompt: "template", questions: "expr", items: "expr" };
+const REF_FIELDS = { prompt: "template", system_prompt: "template", items: "expr" };
 
 // Where a parallel_for_each step's sub-workflow is: inline (drawn inside the step, edited in
 // the graph) or in a JSON file (`path`).

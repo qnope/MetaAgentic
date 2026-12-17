@@ -1,6 +1,6 @@
 """Run a workflow JSON file:
 python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]
-                            [--log-dir DIR | --no-log].
+                            [--log-dir DIR | --no-log] [--ask browser|terminal].
 
 Besides stderr, each run is logged to files (`metaagentic/run_log.py`): a folder per run in
 `.metaagentic/logs` of the directory it is launched from (or `--log-dir`), holding `run.log` and one
@@ -13,6 +13,7 @@ import sys
 import threading
 
 from metaagentic import runs
+from metaagentic.ask_user import ASK_MODE_ENV, ASK_MODES
 from metaagentic.run_log import RunLog, new_run_directory
 from metaagentic.runs import LiveRun
 from metaagentic.steps import StepError
@@ -77,6 +78,11 @@ def main(argv=None) -> int:
                         help="directory the workflow runs in: agents and scripts use it as "
                              "their current directory (default: the current directory); "
                              "relative sub-workflow paths stay relative to the workflow file")
+    parser.add_argument("--ask", choices=ASK_MODES,
+                        help="where scripts ask the user (ask_user): in a browser page where "
+                             "images can be pasted and files dropped, or in the terminal "
+                             f"(e.g. over SSH) (default: ${ASK_MODE_ENV}, else browser; in "
+                             "the terminal, the answer @browser opens the page)")
     logs = parser.add_mutually_exclusive_group()
     logs.add_argument("--log-dir", metavar="DIR",
                       help="folder receiving a folder of log files per run (default: "
@@ -84,6 +90,8 @@ def main(argv=None) -> int:
     logs.add_argument("--no-log", action="store_true",
                       help="log to stderr only, write no log files")
     args = parser.parse_args(argv)
+    if args.ask:
+        os.environ[ASK_MODE_ENV] = args.ask
     if args.directory is not None and not os.path.isdir(args.directory):
         print(f"error: directory {args.directory!r} does not exist", file=sys.stderr)
         return 1

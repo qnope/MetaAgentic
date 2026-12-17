@@ -22,7 +22,6 @@ class ReferencesTest(unittest.TestCase):
         self.assertEqual(fields({"kind": "agentic", "json_schema": {
             "type": "object", "properties": {"a": {}}, "oneOf": [
                 {"properties": {"b": {}, "a": {}}}, {"allOf": [{"properties": {"c": {}}}]}]}}), ["a", "b", "c"])
-        self.assertEqual(fields({"kind": "human", "questions": "a.q"}), ["output", "prompt", "answers"])
         self.assertEqual(fields({"kind": "initial"}), [])
 
     def test_only_steps_that_can_run_before(self):
@@ -38,7 +37,7 @@ class ReferencesTest(unittest.TestCase):
     def test_loop_offers_own_output(self):
         r = step_references(self.wf, "ask")
         self.assertIn("ask.done", refs(r["prompt"]))
-        self.assertIn("answer.answers", refs(r["prompt"]))
+        self.assertIn("answer.output", refs(r["prompt"]))
         self.assertEqual(refs(step_references(self.wf, "start")["prompt"]), ["previous", "input"])
 
     def test_boxes_are_scoped(self):

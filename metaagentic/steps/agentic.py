@@ -17,6 +17,10 @@ class AgenticStep(Step):
     `{{input.x}}`, `{{previous}}`, see `template.py`); without any reference, the input is
     appended as JSON.
 
+    Files attached to the referenced outputs (`ask_user` answers: their paths are listed in
+    the rendered prompt) are given to the client too, so the harness may read them even
+    outside its working directory (`template.referenced_files`).
+
     The output is the agent's JSON object when it returns one (e.g. with `json_schema`),
     otherwise `{"output": <text>}`.
     """
@@ -55,10 +59,12 @@ class AgenticStep(Step):
             prompt, used = template.render(self.prompt, context or template.default_context(input))
         except StepError as e:
             raise StepError(f"agentic step {self.id!r}: {e}") from e
+        files = template.referenced_files(self.prompt, context or template.default_context(input))
         if not used:
             payload = json.dumps(input, indent=2, ensure_ascii=False)
             prompt = f"{prompt}\n\n{payload}" if prompt else payload
-        answer = self.agent.run(prompt)
+            files = template.attached_files(input)
+        answer = self.agent.run(prompt, files=files)
         if self.agent.json_schema is not None:
             try:
                 parsed = extract_json(answer)

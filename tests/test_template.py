@@ -1,9 +1,8 @@
 import unittest
 
 from metaagentic.agent import Agent
-from metaagentic.steps import (AgenticStep, FinalStep, HumanStep, InitialStep,
-                               StepError)
-from metaagentic.steps.human import ANSWER_HELP
+from metaagentic.ask_user import ASK_HELP, Asker
+from metaagentic.steps import AgenticStep, FinalStep, InitialStep, StepError
 from metaagentic.steps.template import references, rename, render
 from metaagentic.workflow import Workflow, WorkflowError
 from tests.fakes import FunctionStep
@@ -43,12 +42,6 @@ class TemplateTest(unittest.TestCase):
         self.assertEqual(rename(text, "plan", "draft"),
                          "{{history.draft}} {{history.draft.0.x?}} {{history}}")
 
-    def test_human_prompt(self):
-        asked = []
-        step = HumanStep("h", "Approve {{previous.plan}}?", ask=lambda m: asked.append(m) or "y")
-        step.run({"plan": "p"})
-        self.assertEqual(asked, ["Approve p?\n" + ANSWER_HELP + "\n> "])
-
 
 def loop_workflow(client):
     """plan -> review -> (retry -> plan | ok -> end); review approves on the second pass."""
@@ -73,7 +66,8 @@ def loop_workflow(client):
 
 
 def interview_workflow(questions, answers, client=None):
-    """ask (function, asks while `questions` is not exhausted) <-> answer (human) -> compile
+    """ask (function, asks while `questions` is not exhausted) <-> answer (function, the user)
+    -> compile
     (agent, prompt `{{history.answer}}|{{history.ask.0.questions}}`)."""
     asked = []
     rounds = iter(questions)
@@ -84,8 +78,11 @@ def interview_workflow(questions, answers, client=None):
     ask_step = FunctionStep("ask", ask)
     ask_step.transitions = ["done", "questions"]
     ask_step.conditions = {"done": "ask.done or len(history.answer) >= 3"}
-    answer = HumanStep("answer", "{{ask.questions}}",
-                       ask=lambda m: asked.append(m) or answers[len(asked) - 1])
+
+    def reply(d):
+        asked.append(d["questions"])
+        return {"prompt": d["questions"], "output": answers[len(asked) - 1]}
+    answer = FunctionStep("answer", reply)
     answer.transitions = ["next"]
     compile_ = AgenticStep("compile", Agent("compile", "", client or Echo()),
                            "{{history.answer}}|{{history.ask.0.questions}}")
@@ -103,7 +100,7 @@ class HistoryTest(unittest.TestCase):
         client = Echo()
         wf, asked = interview_workflow(["1. a?\n2. b?", "3. c?"], ["A, B", "C"], client)
         self.assertEqual(wf.run({"request": "r"}), {"output": "answer"})
-        self.assertEqual(asked, ["1. a?\n2. b?\n" + ANSWER_HELP + "\n> ", "3. c?\n> "])
+        self.assertEqual(asked, ["1. a?\n2. b?", "3. c?"])
         pairs = [{"prompt": "1. a?\n2. b?", "output": "A, B"}, {"prompt": "3. c?", "output": "C"}]
         self.assertEqual(client.prompts,
                          [render("{{x}}", {"x": pairs})[0] + "|1. a?\n2. b?"])
@@ -123,19 +120,17 @@ class HistoryTest(unittest.TestCase):
         with self.assertRaisesRegex(WorkflowError, "reserved"):
             wf.rename_step("reply", "history")
 
-    def test_questions_asked_one_by_one_across_rounds(self):
-        wf, asked = interview_workflow([["a?", "b?"], ["c?"]], ["A", "B", "C"])
-        answer = wf.steps["answer"]
-        answer.prompt, answer.questions = "", "ask.questions"
-        wf.run({})
-        self.assertEqual(asked, ["(1/2) a?\n" + ANSWER_HELP + "\n> ", "(2/2) b?\n> ", "(1/1) c?\n> "])
-        wf.rename_step("ask", "asker")
-        self.assertEqual(answer.questions, "asker.questions")
-
-    def test_interview_example_loads(self):
+    def test_interview_example(self):
         wf = Workflow.load("examples/interview.json")
-        self.assertEqual(wf.steps["answer"].questions, "ask.questions")
         self.assertIn("answer", wf.steps["compile"].references())
+        answer, asked, replies = wf.steps["answer"], [], iter(["A", "B"])
+        answer.asker = Asker(lambda m: asked.append(m) or next(replies))
+        out = answer.run({}, {"ask": {"questions": ["a?", "b?"]}})
+        self.assertEqual(asked, ["A few questions to clarify your request:\n\n(1/2) a?\n"
+                                 + ASK_HELP + "\n> ", "(2/2) b?\n> "])
+        self.assertEqual(out, {"answers": [{"question": "a?", "answer": "A", "files": []},
+                                           {"question": "b?", "answer": "B", "files": []}],
+                               "output": "a?\nA\n\nb?\nB"})
 
     def test_ticket_example_loads(self):
         wf = Workflow.load("examples/ticket.json")
@@ -156,7 +151,8 @@ class WorkflowReferencesTest(unittest.TestCase):
         def build(prompt):
             return Workflow.from_dict({"steps": [
                 {"kind": "initial", "id": "start", "transitions": ["next"]},
-                {"kind": "human", "id": "h", "prompt": prompt, "transitions": ["n"]},
+                {"kind": "agentic", "id": "h", "client": "claude", "prompt": prompt,
+                 "transitions": ["n"]},
                 {"kind": "final", "id": "end"}],
                 "transitions": {"start": {"next": "h"}, "h": {"n": "end"}}})
         with self.assertRaisesRegex(WorkflowError, "references unknown step 'reviw'"):
@@ -184,7 +180,8 @@ class WorkflowReferencesTest(unittest.TestCase):
     def test_box_has_its_own_scope(self):
         inner = {"steps": [
             {"kind": "initial", "id": "i", "transitions": ["n"]},
-            {"kind": "human", "id": "h", "prompt": "{{input.q}}|{{outer?}}", "transitions": ["n"]},
+            {"kind": "agentic", "id": "h", "client": "claude", "prompt": "{{input.q}}|{{outer?}}",
+             "transitions": ["n"]},
             {"kind": "final", "id": "f"}], "transitions": {"i": {"n": "h"}, "h": {"n": "f"}}}
         with self.assertRaisesRegex(StepError, "unknown step 'outer'"):
             Workflow.from_dict({"steps": [

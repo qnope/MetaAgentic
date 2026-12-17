@@ -18,7 +18,7 @@
         }
       }
     },
-    {"kind": "human", "id": "answer", "prompt": "A few questions to clarify your request:", "questions": "ask.questions", "transitions": ["next"]},
+    {"kind": "script", "id": "answer", "transitions": ["next"], "script": "qs = context[\"ask\"].get(\"questions\") or []\nif isinstance(qs, str):\n    qs = [qs]\nanswers = []\nfor i, q in enumerate(qs, 1):\n    intro = \"A few questions to clarify your request:\\n\\n\" if i == 1 else \"\"\n    a = ask_user(f\"{intro}({i}/{len(qs)}) {q}\")\n    answers.append({\"question\": q, \"answer\": a.text, \"files\": [str(f) for f in a.files]})\ntext = \"\\n\\n\".join(f\"{x['question']}\\n{x['answer']}\" for x in answers)\nprint(json.dumps({\"answers\": answers, \"output\": text}))\n"},
     {
       "kind": "agentic", "id": "compile", "client": "claude", "transitions": ["next"],
       "system_prompt": "You write clear, self-contained prompts for AI agents.",
