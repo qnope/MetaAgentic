@@ -1,11 +1,14 @@
-"""Run a workflow JSON file:
-python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]
-                            [--log-dir DIR | --no-log] [--ask browser|terminal].
+"""Runs a workflow JSON file:
 
-Besides stderr, each run is logged to files (`metaagentic/run_log.py`): a folder per run in
-`.metaagentic/logs` of the directory it is launched from (or `--log-dir`), holding `run.log` and one
-file per parallel_for_each element, plus `run.json` and `events.jsonl` through which the designer
-follows the run live (`metaagentic/runs.py`)."""
+python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]
+                            [--log-dir DIR | --no-log] [--ask browser|terminal]
+
+What happens is printed on the error output and, unless `--no-log` is given, written to
+files (`metaagentic/run_log.py`): one folder per run, in `.metaagentic/logs` of the
+directory the command is launched from (or in `--log-dir`). The folder holds `run.log`, one
+file per parallel_for_each element, and `run.json` + `events.jsonl`, through which the
+designer follows the run live (`metaagentic/runs.py`).
+"""
 import argparse
 import json
 import os
@@ -14,61 +17,104 @@ import threading
 
 from metaagentic import runs
 from metaagentic.ask_user import ASK_MODE_ENV, ASK_MODES
+from metaagentic.json_files import to_json
 from metaagentic.run_log import RunLog, new_run_directory
 from metaagentic.runs import LiveRun
 from metaagentic.steps import StepError
 from metaagentic.workflow import Workflow, WorkflowError
 
 
-#: Folder of the log files, relative to the directory execute_workflow is launched from.
+# Folder of the log files, relative to the directory the command is launched from.
 DEFAULT_LOG_DIR = os.path.join(".metaagentic", "logs")
 
-_LOG_LOCK = threading.Lock()
-_RUN_LOG: RunLog | None = None  # files of the run in progress, if any
-_LIVE: LiveRun | None = None  # its live state, followed by the designer (runs.py)
+EXIT_CODE_SUCCESS = 0
+EXIT_CODE_ERROR = 1
 
 
-def log(line: str, step_id: str | None = None) -> None:
-    """Writes one log line to stderr and to the run's log files (`step_id`: the step it is
-    about, to also write it to the files of the for-each elements running it); parallel runs
-    (parallel_for_each) never mix lines."""
-    with _LOG_LOCK:
-        sys.stderr.write(line + "\n")
-        sys.stderr.flush()
-        if _RUN_LOG is not None:  # under the same lock: lines in the same order
-            _RUN_LOG.write(line, step_id)
+class RunReporter:
+    """Tells what happens during a run: on the error output, in the log files of the run
+    and in its live state, which the designer follows. Without log files (`--no-log`),
+    only on the error output."""
 
+    def __init__(self):
+        self.run_log: RunLog | None = None
+        self.live_run: LiveRun | None = None
+        # Parallel runs (parallel_for_each) write one line at a time, in the same order on
+        # the error output and in the files.
+        self._lock = threading.Lock()
 
-def log_event(event, step_id, label, target):
-    """Logs the events of the workflow and of its sub-workflows, whose step ids are prefixed
-    with the step running them: `box/step`, `for_each[2]/step` (run 2 of a for-each)."""
-    if _LIVE is not None:
-        _LIVE.on_event(event, step_id, label, target)
-    if event == "output":  # in events.jsonl only (the designer shows it), not in the logs
-        return
-    if event == "enter":
-        log(f"[step] {step_id}", step_id)
-    elif event == "debug":
-        text = target if isinstance(target, str) else json.dumps(target, ensure_ascii=False)
-        log(f"[debug] {step_id}: {text}", step_id)
-    else:
-        log(f"[transition] {step_id} --{label}--> {target}", step_id)
+    def start_log_files(self, log_directory: str, workflow_file: str, workflow: Workflow,
+                        workflow_input, run_directory: str | None) -> None:
+        """Creates the log folder of the run and writes what the run is."""
+        workflow_file_name = os.path.splitext(os.path.basename(workflow_file))[0]
+        self.run_log = RunLog(new_run_directory(log_directory, workflow_file_name))
+        sys.stderr.write(f"[log] {self.run_log.path}\n")
+        self.run_log.write(f"[workflow] {os.path.abspath(workflow_file)}")
+        self.run_log.write(f"[directory] {os.path.abspath(run_directory or '.')}")
+        self.run_log.write(f"[input] {to_json(workflow_input)}")
+        definition = runs.expand(workflow.to_dict(), workflow_file)
+        self.live_run = LiveRun(self.run_log.path, workflow_file, definition,
+                                workflow_input, run_directory)
 
+    def log(self, line: str, step_id: str | None = None) -> None:
+        """Writes one line on the error output and in the log files. `step_id` is the step
+        the line is about: the line also goes to the files of the for-each elements that
+        step runs in."""
+        with self._lock:
+            sys.stderr.write(line + "\n")
+            sys.stderr.flush()
+            if self.run_log is not None:
+                self.run_log.write(line, step_id)
 
-def to_json(value) -> str:
-    return json.dumps(value, ensure_ascii=False, default=str)
+    def on_event(self, event, step_id, label, target) -> None:
+        """Receives the events of the workflow and of its sub-workflows, whose step ids
+        are prefixed with the step running them: `box/step`, `for_each[2]/step`."""
+        if self.live_run is not None:
+            self.live_run.on_event(event, step_id, label, target)
+        if event == "output":
+            # Outputs are only kept in events.jsonl, for the designer.
+            return
+        if event == "enter":
+            self.log(f"[step] {step_id}", step_id)
+        elif event == "debug":
+            debug_text = target if isinstance(target, str) else json.dumps(
+                target, ensure_ascii=False)
+            self.log(f"[debug] {step_id}: {debug_text}", step_id)
+        else:
+            self.log(f"[transition] {step_id} --{label}--> {target}", step_id)
+
+    def run_succeeded(self, result) -> None:
+        if self.run_log is not None:
+            self.run_log.write(f"[result] {to_json(result)}")
+        if self.live_run is not None:
+            self.live_run.finish(runs.DONE, result=result)
+
+    def run_failed(self, error_text: str, status: str = runs.FAILED) -> None:
+        if self.run_log is not None:
+            self.run_log.write(f"[error] {error_text}")
+        if self.live_run is not None:
+            self.live_run.finish(status, error=error_text)
+
+    def close(self) -> None:
+        if self.run_log is not None:
+            self.run_log.close()
+            self.run_log = None
+        self.live_run = None
 
 
 def parse_input(text: str) -> dict | str:
-    """A JSON object as is; a JSON string as its value; any other text as is (a string)."""
+    """The workflow input written on the command line: a JSON object gives that object, a
+    JSON string gives its text, anything else is taken as plain text."""
     try:
-        value = json.loads(text)
+        json_value = json.loads(text)
     except ValueError:
         return text
-    return value if isinstance(value, (dict, str)) else text
+    if isinstance(json_value, (dict, str)):
+        return json_value
+    return text
 
 
-def main(argv=None) -> int:
+def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Execute a MetaAgentic workflow.")
     parser.add_argument("workflow", help="path to the workflow JSON file")
     parser.add_argument("--input", default="{}",
@@ -83,64 +129,54 @@ def main(argv=None) -> int:
                              "images can be pasted and files dropped, or in the terminal "
                              f"(e.g. over SSH) (default: ${ASK_MODE_ENV}, else browser; in "
                              "the terminal, the answer @browser opens the page)")
-    logs = parser.add_mutually_exclusive_group()
-    logs.add_argument("--log-dir", metavar="DIR",
-                      help="folder receiving a folder of log files per run (default: "
-                           f"{DEFAULT_LOG_DIR} in the current directory, even with --directory)")
-    logs.add_argument("--no-log", action="store_true",
-                      help="log to stderr only, write no log files")
-    args = parser.parse_args(argv)
-    if args.ask:
-        os.environ[ASK_MODE_ENV] = args.ask
-    if args.directory is not None and not os.path.isdir(args.directory):
-        print(f"error: directory {args.directory!r} does not exist", file=sys.stderr)
-        return 1
-    global _RUN_LOG, _LIVE
-    previous_cwd = os.getcwd()
+    log_options = parser.add_mutually_exclusive_group()
+    log_options.add_argument(
+        "--log-dir", metavar="DIR",
+        help="folder receiving a folder of log files per run (default: "
+             f"{DEFAULT_LOG_DIR} in the current directory, even with --directory)")
+    log_options.add_argument("--no-log", action="store_true",
+                             help="log to stderr only, write no log files")
+    return parser
+
+
+def main(argv=None) -> int:
+    arguments = build_argument_parser().parse_args(argv)
+    if arguments.ask:
+        os.environ[ASK_MODE_ENV] = arguments.ask
+    if arguments.directory is not None and not os.path.isdir(arguments.directory):
+        print(f"error: directory {arguments.directory!r} does not exist", file=sys.stderr)
+        return EXIT_CODE_ERROR
+
+    reporter = RunReporter()
+    directory_of_the_caller = os.getcwd()
     try:
-        initial = parse_input(args.input)
-        workflow = Workflow.load(args.workflow)  # the workflow path is relative to the caller's cwd
-        if not args.no_log:
-            # Relative to the caller's cwd, not to --directory (resolved before the chdir).
-            log_dir = os.path.abspath(args.log_dir or DEFAULT_LOG_DIR)
-            name = os.path.splitext(os.path.basename(args.workflow))[0]
-            _RUN_LOG = RunLog(new_run_directory(log_dir, name))
-            sys.stderr.write(f"[log] {_RUN_LOG.path}\n")
-            _RUN_LOG.write(f"[workflow] {os.path.abspath(args.workflow)}")
-            _RUN_LOG.write(f"[directory] {os.path.abspath(args.directory or '.')}")
-            _RUN_LOG.write(f"[input] {to_json(initial)}")
-            _LIVE = LiveRun(_RUN_LOG.path, args.workflow,
-                            runs.expand(workflow.to_dict(), args.workflow), initial,
-                            args.directory)
-        if args.directory is not None:
-            os.chdir(args.directory)
-        result = workflow.run(initial, on_event=log_event)
-        if _RUN_LOG is not None:
-            _RUN_LOG.write(f"[result] {to_json(result)}")
-        if _LIVE is not None:
-            _LIVE.finish(runs.DONE, result=result)
-    except (WorkflowError, StepError, ValueError, OSError) as e:
-        print(f"error: {e}", file=sys.stderr)
-        if _RUN_LOG is not None:
-            _RUN_LOG.write(f"[error] {e}")
-        if _LIVE is not None:
-            _LIVE.finish(runs.FAILED, error=str(e))
-        return 1
-    except BaseException as e:  # e.g. Ctrl+C: say so in the log, then let it through
-        if _RUN_LOG is not None:
-            _RUN_LOG.write(f"[error] {type(e).__name__}: {e}")
-        if _LIVE is not None:
-            _LIVE.finish(runs.INTERRUPTED if isinstance(e, KeyboardInterrupt) else runs.FAILED,
-                         error=f"{type(e).__name__}: {e}")
+        workflow_input = parse_input(arguments.input)
+        # The workflow file and the log folder are relative to the directory of the
+        # caller, not to --directory: both are found before changing directory.
+        workflow = Workflow.load(arguments.workflow)
+        if not arguments.no_log:
+            log_directory = os.path.abspath(arguments.log_dir or DEFAULT_LOG_DIR)
+            reporter.start_log_files(log_directory, arguments.workflow, workflow,
+                                     workflow_input, arguments.directory)
+        if arguments.directory is not None:
+            os.chdir(arguments.directory)
+        result = workflow.run(workflow_input, on_event=reporter.on_event)
+        reporter.run_succeeded(result)
+    except (WorkflowError, StepError, ValueError, OSError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        reporter.run_failed(str(error))
+        return EXIT_CODE_ERROR
+    except BaseException as error:
+        # For instance Ctrl+C: it is written in the log, then raised again.
+        was_interrupted = isinstance(error, KeyboardInterrupt)
+        reporter.run_failed(f"{type(error).__name__}: {error}",
+                            runs.INTERRUPTED if was_interrupted else runs.FAILED)
         raise
     finally:
-        os.chdir(previous_cwd)
-        if _RUN_LOG is not None:
-            _RUN_LOG.close()
-            _RUN_LOG = None
-        _LIVE = None
+        os.chdir(directory_of_the_caller)
+        reporter.close()
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    return 0
+    return EXIT_CODE_SUCCESS
 
 
 if __name__ == "__main__":

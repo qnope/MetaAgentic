@@ -1,10 +1,13 @@
 """Asks an `ask_user` question in a browser window instead of the terminal.
 
-A terminal only passes text: in a browser page the user can also paste an image (a
-screenshot, Ctrl+V / Cmd+V), drag and drop files, pick them, and type several lines. The
-page is served on `127.0.0.1` (OS-chosen port) under a random token, opened with
-`webbrowser`, and answers with `{"text", "files": [{"name", "data": base64}]}`: the files
-are saved under `<tmp>/metaagentic-uploads/<time>-<random>/` and the paths returned.
+A terminal only passes text. In a browser page the user can also paste an image (a
+screenshot), drag and drop files, pick them, and type several lines.
+
+The page is served by a small web server on this computer only (`127.0.0.1`, a port chosen
+by the system), under a random token, and opened with `webbrowser`. The page sends the
+answer as `{"text", "files": [{"name", "data": base64}]}`: the files are saved under
+`<temporary folder>/metaagentic-uploads/<time>-<random>/`.
+
 Standard library only, so it works the same on Linux, macOS and Windows.
 """
 from __future__ import annotations
@@ -23,266 +26,197 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable
 
-#: Largest answer accepted (files included, base64), in bytes.
+from .ask_browser_page import PAGE_TEMPLATE
+
+# Largest answer accepted, in bytes (attached files included, encoded in base64).
 MAX_ANSWER = 200 * 1024 * 1024
+UPLOADS_FOLDER_NAME = "metaagentic-uploads"
+LONGEST_FILE_NAME = 120
+CHARACTERS_FORBIDDEN_IN_FILE_NAMES = r'[\\/:*?"<>|\x00-\x1f]'
+SECONDS_BETWEEN_CHECKS = 0.2
+
+HTML = "text/html; charset=utf-8"
+PLAIN_TEXT = "text/plain"
+JSON = "application/json"
+ANY_FILE = "application/octet-stream"
+
+
+class QuestionServer(ThreadingHTTPServer):
+    """Web server of one question: it also holds the question and, later, its answer."""
+    daemon_threads = True
+
+    def __init__(self, question: str, shown_files: list[str]):
+        # Port 0: the system chooses a free port.
+        super().__init__(("127.0.0.1", 0), QuestionHandler)
+        self.question = question
+        self.shown_files = shown_files
+        self.token = secrets.token_urlsafe(16)
+        self.was_answered = threading.Event()
+        self.answer_text = ""
+        self.answer_files: list[str] = []
+
+    @property
+    def url(self) -> str:
+        port = self.server_address[1]
+        return f"http://127.0.0.1:{port}/{self.token}/"
+
+
+class QuestionHandler(BaseHTTPRequestHandler):
+    """Answers the requests of the page: the page itself, the files shown with the
+    question, and the answer the page sends."""
+    server: QuestionServer
+
+    def log_message(self, *arguments):
+        """Prints nothing: requests are not logged on the terminal."""
+
+    def send_content(self, status: int, body: bytes, content_type: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_not_found(self) -> None:
+        self.send_content(404, b"not found", PLAIN_TEXT)
+
+    def do_GET(self):
+        path_without_query = self.path.split("?")[0]
+        path_parts = path_without_query.strip("/").split("/")
+        if path_parts[0] != self.server.token:
+            return self.send_not_found()
+        if len(path_parts) == 1:
+            if not path_without_query.endswith("/"):
+                return self.redirect_to_page()
+            return self.send_page()
+        if len(path_parts) == 3 and path_parts[1] == "file" and path_parts[2].isdigit():
+            file_index = int(path_parts[2])
+            if file_index < len(self.server.shown_files):
+                return self.send_shown_file(self.server.shown_files[file_index])
+        self.send_not_found()
+
+    def redirect_to_page(self) -> None:
+        """The relative links of the page only work when its address ends with `/`."""
+        self.send_response(301)
+        self.send_header("Location", f"/{self.server.token}/")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def send_page(self) -> None:
+        page = build_page(self.server.question, self.server.shown_files,
+                          self.server.was_answered.is_set())
+        self.send_content(200, page.encode("utf-8"), HTML)
+
+    def send_shown_file(self, path: str) -> None:
+        try:
+            with open(path, "rb") as shown_file:
+                file_content = shown_file.read()
+        except OSError:
+            return self.send_content(404, b"cannot read the file", PLAIN_TEXT)
+        content_type = mimetypes.guess_type(path)[0] or ANY_FILE
+        self.send_content(200, file_content, content_type)
+
+    def do_POST(self):
+        if self.path.strip("/") != f"{self.server.token}/answer":
+            return self.send_not_found()
+        answer_length = int(self.headers.get("Content-Length") or 0)
+        if answer_length > MAX_ANSWER:
+            return self.send_content(413, b"answer too large", PLAIN_TEXT)
+        if self.server.was_answered.is_set():
+            return self.send_content(409, b"already answered", PLAIN_TEXT)
+        try:
+            answer = json.loads(self.rfile.read(answer_length).decode("utf-8"))
+            self.server.answer_text = str(answer.get("text", ""))
+            self.server.answer_files = save_uploaded_files(answer.get("files") or [])
+        except (ValueError, TypeError, AttributeError, OSError) as error:
+            return self.send_content(400, f"invalid answer: {error}".encode(), PLAIN_TEXT)
+        self.server.was_answered.set()
+        self.send_content(200, b'{"ok": true}', JSON)
 
 
 def ask_in_browser(question: str, files: list[str] = (),
                    opener: Callable[[str], object] = webbrowser.open,
                    announce: Callable[[str], object] = print) -> tuple[str, list[str]]:
-    """Shows `question` (and `files`: images are previewed, others can be opened) in a
-    browser page and waits for the answer; returns `(text, paths of the attached files)`.
-    `announce` gets a line naming the page's URL (to open it by hand if needed)."""
-    token = secrets.token_urlsafe(16)
-    done = threading.Event()
-    answer: dict = {}
-    shown = [os.fspath(f) for f in files]
+    """Shows `question` in a browser page, waits for the answer and returns
+    (text, paths of the attached files).
 
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, *args):  # no access log on the terminal
-            pass
-
-        def _send(self, code: int, body: bytes, content_type: str) -> None:
-            self.send_response(code)
-            self.send_header("Content-Type", content_type)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(body)
-
-        def do_GET(self):
-            parts = self.path.split("?")[0].strip("/").split("/")
-            if parts[0] != token:
-                return self._send(404, b"not found", "text/plain")
-            if len(parts) == 1 and not self.path.split("?")[0].endswith("/"):
-                self.send_response(301)  # relative links of the page need the slash
-                self.send_header("Location", f"/{token}/")
-                self.send_header("Content-Length", "0")
-                return self.end_headers()
-            if len(parts) == 1:
-                return self._send(200, _page(question, shown, done.is_set()).encode("utf-8"),
-                                  "text/html; charset=utf-8")
-            if len(parts) == 3 and parts[1] == "file" and parts[2].isdigit() \
-                    and int(parts[2]) < len(shown):
-                path = shown[int(parts[2])]
-                try:
-                    with open(path, "rb") as f:
-                        data = f.read()
-                except OSError:
-                    return self._send(404, b"cannot read the file", "text/plain")
-                kind = mimetypes.guess_type(path)[0] or "application/octet-stream"
-                return self._send(200, data, kind)
-            self._send(404, b"not found", "text/plain")
-
-        def do_POST(self):
-            if self.path.strip("/") != f"{token}/answer":
-                return self._send(404, b"not found", "text/plain")
-            length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_ANSWER:
-                return self._send(413, b"answer too large", "text/plain")
-            if done.is_set():
-                return self._send(409, b"already answered", "text/plain")
-            try:
-                data = json.loads(self.rfile.read(length).decode("utf-8"))
-                answer["text"] = str(data.get("text", ""))
-                answer["files"] = _save(data.get("files") or [])
-            except (ValueError, TypeError, AttributeError, OSError) as e:
-                return self._send(400, f"invalid answer: {e}".encode(), "text/plain")
-            done.set()
-            self._send(200, b'{"ok": true}', "application/json")
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.daemon_threads = True
-    url = f"http://127.0.0.1:{server.server_address[1]}/{token}/"
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    `files` are shown with the question: images are previewed, other files can be opened.
+    `opener` opens the page. `announce` receives a line giving the address of the page, to
+    open it by hand if needed."""
+    shown_files = [os.fspath(file) for file in files]
+    server = QuestionServer(question, shown_files)
+    serving_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    serving_thread.start()
     try:
-        announce(f"Answer in your browser: {url}")
+        announce(f"Answer in your browser: {server.url}")
         try:
-            opener(url)
-        except Exception:  # no browser: the URL above can still be opened by hand
+            opener(server.url)
+        except Exception:
+            # No browser: the address announced above can still be opened by hand.
             pass
-        while not done.wait(0.2):  # a timeout keeps Ctrl+C working on Windows
+        # Waiting a little at a time keeps Ctrl+C working on Windows.
+        while not server.was_answered.wait(SECONDS_BETWEEN_CHECKS):
             pass
-        time.sleep(0.2)  # lets the page get its confirmation
+        # Leaves the page the time to receive the confirmation.
+        time.sleep(SECONDS_BETWEEN_CHECKS)
     finally:
         server.shutdown()
         server.server_close()
-    return answer["text"], answer["files"]
+    return server.answer_text, server.answer_files
 
 
-def _save(files: list) -> list[str]:
-    """Writes the uploaded files (`{"name", "data": base64}`) to a new folder; their paths."""
-    if not files:
+def save_uploaded_files(uploaded_files: list) -> list[str]:
+    """Writes the files sent by the page (`{"name", "data": base64}`) to a new folder and
+    returns their paths."""
+    if not uploaded_files:
         return []
-    root = os.path.join(tempfile.gettempdir(), "metaagentic-uploads")
-    os.makedirs(root, exist_ok=True)
-    folder = tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=root)
+    uploads_folder = os.path.join(tempfile.gettempdir(), UPLOADS_FOLDER_NAME)
+    os.makedirs(uploads_folder, exist_ok=True)
+    folder = tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=uploads_folder)
     paths = []
-    for i, item in enumerate(files):
-        name = _safe_name(str(item.get("name") or f"file-{i + 1}"))
-        stem, ext = os.path.splitext(name)
-        path, n = os.path.join(folder, name), 1
-        while os.path.exists(path):
-            n += 1
-            path = os.path.join(folder, f"{stem}-{n}{ext}")
-        with open(path, "wb") as f:
-            f.write(base64.b64decode(str(item.get("data", "")), validate=True))
+    for file_number, uploaded_file in enumerate(uploaded_files, start=1):
+        file_name = safe_file_name(str(uploaded_file.get("name") or f"file-{file_number}"))
+        path = unused_path(folder, file_name)
+        file_content = base64.b64decode(str(uploaded_file.get("data", "")), validate=True)
+        with open(path, "wb") as saved_file:
+            saved_file.write(file_content)
         paths.append(path)
     return paths
 
 
-def _safe_name(name: str) -> str:
-    """A file name valid on every OS (no folder, no reserved character)."""
-    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", os.path.basename(name)).strip(" .")
-    return name[:120] or "file"
+def unused_path(folder: str, file_name: str) -> str:
+    """The path of `file_name` in `folder`; when it is taken, a number is added to the
+    name (`photo-2.png`, `photo-3.png`...)."""
+    name_without_extension, extension = os.path.splitext(file_name)
+    path = os.path.join(folder, file_name)
+    number = 1
+    while os.path.exists(path):
+        number += 1
+        path = os.path.join(folder, f"{name_without_extension}-{number}{extension}")
+    return path
 
 
-def _page(question: str, files: list[str], answered: bool) -> str:
-    config = json.dumps({"files": [{"name": os.path.basename(f), "path": f,
-                                    "image": (mimetypes.guess_type(f)[0] or "")
-                                    .startswith("image/")} for f in files],
-                         "answered": answered}).replace("<", "\\u003c")
-    return _PAGE.replace("{{QUESTION}}", html.escape(question)).replace("{{CONFIG}}", config)
+def safe_file_name(file_name: str) -> str:
+    """A file name valid on every system: no folder, no forbidden character."""
+    name_without_folder = os.path.basename(file_name)
+    safe_name = re.sub(CHARACTERS_FORBIDDEN_IN_FILE_NAMES, "_", name_without_folder)
+    safe_name = safe_name.strip(" .")
+    return safe_name[:LONGEST_FILE_NAME] or "file"
 
 
-_PAGE = """<!DOCTYPE html>
-<html lang="fr"><head><meta charset="utf-8"><title>MetaAgentic · question</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-:root { color-scheme: dark; }
-* { box-sizing: border-box; }
-body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-  background: #15171c; color: #e6e8ee; display: flex; justify-content: center; }
-main { width: min(860px, 100%); padding: 28px 24px 40px; }
-h1 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #8a90a0;
-  margin: 0 0 10px; font-weight: 600; }
-.question { white-space: pre-wrap; background: #1e2129; border: 1px solid #2c303b;
-  border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
-.shown { display: flex; flex-wrap: wrap; gap: 10px; margin: -4px 0 16px; }
-.shown a { color: #8ab4ff; }
-.shown img { max-width: 260px; max-height: 180px; border-radius: 6px; display: block;
-  border: 1px solid #2c303b; }
-textarea { width: 100%; min-height: 170px; resize: vertical; background: #0f1115;
-  color: #e6e8ee; border: 1px solid #2c303b; border-radius: 10px; padding: 12px 14px;
-  font: inherit; outline: none; }
-textarea:focus { border-color: #5b8def; }
-.drop { margin-top: 12px; border: 2px dashed #39404f; border-radius: 10px; padding: 14px;
-  text-align: center; color: #8a90a0; }
-body.dragging .drop { border-color: #5b8def; color: #cfe0ff; background: #1b2438; }
-.drop button { background: none; border: none; color: #8ab4ff; cursor: pointer;
-  font: inherit; text-decoration: underline; padding: 0; }
-.files { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
-.file { position: relative; background: #1e2129; border: 1px solid #2c303b;
-  border-radius: 8px; padding: 6px; width: 150px; font-size: 12px; color: #b8bdc9; }
-.file img { width: 100%; height: 96px; object-fit: cover; border-radius: 4px; display: block; }
-.file .icon { height: 96px; display: flex; align-items: center; justify-content: center;
-  font-size: 30px; color: #5b6272; }
-.file .name { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.file .rm { position: absolute; top: 2px; right: 4px; background: #000a; border: none;
-  color: #fff; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; }
-.actions { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
-.send { background: #5b8def; color: #fff; border: none; border-radius: 8px;
-  padding: 9px 20px; font: inherit; font-weight: 600; cursor: pointer; }
-.send:disabled { opacity: .5; cursor: default; }
-.hint { color: #8a90a0; font-size: 13px; }
-.sent { background: #17301f; border: 1px solid #2d5a3a; color: #b6e3c1; border-radius: 10px;
-  padding: 14px 16px; }
-.error { color: #ff8a8a; }
-</style></head>
-<body>
-<main>
-  <h1>MetaAgentic · question</h1>
-  <div class="question">{{QUESTION}}</div>
-  <div class="shown" id="shown"></div>
-  <div id="form">
-    <textarea id="text" placeholder="Ta réponse…" autofocus></textarea>
-    <div class="drop">Colle une image (Ctrl+V / ⌘V), glisse des fichiers ici,
-      ou <button type="button" id="pick">choisis des fichiers</button>
-      <input type="file" id="input" multiple hidden></div>
-    <div class="files" id="files"></div>
-    <div class="actions">
-      <button class="send" id="send">Envoyer</button>
-      <span class="hint">Ctrl+Entrée / ⌘+Entrée pour envoyer</span>
-      <span class="error" id="error"></span>
-    </div>
-  </div>
-</main>
-<script>
-const config = {{CONFIG}};
-const attached = [];
-const $ = (id) => document.getElementById(id);
+def is_image(path: str) -> bool:
+    content_type = mimetypes.guess_type(path)[0] or ""
+    return content_type.startswith("image/")
 
-config.files.forEach((f, i) => {
-  const link = document.createElement("a");
-  link.href = "file/" + i; link.target = "_blank"; link.title = f.path;
-  if (f.image) { const img = document.createElement("img"); img.src = link.href; img.alt = f.name; link.append(img); }
-  else link.textContent = f.name;
-  $("shown").append(link);
-});
 
-function render() {
-  const box = $("files"); box.innerHTML = "";
-  attached.forEach((file, i) => {
-    const el = document.createElement("div"); el.className = "file";
-    if (file.type.startsWith("image/")) {
-      const img = document.createElement("img"); img.src = URL.createObjectURL(file); el.append(img);
-    } else { const icon = document.createElement("div"); icon.className = "icon"; icon.textContent = "📄"; el.append(icon); }
-    const name = document.createElement("div"); name.className = "name"; name.textContent = file.name; name.title = file.name;
-    const rm = document.createElement("button"); rm.className = "rm"; rm.textContent = "×"; rm.title = "Retirer";
-    rm.onclick = () => { attached.splice(i, 1); render(); };
-    el.append(name, rm); box.append(el);
-  });
-}
-function add(files) {
-  for (const file of files) {
-    if (!file.name || file.name === "image.png") {
-      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
-      const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
-      attached.push(new File([file], `capture-${stamp}-${attached.length + 1}.${ext}`, { type: file.type }));
-    } else attached.push(file);
-  }
-  render();
-}
-
-document.addEventListener("paste", (e) => {
-  const files = [...(e.clipboardData?.files || [])];
-  if (files.length) { e.preventDefault(); add(files); }
-});
-let depth = 0;
-document.addEventListener("dragenter", (e) => { e.preventDefault(); depth++; document.body.classList.add("dragging"); });
-document.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dragging"); } });
-document.addEventListener("dragover", (e) => e.preventDefault());
-document.addEventListener("drop", (e) => {
-  e.preventDefault(); depth = 0; document.body.classList.remove("dragging");
-  add([...(e.dataTransfer?.files || [])]);
-});
-$("pick").onclick = () => $("input").click();
-$("input").onchange = (e) => { add([...e.target.files]); e.target.value = ""; };
-$("text").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
-});
-$("send").onclick = send;
-
-const base64 = (file) => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
-  reader.onerror = () => reject(reader.error);
-  reader.readAsDataURL(file);
-});
-function sent() {
-  $("form").innerHTML = '<div class="sent">Réponse envoyée. Tu peux fermer cet onglet.</div>';
-}
-async function send() {
-  $("send").disabled = true; $("error").textContent = "";
-  try {
-    const files = await Promise.all(attached.map(async (f) => ({ name: f.name, data: await base64(f) })));
-    const r = await fetch("answer", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: $("text").value, files }) });
-    if (!r.ok) throw new Error(await r.text());
-    sent();
-  } catch (err) { $("error").textContent = String(err.message || err); $("send").disabled = false; }
-}
-if (config.answered) sent();
-</script>
-</body></html>
-"""
+def build_page(question: str, shown_files: list[str], was_answered: bool) -> str:
+    """The HTML of the page asking `question`."""
+    page_config = {
+        "files": [{"name": os.path.basename(path), "path": path, "image": is_image(path)}
+                  for path in shown_files],
+        "answered": was_answered,
+    }
+    # "<" is escaped so that the JSON cannot close the <script> tag that holds it.
+    config_json = json.dumps(page_config).replace("<", "\\u003c")
+    page = PAGE_TEMPLATE.replace("{{QUESTION}}", html.escape(question))
+    return page.replace("{{CONFIG}}", config_json)

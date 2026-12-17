@@ -7,9 +7,9 @@ parser.add_argument("step_id")
 parser.add_argument("new_id")
 
 
-def edit(wf, args):
-    wf.rename_step(args.step_id, args.new_id)
-    return f"renamed step {args.step_id!r} to {args.new_id!r}"
+def edit(workflow, arguments):
+    workflow.rename_step(arguments.step_id, arguments.new_id)
+    return f"renamed step {arguments.step_id!r} to {arguments.new_id!r}"
 
 
 run_tool(parser, edit)

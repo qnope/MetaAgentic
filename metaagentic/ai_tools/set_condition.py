@@ -11,11 +11,12 @@ parser.add_argument("label")
 parser.add_argument("condition", nargs="?", default="")
 
 
-def edit(wf, args):
-    wf.set_condition(args.step_id, args.label, args.condition)
-    if args.condition.strip():
-        return f"transition {args.label!r} of {args.step_id!r} now requires {args.condition!r}"
-    return f"removed the condition of transition {args.label!r} of {args.step_id!r}"
+def edit(workflow, arguments):
+    step_id, label, condition = arguments.step_id, arguments.label, arguments.condition
+    workflow.set_condition(step_id, label, condition)
+    if condition.strip():
+        return f"transition {label!r} of {step_id!r} now requires {condition!r}"
+    return f"removed the condition of transition {label!r} of {step_id!r}"
 
 
 run_tool(parser, edit)

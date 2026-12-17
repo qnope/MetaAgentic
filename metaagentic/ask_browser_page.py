@@ -1,0 +1,147 @@
+"""The HTML page in which an `ask_user` question is asked (see `ask_browser.py`).
+
+`{{QUESTION}}` is replaced by the question and `{{CONFIG}}` by a JSON object
+`{"files": [{"name", "path", "image"}], "answered": bool}`.
+"""
+
+PAGE_TEMPLATE = """<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><title>MetaAgentic · question</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background: #15171c; color: #e6e8ee; display: flex; justify-content: center; }
+main { width: min(860px, 100%); padding: 28px 24px 40px; }
+h1 { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #8a90a0;
+  margin: 0 0 10px; font-weight: 600; }
+.question { white-space: pre-wrap; background: #1e2129; border: 1px solid #2c303b;
+  border-radius: 10px; padding: 14px 16px; margin-bottom: 16px; }
+.shown { display: flex; flex-wrap: wrap; gap: 10px; margin: -4px 0 16px; }
+.shown a { color: #8ab4ff; }
+.shown img { max-width: 260px; max-height: 180px; border-radius: 6px; display: block;
+  border: 1px solid #2c303b; }
+textarea { width: 100%; min-height: 170px; resize: vertical; background: #0f1115;
+  color: #e6e8ee; border: 1px solid #2c303b; border-radius: 10px; padding: 12px 14px;
+  font: inherit; outline: none; }
+textarea:focus { border-color: #5b8def; }
+.drop { margin-top: 12px; border: 2px dashed #39404f; border-radius: 10px; padding: 14px;
+  text-align: center; color: #8a90a0; }
+body.dragging .drop { border-color: #5b8def; color: #cfe0ff; background: #1b2438; }
+.drop button { background: none; border: none; color: #8ab4ff; cursor: pointer;
+  font: inherit; text-decoration: underline; padding: 0; }
+.files { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.file { position: relative; background: #1e2129; border: 1px solid #2c303b;
+  border-radius: 8px; padding: 6px; width: 150px; font-size: 12px; color: #b8bdc9; }
+.file img { width: 100%; height: 96px; object-fit: cover; border-radius: 4px; display: block; }
+.file .icon { height: 96px; display: flex; align-items: center; justify-content: center;
+  font-size: 30px; color: #5b6272; }
+.file .name { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file .rm { position: absolute; top: 2px; right: 4px; background: #000a; border: none;
+  color: #fff; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; }
+.actions { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.send { background: #5b8def; color: #fff; border: none; border-radius: 8px;
+  padding: 9px 20px; font: inherit; font-weight: 600; cursor: pointer; }
+.send:disabled { opacity: .5; cursor: default; }
+.hint { color: #8a90a0; font-size: 13px; }
+.sent { background: #17301f; border: 1px solid #2d5a3a; color: #b6e3c1; border-radius: 10px;
+  padding: 14px 16px; }
+.error { color: #ff8a8a; }
+</style></head>
+<body>
+<main>
+  <h1>MetaAgentic · question</h1>
+  <div class="question">{{QUESTION}}</div>
+  <div class="shown" id="shown"></div>
+  <div id="form">
+    <textarea id="text" placeholder="Ta réponse…" autofocus></textarea>
+    <div class="drop">Colle une image (Ctrl+V / ⌘V), glisse des fichiers ici,
+      ou <button type="button" id="pick">choisis des fichiers</button>
+      <input type="file" id="input" multiple hidden></div>
+    <div class="files" id="files"></div>
+    <div class="actions">
+      <button class="send" id="send">Envoyer</button>
+      <span class="hint">Ctrl+Entrée / ⌘+Entrée pour envoyer</span>
+      <span class="error" id="error"></span>
+    </div>
+  </div>
+</main>
+<script>
+const config = {{CONFIG}};
+const attached = [];
+const $ = (id) => document.getElementById(id);
+
+config.files.forEach((f, i) => {
+  const link = document.createElement("a");
+  link.href = "file/" + i; link.target = "_blank"; link.title = f.path;
+  if (f.image) { const img = document.createElement("img"); img.src = link.href; img.alt = f.name; link.append(img); }
+  else link.textContent = f.name;
+  $("shown").append(link);
+});
+
+function render() {
+  const box = $("files"); box.innerHTML = "";
+  attached.forEach((file, i) => {
+    const el = document.createElement("div"); el.className = "file";
+    if (file.type.startsWith("image/")) {
+      const img = document.createElement("img"); img.src = URL.createObjectURL(file); el.append(img);
+    } else { const icon = document.createElement("div"); icon.className = "icon"; icon.textContent = "📄"; el.append(icon); }
+    const name = document.createElement("div"); name.className = "name"; name.textContent = file.name; name.title = file.name;
+    const rm = document.createElement("button"); rm.className = "rm"; rm.textContent = "×"; rm.title = "Retirer";
+    rm.onclick = () => { attached.splice(i, 1); render(); };
+    el.append(name, rm); box.append(el);
+  });
+}
+function add(files) {
+  for (const file of files) {
+    if (!file.name || file.name === "image.png") {
+      const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+      const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+      attached.push(new File([file], `capture-${stamp}-${attached.length + 1}.${ext}`, { type: file.type }));
+    } else attached.push(file);
+  }
+  render();
+}
+
+document.addEventListener("paste", (e) => {
+  const files = [...(e.clipboardData?.files || [])];
+  if (files.length) { e.preventDefault(); add(files); }
+});
+let depth = 0;
+document.addEventListener("dragenter", (e) => { e.preventDefault(); depth++; document.body.classList.add("dragging"); });
+document.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dragging"); } });
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => {
+  e.preventDefault(); depth = 0; document.body.classList.remove("dragging");
+  add([...(e.dataTransfer?.files || [])]);
+});
+$("pick").onclick = () => $("input").click();
+$("input").onchange = (e) => { add([...e.target.files]); e.target.value = ""; };
+$("text").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
+});
+$("send").onclick = send;
+
+const base64 = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(file);
+});
+function sent() {
+  $("form").innerHTML = '<div class="sent">Réponse envoyée. Tu peux fermer cet onglet.</div>';
+}
+async function send() {
+  $("send").disabled = true; $("error").textContent = "";
+  try {
+    const files = await Promise.all(attached.map(async (f) => ({ name: f.name, data: await base64(f) })));
+    const r = await fetch("answer", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: $("text").value, files }) });
+    if (!r.ok) throw new Error(await r.text());
+    sent();
+  } catch (err) { $("error").textContent = String(err.message || err); $("send").disabled = false; }
+}
+if (config.answered) sent();
+</script>
+</body></html>
+"""

@@ -233,7 +233,7 @@ class UiTest(unittest.TestCase):
 
     def test_cursor_models_offered_without_their_effort_variants(self):
         # Cursor lists one model per effort: the picker offers the model and its efforts.
-        self.app._models["cursor"] = ["auto", "claude-opus-5-5-low", "claude-opus-5-5-high",
+        self.app._listed_models_by_client["cursor"] = ["auto", "claude-opus-5-5-low", "claude-opus-5-5-high",
                                       "gpt-5.5-high", "gpt-5.5-high-fast", "gpt-5.5-extra-high",
                                       "gemini-3.1-pro"]
         status, r = self.call("GET", "/api/clients/cursor/models")

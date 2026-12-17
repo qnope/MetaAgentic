@@ -9,12 +9,15 @@ parser.add_argument("step", type=json_object, help="step JSON object (kind, id, 
 parser.add_argument("--transition", "-t", action="append", default=[], metavar="LABEL=TARGET")
 
 
-def edit(wf, args):
-    wiring = dict(t.split("=", 1) for t in args.transition if "=" in t)
-    if len(wiring) != len(args.transition):
-        parser.error("--transition expects LABEL=TARGET")
-    step = create_step(args.step)
-    wf.add_step(step, wiring)
+def edit(workflow, arguments):
+    targets_by_label = {}
+    for label_and_target in arguments.transition:
+        label, separator, target = label_and_target.partition("=")
+        if not separator or label in targets_by_label:
+            parser.error("--transition expects LABEL=TARGET")
+        targets_by_label[label] = target
+    step = create_step(arguments.step)
+    workflow.add_step(step, targets_by_label)
     return f"added step {step.id!r}"
 
 

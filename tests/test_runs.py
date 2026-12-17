@@ -89,11 +89,11 @@ class RunsTest(unittest.TestCase):
         dead = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"],
                               capture_output=True, text=True)
         live.info["pid"] = int(dead.stdout)
-        runs._write_json(os.path.join(live.path, runs.RUN_FILE), live.info)
+        runs.write_json_file(os.path.join(live.path, runs.RUN_FILE), live.info)
         self.assertEqual(runs.list_runs()[0]["status"], runs.INTERRUPTED)
         live.finish(runs.DONE, result={})
         live.info["ended"] = "2000-01-01T00:00:00+00:00"
-        runs._write_json(os.path.join(live.path, runs.RUN_FILE), live.info)
+        runs.write_json_file(os.path.join(live.path, runs.RUN_FILE), live.info)
         self.assertEqual(runs.list_runs(), [])
         self.assertTrue(os.path.exists(os.path.join(live.path, runs.EVENTS_FILE)))
 

@@ -7,9 +7,9 @@ parser.add_argument("step_id")
 parser.add_argument("label")
 
 
-def edit(wf, args):
-    wf.remove_transition(args.step_id, args.label)
-    return f"removed transition {args.label!r} of {args.step_id!r}"
+def edit(workflow, arguments):
+    workflow.remove_transition(arguments.step_id, arguments.label)
+    return f"removed transition {arguments.label!r} of {arguments.step_id!r}"
 
 
 run_tool(parser, edit)

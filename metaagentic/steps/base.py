@@ -4,73 +4,71 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from typing import Any
 
-#: Data flowing between steps: a JSON-serializable dictionary.
+# The data passed from a step to the next one: a dictionary that can be written as JSON.
 Data = dict[str, Any]
 
-#: Key under which plain-text results are stored (agent answer, script stdout).
+# Key under which plain-text results are stored (agent answer, script output).
 OUTPUT_KEY = "output"
 
-
-#: Key a step sets in its output to pick which of its `transitions` to emit (removed before
-#: the output is passed on). Optional when the step has a single transition.
+# Key a step sets in its output to choose which of its transitions to emit. It is removed
+# before the output is passed on. Optional when the step has a single transition.
 TRANSITION_KEY = "transition"
-DEBUG_KEY = "debug"  # shown by the runner while executing; stays in the output
+
+# Key of a value shown while the workflow runs. It stays in the output.
+DEBUG_KEY = "debug"
 
 
 class StepError(RuntimeError):
-    """Raised when a step fails or is misconfigured."""
+    """Raised when a step fails or is badly configured."""
 
 
 class Step(ABC):
-    """Takes the previous step's output (a dict) as `input`, returns its own output (a dict).
+    """Takes the output of the previous step (a dict) as `input` and returns its own output
+    (a dict). Steps share no hidden state: data only flows through transitions."""
 
-    Steps hold no shared state: data flows through transitions only.
-    """
-
-    #: Name used as `"kind"` in workflow JSON.
+    # Name used as `"kind"` in the workflow JSON.
     kind: str = ""
 
     def __init__(self, id: str):
         if not id:
             raise ValueError(f"{type(self).__name__}: `id` must be non-empty")
         self.id = id
-        #: Transitions this step can emit: plain labels. The workflow maps them to targets.
+        # Labels of the transitions this step can emit. The workflow says where they lead.
         self.transitions: list[str] = []
-        #: Optional condition per label (`condition.py`): when the step does not set
-        #: `transition` itself, the first label (in declared order) whose condition holds is
-        #: emitted; a label without condition is the fallback.
+        # Optional condition per label (see `condition.py`). When the step does not choose
+        # its transition itself, the first label whose condition holds is emitted.
         self.conditions: dict[str, str] = {}
 
     @abstractmethod
     def run(self, input: Data, context: dict | None = None) -> Data:
-        """`context` holds the outputs that `{{...}}` references can read (see `template.py`):
-        the latest output of each step of the workflow by id, `input` and `previous`. It is
-        None when the step runs on its own."""
+        """Runs the step. `context` holds what `{{...}}` references can read (see
+        `template.py`). It is None when the step runs outside a workflow."""
 
     def references(self) -> set[str]:
-        """Names (step ids, `input`, `previous`) its texts reference. Override when it has any."""
+        """Names (step ids, `input`, `previous`) the texts of the step reference."""
         return set()
 
     def rename_reference(self, old: str, new: str) -> None:
-        """Makes its references to step `old` point to `new`. Override with `references`."""
+        """Makes the references to step `old` point to step `new`."""
 
     def options(self) -> dict[str, Any]:
-        """Kind-specific JSON fields (inverse of `from_dict`). Override when a step has any."""
+        """The JSON fields specific to this kind of step."""
         return {}
 
     def to_dict(self) -> dict[str, Any]:
-        """Workflow JSON object of this step (inverse of `create_step`)."""
-        out: dict[str, Any] = {"kind": self.kind, "id": self.id}
+        """The JSON object of this step in a workflow (the inverse of `create_step`)."""
+        step_data: dict[str, Any] = {"kind": self.kind, "id": self.id}
         if self.transitions:
-            out["transitions"] = list(self.transitions)
+            step_data["transitions"] = list(self.transitions)
         if self.conditions:
-            out["conditions"] = dict(self.conditions)
-        return {**out, **self.options()}
+            step_data["conditions"] = dict(self.conditions)
+        step_data.update(self.options())
+        return step_data
 
     @classmethod
     def from_dict(cls, data: dict) -> "Step":
-        """Build from a workflow JSON object (without the `kind` key)."""
+        """Builds the step from its JSON object (without the `kind` key)."""
         try:
             return cls(**data)
-        except TypeError as e:
-            raise StepError(f"{cls.kind} step {data.get('id')!r}: {e}") from e
+        except TypeError as error:
+            raise StepError(f"{cls.kind} step {data.get('id')!r}: {error}") from error
