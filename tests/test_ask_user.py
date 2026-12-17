@@ -173,9 +173,9 @@ class FilesGoToTheNextPromptTest(unittest.TestCase):
 
     def test_rendered_with_its_files(self):
         self.assertEqual(template.render("{{review}}", {"review": self.ANSWER})[0],
-                         "Voici\n\nAttached files:\n- /maquettes/a.png\n- /notes/b.md")
+                         "Voici\n\nAttached files (open and look at each one before answering):\n- /maquettes/a.png\n- /notes/b.md")
         self.assertEqual(template.to_text({"output": "", "files": ["/a.png"]}),
-                         "Attached files:\n- /a.png")
+                         "Attached files (open and look at each one before answering):\n- /a.png")
         self.assertEqual(template.to_text({"output": "t", "files": []}), "t")
 
     def test_referenced_files(self):
@@ -199,7 +199,7 @@ class FilesGoToTheNextPromptTest(unittest.TestCase):
                 return "done"
         step = AgenticStep("a", Agent("a", "", Recorder()), "Review: {{review}}")
         step.run({}, {"review": self.ANSWER})
-        self.assertEqual(calls, [("Review: Voici\n\nAttached files:\n- /maquettes/a.png\n"
+        self.assertEqual(calls, [("Review: Voici\n\nAttached files (open and look at each one before answering):\n- /maquettes/a.png\n"
                                   "- /notes/b.md", self.ANSWER["files"])])
         AgenticStep("b", Agent("b", "", Recorder()), "Without reference").run(self.ANSWER)
         self.assertEqual(calls[1][1], self.ANSWER["files"])

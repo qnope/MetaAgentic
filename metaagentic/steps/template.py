@@ -24,6 +24,9 @@ from .base import OUTPUT_KEY, Data, StepError
 #: Latest output of each step (by id), plus `input` and `previous`.
 Context = dict[str, Any]
 
+#: Line introducing the attached files in a rendered prompt: it asks the agent to open them
+#: (it reads them with its own tools, e.g. Claude Code's Read, which shows images to the model).
+ATTACHED_HEADER = "Attached files (open and look at each one before answering):"
 #: Key of the files attached to a text `output` (an `ask_user` answer: `{"output", "files"}`).
 FILES_KEY = "files"
 
@@ -97,7 +100,7 @@ def to_text(value: Any) -> str:
         files = _own_files(value)
         if not files:
             return value[OUTPUT_KEY]
-        listing = "Attached files:\n" + "\n".join(f"- {f}" for f in files)
+        listing = ATTACHED_HEADER + "\n" + "\n".join(f"- {f}" for f in files)
         return f"{value[OUTPUT_KEY]}\n\n{listing}" if value[OUTPUT_KEY] else listing
     if isinstance(value, dict) and list(value) == [OUTPUT_KEY]:  # e.g. a list item: {"output": 3}
         return to_text(value[OUTPUT_KEY])
