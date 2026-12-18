@@ -50,12 +50,13 @@ def chat_agent(system_prompt: str, client: str = "claude", model: str | None = N
 def chat(path: str | Path, history: list[dict], message: str,
          client_factory: ClientFactory = default_client, mcp_url: str | None = None,
          client: str = "claude", model: str | None = None, effort: str | None = None,
-         on_tool_call: ToolCallback | None = None) -> str:
+         on_tool_call: ToolCallback | None = None, workflow_name: str | None = None) -> str:
     """Runs the chat AI on the workflow file `path` and returns its reply.
 
     The AI edits the file itself, through the tools of the ai_tools MCP server:
     - with `mcp_url`, the server the designer already runs (its tools take the workflow
-      name);
+      name: `workflow_name`, `folder/name` for a workflow of a folder; by default the file
+      name of `path`);
     - else a server the harness launches itself, bound to the file `path`.
 
     `client` names the harness (see `available_clients`), `model` and `effort` are its
@@ -63,7 +64,7 @@ def chat(path: str | Path, history: list[dict], message: str,
     them."""
     if mcp_url:
         mcp_server = {"type": "http", "url": mcp_url}
-        workflow_name = Path(path).stem
+        workflow_name = workflow_name or Path(path).stem
         which_workflow = (f'The workflow you edit is named "{workflow_name}": pass it as '
                           "`workflow` to every tool, and never edit another one.")
     else:

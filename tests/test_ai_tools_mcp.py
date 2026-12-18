@@ -120,6 +120,16 @@ class WorkflowToolsTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 tools.get_workflow(workflow=bad)
 
+    def test_directory_takes_names_of_workflows_of_its_folders(self):
+        folder = self.file.parent / "examples"
+        folder.mkdir()
+        (folder / "sub.json").write_text(self.file.read_text(encoding="utf-8"), encoding="utf-8")
+        tools = WorkflowTools(directory=self.file.parent)
+        self.assertEqual(json.loads(tools.get_workflow(workflow="examples/sub"))["name"], "w")
+        for bad in ("examples/../w", "examples/sub/x", ".examples/sub"):
+            with self.assertRaises(ValueError):
+                tools.get_workflow(workflow=bad)
+
 
 class McpServerTest(unittest.TestCase):
     """End to end: launch the server over stdio as a harness would, and call its tools."""
