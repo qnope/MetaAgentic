@@ -4,7 +4,8 @@ This text is given to the agents that write scripts: it is in the system prompt 
 designer chat, in the instructions of the MCP server and returned by its `script_help` tool.
 """
 
-SCRIPT_HELP = """Python scripts get, without importing them: `json`, `sys`, `os`, `ask_user`, the
+SCRIPT_HELP = """Python scripts get, without importing them: `json`, `sys`, `os`, `ask_user`,
+`ask_user_terminal`, the
 AgenticProject library (`agentic_project`, and its names directly: `create_or_get_project`,
 `Project`, `Task`, `DONE`, its errors) and `context`, a dict of what references read: `input`
 (workflow input), `previous` (this step's input, also on stdin as JSON), each step id (its latest
@@ -18,11 +19,13 @@ and returns an `Answer`:
 line, or several between two lines \"\"\", and attaches files with a line @path or by
 dragging and dropping them into the terminal; a line @clipboard attaches the copied
 image (screenshot); @browser (or execute_workflow.py --ask browser) asks in a browser
-page where images can be pasted and files dropped. Typical
+page where images can be pasted and files dropped. `ask_user_terminal(question, files=[],
+open_files=False)` is the same but always asks in the terminal, never in a browser page
+(answers as above: \"\"\" for several lines, @path, @clipboard). Typical
 step: a = ask_user(context["write_spec"]["output"] + "\\n\\nApprove? ok or remarks");
 print(json.dumps({**a.to_dict(), "transition": "approved" if a.text == "ok" else "changes"}))
 Other languages: "$METAAGENTIC_PYTHON" -m metaagentic.ask_user "question" [--file F] [--open]
-prints that JSON.
+[--terminal] prints that JSON.
 AgenticProject (projects stored under AGENTIC_PROJECTS_PATH, default ~/AgenticProjects):
 `p = create_or_get_project(name)`; `p.specification` (str or None), `p.spec_state`
 ("NotCreated", "Draft", "Approved"), `p.create_specification(markdown)` (fails if it exists),

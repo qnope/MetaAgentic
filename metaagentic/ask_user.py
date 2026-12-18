@@ -7,9 +7,13 @@ by a random token). `ask_user` sends the question there, the step asks it to the
 question at a time, even when several scripts run in parallel) and sends back the `Answer`:
 a text plus attached files (images or anything else).
 
-Python scripts get `ask_user` without importing it. Other languages run
-`"$METAAGENTIC_PYTHON" -m metaagentic.ask_user "question" [--file F]... [--open]`, which
-prints the answer as JSON (`{"output": text, "files": [...]}`).
+`ask_user_terminal` asks in the terminal whatever the ask mode (no browser page): the
+user answers one line, several lines between two lines `\"\"\"`, and attaches files with
+`@path` or the clipboard image with `@clipboard`.
+
+Python scripts get `ask_user` and `ask_user_terminal` without importing them. Other
+languages run `"$METAAGENTIC_PYTHON" -m metaagentic.ask_user "question" [--file F]...
+[--open] [--terminal]`, which prints the answer as JSON (`{"output": text, "files": [...]}`).
 
 Standard library only: this module is imported by every Python script step.
 """
@@ -32,9 +36,10 @@ from .ask_terminal import (ASK_HELP, BROWSER, CLIPBOARD, FILE_PREFIX, MULTILINE,
 from .desktop import clipboard_image, open_file
 
 __all__ = ["ASK_ENV", "ASK_HELP", "ASK_MODES", "ASK_MODE_ENV", "ASK_TOKEN_ENV", "Answer",
-           "AskServer", "Asker", "BROWSER", "CLIPBOARD", "DEFAULT_ASK_MODE", "FILE_PREFIX",
-           "MULTILINE", "PYTHON_ENV", "TERMINAL", "ask_user", "clipboard_image",
-           "dropped_paths", "open_file", "read_answer"]
+           "AskServer", "Asker", "BROWSER", "BROWSER_MODE", "CLIPBOARD", "DEFAULT_ASK_MODE",
+           "FILE_PREFIX", "MULTILINE", "PYTHON_ENV", "TERMINAL", "TERMINAL_MODE", "ask_user",
+           "ask_user_terminal", "clipboard_image", "dropped_paths", "open_file",
+           "read_answer"]
 
 # Key of the text in `Answer.to_dict` (the same as the `OUTPUT_KEY` of the steps).
 OUTPUT_KEY = "output"
@@ -48,8 +53,10 @@ PYTHON_ENV = "METAAGENTIC_PYTHON"
 # Environment variable choosing where questions are asked: "browser" (a page where images
 # can be pasted and files dropped, see `ask_browser.py`) or "terminal" (e.g. over SSH).
 ASK_MODE_ENV = "METAAGENTIC_ASK_MODE"
-ASK_MODES = ("browser", "terminal")
-DEFAULT_ASK_MODE = "browser"
+BROWSER_MODE = "browser"
+TERMINAL_MODE = "terminal"
+ASK_MODES = (BROWSER_MODE, TERMINAL_MODE)
+DEFAULT_ASK_MODE = BROWSER_MODE
 # File extensions counted as images by `Answer.images`.
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg",
                             ".tif", ".tiff", ".ico", ".heic"})
@@ -96,13 +103,28 @@ def ask_user(question: str, files: Iterable[str | os.PathLike] = (),
 
     Inside a script step the question is sent to the step, which asks it. Elsewhere it is
     asked directly."""
+    return _ask(question, files, open_files, mode=None)
+
+
+def ask_user_terminal(question: str, files: Iterable[str | os.PathLike] = (),
+                      open_files: bool = False) -> Answer:
+    """Like `ask_user`, but always asks in the terminal, never in a browser page.
+
+    The user answers one line, or several lines between two lines `\"\"\"`; a line `@path`
+    attaches that file and a line `@clipboard` the image of the clipboard (a screenshot)."""
+    return _ask(question, files, open_files, mode=TERMINAL_MODE)
+
+
+def _ask(question: str, files: Iterable[str | os.PathLike], open_files: bool,
+         mode: str | None) -> Answer:
+    """Asks `question` in `mode` (None: the step's ask mode, see `Asker`)."""
     file_paths = [os.path.abspath(os.path.expanduser(os.fspath(file))) for file in files]
     server_address = os.environ.get(ASK_ENV)
     if not server_address:
-        return Asker(input).ask(question, file_paths, open_files)
+        return Asker(input).ask(question, file_paths, open_files, mode)
     host, _, port = server_address.rpartition(":")
     request = {"token": os.environ.get(ASK_TOKEN_ENV, ""), "question": str(question),
-               "files": file_paths, "open": bool(open_files)}
+               "files": file_paths, "open": bool(open_files), "mode": mode}
     with socket.create_connection((host, int(port))) as connection:
         connection.sendall(_to_json_line(request))
         with connection.makefile("r", encoding="utf-8") as reply_stream:
@@ -152,14 +174,17 @@ class Asker:
         from .ask_browser import ask_in_browser
         return ask_in_browser(question, list(files), announce=_print_on_error_output)
 
-    def ask(self, question: str, files: list[str] = (), open_files: bool = False) -> Answer:
-        """Asks `question`, shown with the paths of `files`, and returns the answer."""
-        mode = self.mode or os.environ.get(ASK_MODE_ENV) or DEFAULT_ASK_MODE
+    def ask(self, question: str, files: list[str] = (), open_files: bool = False,
+            mode: str | None = None) -> Answer:
+        """Asks `question`, shown with the paths of `files`, and returns the answer.
+
+        `mode` ("terminal" for `ask_user_terminal`) wins over the asker's own mode."""
+        mode = mode or self.mode or os.environ.get(ASK_MODE_ENV) or DEFAULT_ASK_MODE
         if mode not in ASK_MODES:
             raise ValueError(
                 f"unknown ask mode {mode!r} (expected one of {', '.join(ASK_MODES)})")
         with TERMINAL:
-            if mode == "browser":
+            if mode == BROWSER_MODE:
                 _print_on_error_output(question)
                 text, attached_paths = self.browser(question, files)
             else:
@@ -203,7 +228,8 @@ class _QuestionHandler(socketserver.StreamRequestHandler):
             answer = ask_server.asker.ask(
                 str(request.get("question", "")),
                 [str(file) for file in request.get("files", [])],
-                bool(request.get("open")))
+                bool(request.get("open")),
+                request.get("mode"))
             reply = answer.to_dict()
         except (EOFError, KeyboardInterrupt):
             reply = {"error": "no answer (input closed)"}
@@ -254,8 +280,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="file shown with the question (repeatable)")
     parser.add_argument("--open", action="store_true",
                         help="open the files with the default application")
+    parser.add_argument("--terminal", action="store_true",
+                        help="ask in the terminal, never in a browser page")
     arguments = parser.parse_args(argv)
-    answer = ask_user(arguments.question, arguments.files, arguments.open)
+    ask = ask_user_terminal if arguments.terminal else ask_user
+    answer = ask(arguments.question, arguments.files, arguments.open)
     sys.stdout.write(json.dumps(answer.to_dict(), ensure_ascii=False) + "\n")
     return 0
 

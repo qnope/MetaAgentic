@@ -167,6 +167,28 @@ class AskUserScriptTest(unittest.TestCase):
         self.assertTrue(asked[0].startswith("Name?\nFiles:\n  "))
 
 
+    def test_ask_user_terminal_ignores_the_browser_mode(self):
+        ask, asked = replies('"""', "deux", "lignes", f"@{self.image}", "@clipboard", '"""')
+        step = ScriptStep("s", "a = ask_user_terminal('Bug?')\n"
+                               "print(json.dumps(a.to_dict()))", ask=ask)
+        step.asker.mode = "browser"
+        step.asker._ask_in_browser = self.fail  # the page must not be used
+        step.asker._paste_clipboard_image = lambda: str(self.notes)
+        self.assertEqual(step.run({}), {"output": "deux\nlignes",
+                                        "files": [str(self.image), str(self.notes)]})
+        self.assertTrue(asked[0].startswith("Bug?\n" + ASK_HELP))
+
+    def test_ask_user_terminal_from_the_command_line(self):
+        ask, asked = replies("dans le terminal")
+        step = ScriptStep("s", "import subprocess\n"
+                               "r = subprocess.run([os.environ['METAAGENTIC_PYTHON'], '-m',"
+                               " 'metaagentic.ask_user', 'Name?', '--terminal'],"
+                               " capture_output=True, text=True, encoding='utf-8')\n"
+                               "print(r.stdout)", ask=ask)
+        step.asker.mode = "browser"
+        step.asker._ask_in_browser = self.fail
+        self.assertEqual(step.run({}), {"output": "dans le terminal", "files": []})
+
 class FilesGoToTheNextPromptTest(unittest.TestCase):
     """The files of an answer are listed where it is referenced and given to the harness."""
     ANSWER = {"output": "Voici", "files": ["/maquettes/a.png", "/notes/b.md"]}
