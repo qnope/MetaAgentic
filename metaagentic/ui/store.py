@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 from ..workflow import Workflow
+from ..workflow_names import FOLDER_SEPARATOR, is_valid_workflow_name
 
-VALID_WORKFLOW_NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 SIDECAR_FOLDER_NAME = ".ui"
+WORKFLOW_FILE_PATTERN = "*.json"
 
 
 class ApiError(Exception):
@@ -20,9 +20,11 @@ class ApiError(Exception):
 
 
 class Store:
-    """The workflows of a directory. The workflow `name` is the file `<directory>/<name>.json`.
-    What only the designer needs (the positions of the nodes in the graph and the chat) is
-    kept apart, in the "sidecar" file `<directory>/.ui/<name>.json`."""
+    """The workflows of a directory and of its folders (one level, shown as a tree). The
+    workflow `name` is the file `<directory>/<name>.json`, `folder/name` the file
+    `<directory>/<folder>/<name>.json` (`workflow_names.py`). What only the designer needs
+    (the positions of the nodes in the graph and the chat) is kept apart, in the "sidecar"
+    file `.ui/<name>.json` of the folder holding the workflow file."""
 
     def __init__(self, root: Path):
         self.root = Path(root)
@@ -30,20 +32,23 @@ class Store:
         (self.root / SIDECAR_FOLDER_NAME).mkdir(exist_ok=True)
 
     def workflow_file(self, name: str) -> Path:
-        if not VALID_WORKFLOW_NAME.match(name) or name.startswith("."):
+        if not is_valid_workflow_name(name):
             raise ApiError(f"invalid workflow name {name!r}")
         return self.root / f"{name}.json"
 
     def sidecar_file(self, name: str) -> Path:
-        # Called for its check: an invalid name raises an error.
-        self.workflow_file(name)
-        return self.root / SIDECAR_FOLDER_NAME / f"{name}.json"
+        workflow_file = self.workflow_file(name)
+        return workflow_file.parent / SIDECAR_FOLDER_NAME / workflow_file.name
 
     def names(self) -> list[str]:
-        """The names of the workflows, the most recently changed first."""
-        workflow_files = list(self.root.glob("*.json"))
-        workflow_files.sort(key=_time_of_last_change, reverse=True)
-        return [workflow_file.stem for workflow_file in workflow_files]
+        """The names of the workflows: those of the directory, then those of each folder
+        (by folder name), each group the most recently changed first."""
+        names = _workflow_stems(self.root)
+        for folder in sorted(self.root.iterdir()):
+            if folder.is_dir() and is_valid_workflow_name(folder.name):
+                names += [folder.name + FOLDER_SEPARATOR + stem
+                          for stem in _workflow_stems(folder)]
+        return names
 
     def load(self, name: str) -> Workflow:
         workflow_file = self.workflow_file(name)
@@ -52,14 +57,17 @@ class Store:
         return Workflow.load(workflow_file)
 
     def save(self, name: str, workflow: Workflow) -> None:
-        workflow.save(self.workflow_file(name))
+        workflow_file = self.workflow_file(name)
+        workflow_file.parent.mkdir(exist_ok=True)
+        workflow.save(workflow_file)
 
     def create(self, name: str) -> None:
         """Creates the smallest workflow: an initial step leading to a final step."""
         if self.workflow_file(name).exists():
             raise ApiError(f"workflow {name!r} already exists", 409)
+        name_without_folder = name.split(FOLDER_SEPARATOR)[-1]
         smallest_workflow = Workflow.from_dict({
-            "name": name,
+            "name": name_without_folder,
             "steps": [{"kind": "initial", "id": "start", "transitions": ["next"]},
                       {"kind": "final", "id": "end"}],
             "transitions": {"start": {"next": "end"}}})
@@ -82,7 +90,28 @@ class Store:
 
     def save_sidecar(self, name: str, sidecar: dict) -> None:
         sidecar_json = json.dumps(sidecar, ensure_ascii=False)
-        self.sidecar_file(name).write_text(sidecar_json, encoding="utf-8")
+        sidecar_file = self.sidecar_file(name)
+        sidecar_file.parent.mkdir(parents=True, exist_ok=True)
+        sidecar_file.write_text(sidecar_json, encoding="utf-8")
+
+
+def _workflow_stems(folder: Path) -> list[str]:
+    """The names of the workflow files of `folder`, the most recently changed first. Other
+    JSON files (settings, data...) are left out, so a folder of a project can be listed."""
+    workflow_files = [file for file in folder.glob(WORKFLOW_FILE_PATTERN)
+                      if is_valid_workflow_name(file.stem) and _looks_like_workflow(file)]
+    workflow_files.sort(key=_time_of_last_change, reverse=True)
+    return [workflow_file.stem for workflow_file in workflow_files]
+
+
+def _looks_like_workflow(file: Path) -> bool:
+    """A JSON object with `steps`. A broken workflow file still passes, so that the designer
+    shows its error when it is opened."""
+    try:
+        content = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(content, dict) and "steps" in content
 
 
 def _time_of_last_change(file: Path) -> float:

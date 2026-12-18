@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from typing import Callable
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import runs
 from ..clients import available_clients, client_class, create_client
@@ -112,7 +112,9 @@ class App:
         query (`?since=N`), whose values are added to `body`."""
         url = urlparse(path)
         query_values = {name: values[-1] for name, values in parse_qs(url.query).items()}
-        path_parts = [part for part in url.path.split("/") if part]
+        # Each part is decoded after the split: a workflow name holds `/` (`folder/name`),
+        # written `%2F` by the browser.
+        path_parts = [unquote(part) for part in url.path.split("/") if part]
         request_values = dict(query_values)
         request_values.update(body)
         try:
@@ -235,7 +237,8 @@ class App:
             print(f"[chat {name}] tool: {tool_call}", flush=True)
 
         reply = self.chat_fn(self.store.workflow_file(name), sidecar["chat"], message,
-                             mcp_url=self.mcp_url, on_tool_call=on_tool_call,
+                             mcp_url=self.mcp_url, workflow_name=name,
+                             on_tool_call=on_tool_call,
                              **harness_options)
         sidecar["chat"] += [
             {"role": "user", "content": message},

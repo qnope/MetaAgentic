@@ -18,6 +18,9 @@ async function api(method, path, body) {
   return data;
 }
 
+// A workflow name may hold a folder (`examples/interview`): its `/` is encoded in the URL.
+const workflowUrl = (name) => `/workflows/${encodeURIComponent(name)}`;
+
 // Kind-specific fields (JSON-typed when `json`), mirroring the step constructors.
 const FIELDS = {
   agentic: [["client", "client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
@@ -94,19 +97,67 @@ function LanguageSelect() {
     ${Object.entries(LANGUAGES).map(([code, name]) => html`<option key=${code} value=${code}>${name}</option>`)}</select>`;
 }
 
+// The workflows as a tree: those of the directory first, then one group per folder
+// (`folder/name`), in the order the server lists them.
+const FOLDER_SEPARATOR = "/";
+function groupByFolder(names) {
+  const groups = [{ folder: "", names: [] }];
+  for (const name of names) {
+    const cut = name.indexOf(FOLDER_SEPARATOR);
+    const folder = cut < 0 ? "" : name.slice(0, cut);
+    let group = groups.find((g) => g.folder === folder);
+    if (!group) { group = { folder, names: [] }; groups.push(group); }
+    group.names.push(name);
+  }
+  return groups;
+}
+
+// Folders the user closed, kept in the browser.
+const CLOSED_FOLDERS_KEY = "closedFolders";
+function useClosedFolders() {
+  const [closed, setClosed] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(CLOSED_FOLDERS_KEY) || "[]"); } catch { return []; }
+  });
+  const toggle = (folder) => setClosed((old) => {
+    const next = old.includes(folder) ? old.filter((f) => f !== folder) : [...old, folder];
+    localStorage.setItem(CLOSED_FOLDERS_KEY, JSON.stringify(next));
+    return next;
+  });
+  return [closed, toggle];
+}
+
+function WorkflowItem({ name, current, onSelect, onDelete, inFolder }) {
+  const label = inFolder ? name.slice(name.indexOf(FOLDER_SEPARATOR) + 1) : name;
+  return html`<div class=${"wf" + (inFolder ? " infolder" : "") + (name === current ? " on" : "")} onClick=${() => onSelect(name)} title=${name}>
+    <span>${label}</span>
+    <span class="x" title=${t("supprimer")} onClick=${(e) => { e.stopPropagation(); onDelete(name); }}>×</span>
+  </div>`;
+}
+
 function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
   const [name, setName] = useState("");
+  const [closed, toggleFolder] = useClosedFolders();
+  const input = useRef(null);
+  // "+" of a folder: the new workflow's name starts with that folder.
+  const createIn = (e, folder) => { e.stopPropagation(); setName(folder + FOLDER_SEPARATOR); input.current?.focus(); };
+  const item = (n, inFolder) => html`<${WorkflowItem} key=${n} name=${n} current=${current} onSelect=${onSelect} onDelete=${onDelete} inFolder=${inFolder} />`;
   return html`<div class="pane">
     <h2 class="listhead">Workflows <${LanguageSelect} /></h2>
     <form class="row" onSubmit=${(e) => { e.preventDefault(); if (name.trim()) { onCreate(name.trim()); setName(""); } }}>
-      <input placeholder=${t("nouveau workflow")} value=${name} onInput=${(e) => setName(e.target.value)} />
+      <input ref=${input} placeholder=${t("nouveau workflow")} title=${t("nom, ou dossier/nom pour le créer dans un dossier")} value=${name} onInput=${(e) => setName(e.target.value)} />
       <button>+</button>
     </form>
-    <div class="grow">${names.map((n) => html`
-      <div key=${n} class=${"wf" + (n === current ? " on" : "")} onClick=${() => onSelect(n)}>
-        <span>${n}</span>
-        <span class="x" title=${t("supprimer")} onClick=${(e) => { e.stopPropagation(); onDelete(n); }}>×</span>
-      </div>`)}</div>
+    <div class="grow">${groupByFolder(names).map((group) => group.folder === ""
+      ? group.names.map((n) => item(n, false))
+      : html`<div key=${"folder:" + group.folder}>
+          <div class="folder" onClick=${() => toggleFolder(group.folder)}>
+            <span class="caret">${closed.includes(group.folder) ? "▸" : "▾"}</span>
+            <span class="fname">${group.folder}</span>
+            <span class="count">${group.names.length}</span>
+            <span class="x" title=${t("nouveau workflow dans ce dossier")} onClick=${(e) => createIn(e, group.folder)}>+</span>
+          </div>
+          ${!closed.includes(group.folder) && group.names.map((n) => item(n, true))}
+        </div>`)}</div>
     <${RunList} />
   </div>`;
 }
@@ -210,7 +261,7 @@ function Chat({ state, onUpdate, setError, clients }) {
     const effortOn = !effortDisabled(settings.info, settings.cfg, settings.efforts)
       && settings.efforts.includes(effort);
     try {
-      const s = await api("POST", `/workflows/${state.name}/chat`, { message, client, model, effort: effortOn ? effort : "" });
+      const s = await api("POST", `${workflowUrl(state.name)}/chat`, { message, client, model, effort: effortOn ? effort : "" });
       onUpdate(s, JSON.stringify(s.workflow) !== before);  // the reply edited the workflow: arrange it
     }
     catch (err) { setError(err.message); }
@@ -220,7 +271,7 @@ function Chat({ state, onUpdate, setError, clients }) {
   const clear = async () => {
     if (!state?.chat.length || busy || !confirm(t("Vider la conversation ?"))) return;
     setError("");
-    try { onUpdate(await api("DELETE", `/workflows/${state.name}/chat`)); }
+    try { onUpdate(await api("DELETE", `${workflowUrl(state.name)}/chat`)); }
     catch (err) { setError(err.message); }
   };
   return html`<div class="pane">
@@ -1057,7 +1108,7 @@ function App() {
   const [kinds, setKinds] = useState([]);
   const [chatClients, setChatClients] = useState([]);
   const [arrangeKey, setArrangeKey] = useState(0);
-  const savePositions = (p) => api("PUT", `/workflows/${state.name}/positions`, { positions: p }).catch(() => {});
+  const savePositions = (p) => api("PUT", `${workflowUrl(state.name)}/positions`, { positions: p }).catch(() => {});
 
   // Level the settings pane works on: the selected edge's, else the selected step's.
   const wf = state?.workflow;
@@ -1074,12 +1125,12 @@ function App() {
 
   const select = async (n) => {
     setError(""); setSelected(null); setEdgeSel(null); setPositions({});
-    try { apply(await api("GET", `/workflows/${n}`)); } catch (e) { setError(e.message); }
+    try { apply(await api("GET", workflowUrl(n))); } catch (e) { setError(e.message); }
   };
   const create = async (name) => { try { setPositions({}); apply(await api("POST", "/workflows", { name })); refresh(); } catch (e) { setError(e.message); } };
   const del = async (n) => { if (!confirm(t("Supprimer {name} ?", { name: n }))) return;
-    await api("DELETE", `/workflows/${n}`); if (state?.name === n) setState(null); refresh(); };
-  const run = async (op, path = []) => { setError(""); try { const s = await api("POST", `/workflows/${state.name}/ops`, { ...op, path }); apply(s); refresh(); }
+    await api("DELETE", workflowUrl(n)); if (state?.name === n) setState(null); refresh(); };
+  const run = async (op, path = []) => { setError(""); try { const s = await api("POST", `${workflowUrl(state.name)}/ops`, { ...op, path }); apply(s); refresh(); }
     catch (e) { setError(e.message); throw e; } };
   const onChat = (s, edited) => { apply(s); refresh(); if (edited) setArrangeKey((k) => k + 1); };
   const quiet = (op, path) => run(op, path).catch(() => {});

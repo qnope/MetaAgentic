@@ -13,17 +13,14 @@ Keep in sync with the command-line scripts of this directory.
 """
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Callable
 
 from ..steps import available_steps, create_step
 from ..steps.script import SCRIPT_HELP
 from ..workflow import Workflow, descend, move_step
+from ..workflow_names import is_valid_workflow_name
 from .sub_workflows import check_new_paths, sub_workflow_paths
-
-
-VALID_WORKFLOW_NAME = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
 
 
 class WorkflowTools:
@@ -31,7 +28,8 @@ class WorkflowTools:
     - `workflow`: the only file the tools edit (a chat bound to one workflow cannot touch
       another one);
     - `directory`: the tools take a workflow *name*, and edit the file
-      `<directory>/<name>.json` (the workflows directory of the designer);
+      `<directory>/<name>.json` (the workflows directory of the designer; `<folder>/<name>`
+      for a workflow of one of its folders, `workflow_names.py`);
     - neither: each call gives the path of the file to edit."""
 
     def __init__(self, workflow: str | Path | None = None, directory: str | Path | None = None):
@@ -43,7 +41,7 @@ class WorkflowTools:
     def _workflow_file(self, workflow: str | None) -> Path:
         """The file to edit for the `workflow` argument of a tool call."""
         if self.directory is not None:
-            if not workflow or not VALID_WORKFLOW_NAME.match(workflow):
+            if not workflow or not is_valid_workflow_name(workflow):
                 raise ValueError(f"give the name of a workflow of {self.directory} (`workflow`)")
             file = self.directory / f"{workflow}.json"
             if not file.is_file():
