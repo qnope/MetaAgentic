@@ -19,7 +19,7 @@ async function api(method, path, body) {
 
 // Kind-specific fields (JSON-typed when `json`), mirroring the step constructors.
 const FIELDS = {
-  agentic: [["client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
+  agentic: [["client", "client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
             ["json_schema", "schema"], ["permissions", "permissions"], ["client_options", "json"]],
   script: [["language"], ["script", "text"]],
   workflow: [["path"]],
@@ -980,6 +980,17 @@ function SubWorkflow({ step, onCommit }) {
   </div>`;
 }
 
+// Client of an agentic step, picked among the registered clients. A name the designer does
+// not know (a plugin not loaded here) stays selectable, marked unknown.
+function ClientSelect({ value, clients, onCommit }) {
+  const current = value || "claude";
+  const names = clients.map((c) => c.name);
+  return html`<div class="field"><label>client</label>
+    <select value=${current} onChange=${(e) => onCommit(e.target.value)}>
+      ${!names.includes(current) && html`<option value=${current}>${current}${names.length ? " (inconnu)" : ""}</option>`}
+      ${names.map((n) => html`<option key=${n} value=${n}>${n}</option>`)}</select></div>`;
+}
+
 function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel, refKey, clients = [] }) {
   const wf = state.workflow;
   if (edgeSel) return html`<${EdgeSettings} wf=${wf} edge=${edgeSel} run=${run} setEdgeSel=${setEdgeSel} />`;
@@ -1001,6 +1012,8 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
     ${(FIELDS[step.kind] || []).map(([f, t]) => t === "permissions"
       ? html`<${Permissions} key=${step.id + f} step=${step} clients=${clients}
           onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { client_options: v } })} />`
+      : t === "client" ? html`<${ClientSelect} key=${step.id + f} value=${step.client} clients=${clients}
+          onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { client: v } })} />`
       : t === "subworkflow" ? html`<${SubWorkflow} key=${step.id + f} step=${step}
           onCommit=${(fields) => run({ op: "update_step", step: step.id, fields })} />`
       : t === "int" ? html`<${Field} key=${step.id + f} label=${f} value=${step[f] == null ? "" : String(step[f])} placeholder="4"

@@ -2,6 +2,10 @@
 
 python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]
                             [--log-dir DIR | --no-log] [--ask browser|terminal]
+                            [--client NAME]
+
+`--client` forces the client of every agentic step, sub-workflows included, whatever the
+workflow files say (`metaagentic/steps/forced_client.py`).
 
 What happens is printed on the error output and, unless `--no-log` is given, written to
 files (`metaagentic/run_log.py`): one folder per run, in `.metaagentic/logs` of the
@@ -16,11 +20,13 @@ import sys
 import threading
 
 from metaagentic import runs
+from metaagentic.clients import available_clients
 from metaagentic.ask_user import ASK_MODE_ENV, ASK_MODES
 from metaagentic.json_files import to_readable_json
 from metaagentic.run_log import RunLog, new_run_directory
 from metaagentic.runs import LiveRun
 from metaagentic.steps import StepError
+from metaagentic.steps.forced_client import forced_client
 from metaagentic.workflow import Workflow, WorkflowError
 
 
@@ -129,6 +135,11 @@ def build_argument_parser() -> argparse.ArgumentParser:
                              "images can be pasted and files dropped, or in the terminal "
                              f"(e.g. over SSH) (default: ${ASK_MODE_ENV}, else browser; in "
                              "the terminal, the answer @browser opens the page)")
+    parser.add_argument("--client", choices=available_clients(),
+                        help="client every agentic step runs with, sub-workflows included, "
+                             "instead of the one the workflow names; a step moved to another "
+                             "client runs with that client's default model (its effort is "
+                             "kept when the client takes it without a model)")
     log_options = parser.add_mutually_exclusive_group()
     log_options.add_argument(
         "--log-dir", metavar="DIR",
@@ -137,6 +148,21 @@ def build_argument_parser() -> argparse.ArgumentParser:
     log_options.add_argument("--no-log", action="store_true",
                              help="log to stderr only, write no log files")
     return parser
+
+
+def run_workflow(arguments, reporter: RunReporter):
+    """Loads the workflow, starts its log files and runs it; returns its result."""
+    workflow_input = parse_input(arguments.input)
+    # The workflow file and the log folder are relative to the directory of the caller,
+    # not to --directory: both are found before changing directory.
+    workflow = Workflow.load(arguments.workflow)
+    if not arguments.no_log:
+        log_directory = os.path.abspath(arguments.log_dir or DEFAULT_LOG_DIR)
+        reporter.start_log_files(log_directory, arguments.workflow, workflow,
+                                 workflow_input, arguments.directory)
+    if arguments.directory is not None:
+        os.chdir(arguments.directory)
+    return workflow.run(workflow_input, on_event=reporter.on_event)
 
 
 def main(argv=None) -> int:
@@ -150,17 +176,10 @@ def main(argv=None) -> int:
     reporter = RunReporter()
     directory_of_the_caller = os.getcwd()
     try:
-        workflow_input = parse_input(arguments.input)
-        # The workflow file and the log folder are relative to the directory of the
-        # caller, not to --directory: both are found before changing directory.
-        workflow = Workflow.load(arguments.workflow)
-        if not arguments.no_log:
-            log_directory = os.path.abspath(arguments.log_dir or DEFAULT_LOG_DIR)
-            reporter.start_log_files(log_directory, arguments.workflow, workflow,
-                                     workflow_input, arguments.directory)
-        if arguments.directory is not None:
-            os.chdir(arguments.directory)
-        result = workflow.run(workflow_input, on_event=reporter.on_event)
+        # Sub-workflows are loaded while the workflow runs: the forced client must hold
+        # during the whole run, not only while loading the main file.
+        with forced_client(arguments.client):
+            result = run_workflow(arguments, reporter)
         reporter.run_succeeded(result)
     except (WorkflowError, StepError, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
