@@ -7,6 +7,7 @@ from ..agent import Agent
 from ..clients import create_client
 from ..schema import extract_json
 from .base import OUTPUT_KEY, Data, Step, StepError
+from .forced_client import with_forced_client
 from .registry import register_step
 from . import template
 
@@ -90,8 +91,9 @@ class AgenticStep(Step):
     def from_dict(cls, data: dict) -> "AgenticStep":
         """JSON fields: id, client (its name), prompt, system_prompt, model, effort,
         json_schema, client_options (arguments for the client). The agent is named after
-        the step id."""
-        remaining_fields = dict(data)
+        the step id. Under a forced client (`forced_client.py`, `execute_workflow.py
+        --client`), the step uses that client instead of its own."""
+        remaining_fields = with_forced_client(dict(data))
         try:
             step_id = remaining_fields.pop("id")
             client_name = remaining_fields.pop("client")
