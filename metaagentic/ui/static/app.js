@@ -4,6 +4,7 @@ import htm from "htm";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { arrangeAll, fillMissing, hasInner, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
+import { t, referenceInfo, language, LANGUAGES, setLanguage } from "./i18n.js";
 
 const html = htm.bind(React.createElement);
 
@@ -48,14 +49,14 @@ const defaults = (kind) => (DEFAULTS[kind] ? DEFAULTS[kind]() : {});
 const AGENT_LINE_MAX = 26;
 const agentLine = (s) => {
   const unset = !s.model && !s.effort;
-  const full = unset ? "modèle par défaut" : [s.model || "défaut", s.effort].filter(Boolean).join(" · ");
+  const full = unset ? t("modèle par défaut") : [s.model || t("défaut"), s.effort].filter(Boolean).join(" · ");
   return { text: full.length > AGENT_LINE_MAX ? full.slice(0, AGENT_LINE_MAX - 1) + "…" : full, unset };
 };
 
 // Runs of `execute_workflow.py` (any directory), from the registry of `runs.py`: those in
 // progress, then the recently ended ones. Double-clicking one opens its live view in a window.
 const RECENT_MS = 24 * 3600 * 1000, RECENT_MAX = 5;
-const STATUS_TEXT = { running: "en cours", done: "terminé", failed: "en échec", interrupted: "interrompu" };
+const STATUS_TEXT = { running: t("en cours"), done: t("terminé"), failed: t("en échec"), interrupted: t("interrompu") };
 const hhmm = (iso) => iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
 const openRun = (id) => window.open(`/?run=${encodeURIComponent(id)}`, `run-${id}`, "width=1300,height=820");
 
@@ -76,29 +77,35 @@ function RunList() {
   const recent = runs.filter((r) => r.status !== "running" && Date.now() - new Date(r.ended || r.started) < RECENT_MS).slice(0, RECENT_MAX);
   const forget = (e, id) => { e.stopPropagation(); api("DELETE", `/runs/${encodeURIComponent(id)}`).then(() => setRuns((rs) => rs.filter((r) => r.id !== id))).catch(() => {}); };
   const item = (r) => html`<div key=${r.id} class=${"wf run " + r.status} onDoubleClick=${() => openRun(r.id)}
-      title=${`${r.workflow}\ndossier : ${r.directory}\nlogs : ${r.log}\n${STATUS_TEXT[r.status] || r.status}${r.error ? " : " + r.error : ""}\n\nDouble-clic pour suivre en direct`}>
+      title=${`${r.workflow}\n${t("dossier :")} ${r.directory}\nlogs: ${r.log}\n${STATUS_TEXT[r.status] || r.status}${r.error ? " : " + r.error : ""}\n\n${t("Double-clic pour suivre en direct")}`}>
     <span class="dot"></span><span class="rname">${r.name}</span><span class="when">${hhmm(r.started)}</span>
-    ${r.status !== "running" && html`<span class="x" title="retirer de la liste" onClick=${(e) => forget(e, r.id)}>×</span>`}</div>`;
+    ${r.status !== "running" && html`<span class="x" title=${t("retirer de la liste")} onClick=${(e) => forget(e, r.id)}>×</span>`}</div>`;
   return html`<div class="runs">
-    <h2>En cours d'exécution</h2>
+    <h2>${t("En cours d'exécution")}</h2>
     <div class="grow">
-      ${running.length ? running.map(item) : html`<div class="empty">Aucun workflow en cours. Lance-en un avec <code>execute_workflow.py</code>.</div>`}
-      ${recent.length > 0 && html`<div class="sub">Récents</div>${recent.map(item)}`}
+      ${running.length ? running.map(item) : html`<div class="empty">${t("Aucun workflow en cours. Lance-en un avec")} <code>execute_workflow.py</code>.</div>`}
+      ${recent.length > 0 && html`<div class="sub">${t("Récents")}</div>${recent.map(item)}`}
     </div></div>`;
+}
+
+// Language of the interface (`i18n.js`); picking one reloads the page.
+function LanguageSelect() {
+  return html`<select class="language" title=${t("Langue")} value=${language} onChange=${(e) => setLanguage(e.target.value)}>
+    ${Object.entries(LANGUAGES).map(([code, name]) => html`<option key=${code} value=${code}>${name}</option>`)}</select>`;
 }
 
 function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
   const [name, setName] = useState("");
   return html`<div class="pane">
-    <h2>Workflows</h2>
+    <h2 class="listhead">Workflows <${LanguageSelect} /></h2>
     <form class="row" onSubmit=${(e) => { e.preventDefault(); if (name.trim()) { onCreate(name.trim()); setName(""); } }}>
-      <input placeholder="nouveau workflow" value=${name} onInput=${(e) => setName(e.target.value)} />
+      <input placeholder=${t("nouveau workflow")} value=${name} onInput=${(e) => setName(e.target.value)} />
       <button>+</button>
     </form>
     <div class="grow">${names.map((n) => html`
       <div key=${n} class=${"wf" + (n === current ? " on" : "")} onClick=${() => onSelect(n)}>
         <span>${n}</span>
-        <span class="x" title="supprimer" onClick=${(e) => { e.stopPropagation(); onDelete(n); }}>×</span>
+        <span class="x" title=${t("supprimer")} onClick=${(e) => { e.stopPropagation(); onDelete(n); }}>×</span>
       </div>`)}</div>
     <${RunList} />
   </div>`;
@@ -143,13 +150,13 @@ function ChatSettings({ clients, cfg, setCfg, info, models, efforts }) {
       <select value=${cfg.client} onChange=${(e) => setCfg({ client: e.target.value, model: "", effort: "" })}>
         ${clients.map((c) => html`<option key=${c.name} value=${c.name}>${c.name}</option>`)}
       </select></label>
-    <label>Modèle
-      <input list="chat-models" placeholder="par défaut" value=${cfg.model} onInput=${set("model")} />
+    <label>${t("Modèle")}
+      <input list="chat-models" placeholder=${t("par défaut")} value=${cfg.model} onInput=${set("model")} />
       <datalist id="chat-models">${models.map((m) => html`<option key=${m} value=${m} />`)}</datalist></label>
-    <label title=${effortOff && efforts.length ? "choisis d'abord un modèle" : ""}>Effort
+    <label title=${effortOff && efforts.length ? t("choisis d'abord un modèle") : ""}>Effort
       <select value=${effortOff ? "" : cfg.effort} disabled=${effortOff} onChange=${set("effort")}>
-        <option value="">${efforts.length ? "par défaut"
-          : info.efforts.length ? "non supporté par ce modèle" : "non supporté"}</option>
+        <option value="">${efforts.length ? t("par défaut")
+          : info.efforts.length ? t("non supporté par ce modèle") : t("non supporté")}</option>
         ${efforts.map((x) => html`<option key=${x} value=${x}>${x}</option>`)}
       </select></label>
   </div>`;
@@ -170,18 +177,20 @@ function Markdown({ text }) {
 
 // Tools the agent used for one reply: MCP ones (e.g. the metaagentic server) or built into the harness.
 function ToolCalls({ tools }) {
-  if (!tools.length) return html`<div class="tools none">Aucun outil utilisé</div>`;
-  const mcp = tools.filter((t) => t.server).length;
-  const counts = [mcp && `${mcp} MCP`, tools.length - mcp && `${tools.length - mcp} intégré${tools.length - mcp > 1 ? "s" : ""}`].filter(Boolean);
-  const failed = tools.filter((t) => t.error).length;
+  if (!tools.length) return html`<div class="tools none">${t("Aucun outil utilisé")}</div>`;
+  const mcp = tools.filter((tool) => tool.server).length;
+  const builtin = tools.length - mcp;
+  const counts = [mcp && `${mcp} MCP`, builtin && t(builtin > 1 ? "{n} intégrés" : "{n} intégré", { n: builtin })].filter(Boolean);
+  const builtinLabel = t("intégré");
+  const failed = tools.filter((tool) => tool.error).length;
   return html`<details class="tools">
-    <summary>${tools.length} outil${tools.length > 1 ? "s" : ""} utilisé${tools.length > 1 ? "s" : ""} (${counts.join(", ")})${failed ? html` · <span class="bad">${failed} en erreur</span>` : ""}</summary>
-    <ul>${tools.map((t, i) => {
-      const args = JSON.stringify(t.input || {});
-      return html`<li key=${i} class=${t.error ? "bad" : ""} title=${t.error || JSON.stringify(t.input || {}, null, 2)}>
-        <span class=${"src " + (t.server ? "mcp" : "builtin")}>${t.server ? `MCP ${t.server}` : "intégré"}</span>
-        <b>${t.name}</b> <span class="args">${args.length > 80 ? args.slice(0, 79) + "…" : args}</span>
-        ${t.error && html`<div class="bad">${t.error}</div>`}</li>`;
+    <summary>${t(tools.length > 1 ? "{n} outils utilisés" : "{n} outil utilisé", { n: tools.length })} (${counts.join(", ")})${failed ? html` · <span class="bad">${t("{n} en erreur", { n: failed })}</span>` : ""}</summary>
+    <ul>${tools.map((tool, i) => {
+      const args = JSON.stringify(tool.input || {});
+      return html`<li key=${i} class=${tool.error ? "bad" : ""} title=${tool.error || JSON.stringify(tool.input || {}, null, 2)}>
+        <span class=${"src " + (tool.server ? "mcp" : "builtin")}>${tool.server ? `MCP ${tool.server}` : builtinLabel}</span>
+        <b>${tool.name}</b> <span class="args">${args.length > 80 ? args.slice(0, 79) + "…" : args}</span>
+        ${tool.error && html`<div class="bad">${tool.error}</div>`}</li>`;
     })}</ul>
   </details>`;
 }
@@ -209,15 +218,15 @@ function Chat({ state, onUpdate, setError, clients }) {
   };
   // Empties the conversation: the agent only sees this history, so the next message starts fresh.
   const clear = async () => {
-    if (!state?.chat.length || busy || !confirm("Vider la conversation ?")) return;
+    if (!state?.chat.length || busy || !confirm(t("Vider la conversation ?"))) return;
     setError("");
     try { onUpdate(await api("DELETE", `/workflows/${state.name}/chat`)); }
     catch (err) { setError(err.message); }
   };
   return html`<div class="pane">
     <h2 class="chathead">Conversation
-      <button title="Vider la conversation (le workflow n'est pas modifié)" disabled=${!state?.chat.length || busy}
-        onClick=${clear}>Vider</button></h2>
+      <button title=${t("Vider la conversation (le workflow n'est pas modifié)")} disabled=${!state?.chat.length || busy}
+        onClick=${clear}>${t("Vider")}</button></h2>
     <${ChatSettings} clients=${clients} ...${settings} />
     <div class="msgs">
       ${state?.chat.map((m, i) => html`<div key=${i} class=${"msg " + m.role}>
@@ -227,10 +236,10 @@ function Chat({ state, onUpdate, setError, clients }) {
       <div ref=${end}></div>
     </div>
     <form class="row" onSubmit=${send}>
-      <textarea rows="3" disabled=${!state} placeholder="Décris le workflow à créer ou modifier (Entrée pour envoyer)"
+      <textarea rows="3" disabled=${!state} placeholder=${t("Décris le workflow à créer ou modifier (Entrée pour envoyer)")}
         value=${text} onInput=${(e) => setText(e.target.value)}
         onKeyDown=${(e) => { if (e.key === "Enter" && !e.shiftKey) send(e); }} />
-      <button class="primary" disabled=${!state || busy}>Envoyer</button>
+      <button class="primary" disabled=${!state || busy}>${t("Envoyer")}</button>
     </form>
   </div>`;
 }
@@ -261,8 +270,9 @@ function liveState(events, status) {
 const badgeText = (st) => st.status === "running" ? (st.running > 1 ? `▶ ${st.running}` : "▶")
   : st.status === "failed" ? "✗" : st.status === "stopped" ? "■" : st.visits > 1 ? `✓ ×${st.visits}` : "✓";
 const badgeW = (st) => 14 + 8 * [...badgeText(st)].length;
-const liveTitle = (st) => `${{ running: "en cours", done: "terminée", failed: "en échec", stopped: "interrompue", idle: "pas encore exécutée" }[st.status]}`
-  + `\n${st.visits} exécution${st.visits > 1 ? "s" : ""}${st.running > 1 ? `, ${st.running} en parallèle` : ""}`;
+const STEP_STATUS_TEXT = { running: t("en cours"), done: t("terminée"), failed: t("en échec"), stopped: t("interrompue"), idle: t("pas encore exécutée") };
+const liveTitle = (st) => `${STEP_STATUS_TEXT[st.status]}`
+  + `\n${t(st.visits > 1 ? "{n} exécutions" : "{n} exécution", { n: st.visits })}${st.running > 1 ? t(", {n} en parallèle", { n: st.running }) : ""}`;
 
 // Data shown as text: a plain-text result ({"output": text}) as that text, else indented JSON.
 const asText = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.output === "string"
@@ -273,7 +283,7 @@ const short = (v, n = 90) => { const t = asText(v) ?? ""; const one = t.replace(
 function EventLine({ e, onOpen }) {
   const openOutput = () => onOpen({ title: `${e.step} · ${clock(e.t)}`, value: e.target });
   const body = e.event === "enter" ? html`<b>${e.step}</b>`
-    : e.event === "output" ? html`<b>${e.step}</b> → <span class="out" onClick=${openOutput} title="voir le JSON complet">${short(e.target)}</span>`
+    : e.event === "output" ? html`<b>${e.step}</b> → <span class="out" onClick=${openOutput} title=${t("voir le JSON complet")}>${short(e.target)}</span>`
     : e.event === "transition" ? html`<b>${e.step}</b> <span class="lbl">--${e.label}--></span> ${e.target}`
     : html`<b>${e.step}</b> <span class="out">${short(e.target)}</span>`;
   return html`<div class=${"ev " + e.event}><span class="t">${clock(e.t)}</span><span class="k">${{ enter: "▶", output: "✓", transition: "↦", debug: "debug" }[e.event] || e.event}</span> ${body}</div>`;
@@ -312,7 +322,7 @@ function CopyButton({ text }) {
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
-  return html`<button class="small" onClick=${copy} title="copier le JSON">${copied ? "copié ✓" : "copier"}</button>`;
+  return html`<button class="small" onClick=${copy} title=${t("copier le JSON")}>${copied ? t("copié ✓") : t("copier")}</button>`;
 }
 
 // Data of a step: as text by default (a plain-text result shows as that text), or its full JSON;
@@ -324,11 +334,11 @@ function DataView({ value, title, onOpen }) {
   const textDiffersFromJson = text !== json;
   return html`<div class="dataview">
     <div class="datatools">
-      ${textDiffersFromJson && html`<button class=${"small" + (asJson ? "" : " on")} onClick=${() => setAsJson(false)}>texte</button>
+      ${textDiffersFromJson && html`<button class=${"small" + (asJson ? "" : " on")} onClick=${() => setAsJson(false)}>${t("texte")}</button>
         <button class=${"small" + (asJson ? " on" : "")} onClick=${() => setAsJson(true)}>JSON</button>`}
       <span class="grow"></span>
       <${CopyButton} text=${json} />
-      <button class="small" onClick=${() => onOpen({ title, value })} title="voir le JSON complet">agrandir ⤢</button>
+      <button class="small" onClick=${() => onOpen({ title, value })} title=${t("voir le JSON complet")}>${t("agrandir ⤢")}</button>
     </div>
     ${asJson || !textDiffersFromJson ? html`<${JsonBlock} value=${value} />` : html`<pre>${text}</pre>`}
   </div>`;
@@ -345,7 +355,7 @@ function JsonDialog({ title, value, onClose }) {
   return html`<div class="overlay" onClick=${onClose}>
     <div class="jsondialog" onClick=${stopClick}>
       <div class="row0"><h3>${title}</h3><span class="grow"></span>
-        <${CopyButton} text=${fullJson(value)} /><button onClick=${onClose} title="fermer (Échap)">×</button></div>
+        <${CopyButton} text=${fullJson(value)} /><button onClick=${onClose} title=${t("fermer (Échap)")}>×</button></div>
       <${JsonBlock} value=${value} />
     </div>
   </div>`;
@@ -384,10 +394,10 @@ function RunView({ id }) {
     poll();
     return () => { stop = true; clearTimeout(timer); };
   }, [id]);
-  useEffect(() => { if (data?.run) document.title = `${STATUS_TEXT[data.run.status] === "en cours" ? "▶" : "■"} ${data.run.name} · MetaAgentic`; }, [data?.run?.status]);
+  useEffect(() => { if (data?.run) document.title = `${data.run.status === "running" ? "▶" : "■"} ${data.run.name} · MetaAgentic`; }, [data?.run?.status]);
   const [follow, setFollow] = useState(true);
   useEffect(() => { if (follow && journal.current) journal.current.scrollTop = journal.current.scrollHeight; }, [events, selected, follow]);
-  if (!data?.workflow) return html`<div class="runview"><div class="settings">${error || "Chargement…"}</div></div>`;
+  if (!data?.workflow) return html`<div class="runview"><div class="settings">${error || t("Chargement…")}</div></div>`;
   const run = data.run, live = liveState(events, run.status);
   const st = selected && (live.nodes[selected] || { status: "idle", visits: 0, outputs: [], running: 0 });
   const shown = selected ? events.filter((e) => graphKey(e.step) === selected || graphKey(e.step).startsWith(selected + "/")) : events;
@@ -397,9 +407,9 @@ function RunView({ id }) {
     <div class="runhead">
       <span class=${"status " + run.status}><span class="dot"></span>${STATUS_TEXT[run.status] || run.status}</span>
       <b>${run.name}</b>
-      <span class="dim">démarré à ${new Date(run.started).toLocaleTimeString()} · ${since(run.started, run.ended)}</span>
+      <span class="dim">${t("démarré à {time}", { time: new Date(run.started).toLocaleTimeString() })} · ${since(run.started, run.ended)}</span>
       <span class="grow"></span>
-      <span class="dim path" title=${`workflow : ${run.workflow}\ndossier : ${run.directory}\nlogs : ${run.log}`}>${run.workflow}</span>
+      <span class="dim path" title=${`${t("workflow :")} ${run.workflow}\n${t("dossier :")} ${run.directory}\nlogs: ${run.log}`}>${run.workflow}</span>
     </div>
     ${error && html`<div class="err">${error}</div>`}
     <div class="runbody">
@@ -409,21 +419,21 @@ function RunView({ id }) {
       </div>
       <div class="pane runside">
         ${st ? html`<div class="settings stepinfo">
-          <div class="row0"><h3>${selected}</h3><button onClick=${() => setSelected(null)} title="voir tout le run">×</button></div>
+          <div class="row0"><h3>${selected}</h3><button onClick=${() => setSelected(null)} title=${t("voir tout le run")}>×</button></div>
           <div class=${"status " + st.status}>${liveTitle(st)}</div>
-          ${st.outputs.length ? html`<label>Sorties (la plus récente d'abord)</label>
+          ${st.outputs.length ? html`<label>${t("Sorties (la plus récente d'abord)")}</label>
             ${st.outputs.slice(-20).reverse().map((o, i) => html`<details key=${o.t + o.step} open=${i === 0} class="output">
               <summary>${clock(o.t)}${o.step !== selected ? ` · ${o.step}` : ""}</summary>
               <${DataView} value=${o.target} title=${`${o.step} · ${clock(o.t)}`} onOpen=${setOpened} /></details>`)}`
-          : html`<div class="dim">Pas encore de sortie.</div>`}
+          : html`<div class="dim">${t("Pas encore de sortie.")}</div>`}
         </div>` : html`<div class="settings stepinfo">
-          <div class="dim">Clique sur une étape pour voir ses sorties.</div>
-          <details><summary>Entrée</summary><${DataView} value=${data.input} title="Entrée" onOpen=${setOpened} /></details>
-          ${run.status === "done" && html`<details open><summary>Résultat</summary><${DataView} value=${run.result} title="Résultat" onOpen=${setOpened} /></details>`}
+          <div class="dim">${t("Clique sur une étape pour voir ses sorties.")}</div>
+          <details><summary>${t("Entrée")}</summary><${DataView} value=${data.input} title=${t("Entrée")} onOpen=${setOpened} /></details>
+          ${run.status === "done" && html`<details open><summary>${t("Résultat")}</summary><${DataView} value=${run.result} title=${t("Résultat")} onOpen=${setOpened} /></details>`}
           ${run.error && html`<div class="err">${run.error}</div>`}
         </div>`}
-        <h2 class="chathead">Journal${selected ? ` · ${selected}` : ""}
-          <label class="follow"><input type="checkbox" checked=${follow} onChange=${(e) => setFollow(e.target.checked)} /> suivre</label></h2>
+        <h2 class="chathead">${t("Journal")}${selected ? ` · ${selected}` : ""}
+          <label class="follow"><input type="checkbox" checked=${follow} onChange=${(e) => setFollow(e.target.checked)} /> ${t("suivre")}</label></h2>
         <div class="journal" ref=${journal}>${shown.slice(-500).map((e, i) => html`<${EventLine} key=${i} e=${e} onOpen=${setOpened} />`)}</div>
       </div>
     </div>
@@ -646,7 +656,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
             ${s.kind === "parallel_for_each" ? html`<text class="each" x=${w - 12} y="22" text-anchor="end"><title>${s.items}</title>${s.items.length > 22 ? s.items.slice(0, 21) + "…" : s.items}</text>`
             : s.kind === "workflow" && html`<text class="each" x=${w - 12} y="22" text-anchor="end"><title>${s.file || s.path}</title>${s.path.length > 22 ? "…" + s.path.slice(-21) : s.path}</text>`}`
           : s.kind === "agentic" ? (({ text, unset } = agentLine(s)) => html`
-            <title>${`${s.id}\nclient : ${s.client || "claude"}\nmodèle : ${s.model || "par défaut"}\neffort : ${s.effort || "par défaut"}`}</title>
+            <title>${`${s.id}\nclient: ${s.client || "claude"}\n${t("modèle :")} ${s.model || t("par défaut")}\neffort: ${s.effort || t("par défaut")}`}</title>
             <text class="k" x=${w / 2} y="22" text-anchor="middle">agentic · ${s.client || "claude"}</text>
             <text x=${w / 2} y="45" text-anchor="middle">${s.id}</text>
             <text class=${"agent" + (unset ? " unset" : "")} x=${w / 2} y="68" text-anchor="middle">${text}</text>`)()
@@ -657,29 +667,29 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
             : s.kind === "final" ? `translate(${w / 2 - 25},20)` : `translate(${w - 6},-6)`}><title>${liveTitle(st)}</title>
             <rect x=${-badgeW(st)} y="-10" width=${badgeW(st)} height="20" rx="10" />
             <text x=${-badgeW(st) / 2} y="5" text-anchor="middle">${badgeText(st)}</text></g>`}
-          ${!ro && s.kind !== "final" && html`<circle class="handle" cx=${w / 2} cy=${h} r="7" title="glisser vers une étape pour créer une transition"
+          ${!ro && s.kind !== "final" && html`<circle class="handle" cx=${w / 2} cy=${h} r="7" title=${t("glisser vers une étape pour créer une transition")}
             onMouseDown=${(ev) => { ev.stopPropagation(); setSelected(key); setEdgeSel(null);
               setLink({ src: s.id, prefix, from: { x: org.x + p.x + w / 2, y: org.y + p.y + h }, to: toPoint(ev) }); }} />`}
           </g>`; })}
       ${!ro && edges.map((e, i) => { const p = paths[i];
         return html`<g key=${"grip" + e.src + ">" + e.label} class=${"grip" + (isSel(e) ? " sel" : "")}
           onMouseDown=${(ev) => { pickEdge(e)(ev); setRt({ prefix, src: e.src, label: e.label, dst: e.dst, from: { x: org.x + p.ex, y: org.y + p.ey }, to: toPoint(ev) }); }}>
-          <title>Glisser vers une autre étape pour changer la cible</title>
+          <title>${t("Glisser vers une autre étape pour changer la cible")}</title>
           <circle class="griphit" cx=${p.ex} cy=${p.ey} r=${10 * px} /><circle class="gripdot" cx=${p.ex} cy=${p.ey} r=${5 * px} /></g>`; })}
     </g>`;
   };
 
   return html`<div class="graph">
     <div class="row">
-      ${ro ? html`<span class="legend"><i class="st-running"></i>en cours <i class="st-done"></i>terminée <i class="st-failed"></i>en échec <i class="st-idle"></i>pas encore exécutée</span>`
+      ${ro ? html`<span class="legend"><i class="st-running"></i>${STEP_STATUS_TEXT.running} <i class="st-done"></i>${STEP_STATUS_TEXT.done} <i class="st-failed"></i>${STEP_STATUS_TEXT.failed} <i class="st-idle"></i>${STEP_STATUS_TEXT.idle}</span>`
       : html`<select style=${{ width: 110 }} value=${kind} onChange=${(e) => setKind(e.target.value)}>
         ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select>
-      <button onClick=${addStep} title="Ajoute dans la box sélectionnée, sinon au niveau de la sélection">+ Étape</button>
-      <button disabled=${!selected} onClick=${() => { const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }}>Supprimer</button>`}
+      <button onClick=${addStep} title=${t("Ajoute dans la box sélectionnée, sinon au niveau de la sélection")}>${t("+ Étape")}</button>
+      <button disabled=${!selected} onClick=${() => { const { prefix, id } = splitKey(selected); run({ op: "remove_step", step: id }, pathOf(prefix)).then(() => setSelected(null)); }}>${t("Supprimer")}</button>`}
       <button class="primary" onClick=${doArrange}>Arrange</button>
-      <button title="Ajuster" onClick=${() => fit()}>⤢</button><button onClick=${() => { const v = view; zoom(0.8, v.x + v.w / 2, v.y + v.h / 2); }}>+</button><button onClick=${() => { const v = view; zoom(1.25, v.x + v.w / 2, v.y + v.h / 2); }}>−</button>
+      <button title=${t("Ajuster")} onClick=${() => fit()}>⤢</button><button onClick=${() => { const v = view; zoom(0.8, v.x + v.w / 2, v.y + v.h / 2); }}>+</button><button onClick=${() => { const v = view; zoom(1.25, v.x + v.w / 2, v.y + v.h / 2); }}>−</button>
       <span class="grow"></span>
-      ${!ro && html`<button onClick=${() => setMode(mode === "graph" ? "scxml" : "graph")}>${mode === "graph" ? "SCXML" : "Graphe"}</button>`}
+      ${!ro && html`<button onClick=${() => setMode(mode === "graph" ? "scxml" : "graph")}>${mode === "graph" ? "SCXML" : t("Graphe")}</button>`}
     </div>
     ${mode === "scxml" ? html`<pre>${state.scxml}</pre>` : html`
     <svg ref=${svg} class=${rt ? "retarget" : ""} viewBox=${`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMinYMin meet" onMouseMove=${onMove} onMouseUp=${onUp} onMouseLeave=${onUp}
@@ -720,8 +730,8 @@ const matchRefs = (refs, word) => {
 // How a field using references is read: a template is text where `{{ref}}` is replaced, an
 // expression is evaluated as a whole (references without braces, gives a value, not text).
 const REF_MODES = {
-  template: { badge: "texte {{ }}", title: "Texte : seules les variables entre {{ }} sont remplacées, le reste est gardé tel quel." },
-  expr: { badge: "ƒx expression", title: "Expression évaluée : tout le champ est calculé (références sans {{ }}, comparaisons, and/or/not, len())." },
+  template: { badge: t("texte {{ }}"), title: t("Texte : seules les variables entre {{ }} sont remplacées, le reste est gardé tel quel.") },
+  expr: { badge: "ƒx expression", title: t("Expression évaluée : tout le champ est calculé (références sans {{ }}, comparaisons, and/or/not, len()).") },
 };
 
 // Text field; with `refs` ([{ref, info}]) it suggests references to step outputs
@@ -737,7 +747,7 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
   const commit = () => {
     setMenu(null);
     if (v === asText) return;
-    if (kind === "json") { try { onCommit(JSON.parse(v)); } catch { onCommit(undefined, "JSON invalide"); } }
+    if (kind === "json") { try { onCommit(JSON.parse(v)); } catch { onCommit(undefined, t("JSON invalide")); } }
     else onCommit(v);
   };
   const suggest = (text, pos, force) => {
@@ -778,9 +788,9 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
     ${menu && html`<div class="refmenu">${menu.items.map((r, i) => html`
       <div key=${r.ref} class=${"refitem" + (i === menu.i ? " on" : "")}
         onMouseDown=${(e) => { e.preventDefault(); pick(r); }} onMouseEnter=${() => setMenu({ ...menu, i })}>
-        <span>${r.ref}</span><span class="info">${r.info}</span></div>`)}</div>`}
-    ${refs && hint && refMode === "template" ? html`<div class="hint">Texte : les variables s'écrivent <code>{{plan}}</code> (tape <code>{{</code> ou Ctrl+Espace).</div>` : null}
-    ${refs && hint && refMode === "expr" ? html`<div class="hint">Expression évaluée : variables sans <code>{{ }}</code>, ex. <code>review.score >= 7 and not review.blockers</code> (Ctrl+Espace).</div>` : null}
+        <span>${r.ref}</span><span class="info">${referenceInfo(r.info)}</span></div>`)}</div>`}
+    ${refs && hint && refMode === "template" ? html`<div class="hint">${t("Texte : les variables s'écrivent")} <code>{{plan}}</code> ${t("(tape")} <code>{{</code> ${t("ou Ctrl+Espace).")}</div>` : null}
+    ${refs && hint && refMode === "expr" ? html`<div class="hint">${t("Expression évaluée : variables sans")} <code>{{ }}</code>${t(", ex.")} <code>review.score >= 7 and not review.blockers</code> ${t("(Ctrl+Espace).")}</div>` : null}
   </div>`;
 }
 
@@ -792,8 +802,8 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
 // edits the raw schema.
 const TYPES = ["string", "number", "integer", "boolean", "array", "object"];
 const GROUPS = ["allOf", "oneOf", "anyOf"], COMBINATORS = [...GROUPS, "not"];
-const GROUP_HINT = { allOf: "toutes les variantes", oneOf: "exactement une variante",
-  anyOf: "au moins une variante", not: "ne doit pas valider" };
+const GROUP_HINT = { allOf: t("toutes les variantes"), oneOf: t("exactement une variante"),
+  anyOf: t("au moins une variante"), not: t("ne doit pas valider") };
 const SHAPE = ["type", "items", "properties", "required", ...COMBINATORS];
 const strip = (schema, keys) => Object.fromEntries(Object.entries(schema).filter(([k]) => !keys.includes(k)));
 const kindOf = (schema) => {
@@ -813,7 +823,7 @@ const retype = (schema, kind) => {
 function KindSelect({ schema, onChange }) {
   const kind = kindOf(schema);
   return html`<select value=${kind} onChange=${(e) => onChange(retype(schema, e.target.value))}>
-    ${!kind && html`<option value="">autre</option>`}
+    ${!kind && html`<option value="">${t("autre")}</option>`}
     ${TYPES.map((t) => html`<option key=${t}>${t}</option>`)}
     <optgroup label="composition">${COMBINATORS.map((c) => html`<option key=${c}>${c}</option>`)}</optgroup></select>`;
 }
@@ -822,7 +832,7 @@ function KindSelect({ schema, onChange }) {
 function KindControls({ schema, onChange }) {
   const isArray = schema.type === "array";
   return html`<${KindSelect} schema=${schema} onChange=${onChange} />
-    ${isArray && html`<span class="of">de</span>`}
+    ${isArray && html`<span class="of">${t("de")}</span>`}
     ${isArray && html`<${KindSelect} schema=${schema.items || {}} onChange=${(s) => onChange({ ...schema, items: s })} />`}`;
 }
 
@@ -846,7 +856,7 @@ function SchemaBody({ schema, onChange, outer = [] }) {
 function Compositions({ schema, onChange, outer = [] }) {
   const drop = (key) => onChange(strip(schema, [key]));
   return COMBINATORS.filter((c) => c in schema).map((c) => {
-    const close = html`<button title=${"supprimer le groupe " + c} onClick=${() => drop(c)}>×</button>`;
+    const close = html`<button title=${t("supprimer le groupe {group}", { group: c })} onClick=${() => drop(c)}>×</button>`;
     if (c === "not") {
       const sub = schema.not && typeof schema.not === "object" ? schema.not : {};
       const set = (s) => onChange({ ...schema, not: s });
@@ -862,9 +872,9 @@ function Compositions({ schema, onChange, outer = [] }) {
       ${variants.map((v, i) => html`<div key=${i} class="schfield">
         <div class="schrow"><span class="of">#${i + 1}</span>
           <${KindControls} schema=${v} onChange=${(s) => update(i, s)} />
-          <button title="supprimer la variante" onClick=${() => set(variants.filter((_, j) => j !== i))}>×</button></div>
+          <button title=${t("supprimer la variante")} onClick=${() => set(variants.filter((_, j) => j !== i))}>×</button></div>
         <${SchemaBody} schema=${v} onChange=${(s) => update(i, s)} outer=${outer} /></div>`)}
-      <button onClick=${() => set([...variants, { type: "object", properties: {} }])}>+ Variante</button>
+      <button onClick=${() => set([...variants, { type: "object", properties: {} }])}>${t("+ Variante")}</button>
     </div>`; });
 }
 
@@ -884,23 +894,23 @@ function SchemaProps({ schema, onChange, outer = [] }) {
       const describe = (v) => { const { description: _d, ...rest } = sub; update(name, v.trim() ? { ...rest, description: v.trim() } : rest); };
       return html`<div key=${name} class="schfield">
         <div class="schrow">
-          <${Field} label="" value=${name} placeholder="nom" onCommit=${(v) => rename(name, v)} />
+          <${Field} label="" value=${name} placeholder=${t("nom")} onCommit=${(v) => rename(name, v)} />
           <${KindControls} schema=${sub} onChange=${(s) => update(name, s)} />
-          <label class="req" title="champ obligatoire"><input type="checkbox" checked=${req.includes(name)}
-            onChange=${(e) => set(props, e.target.checked ? [...req, name] : req.filter((r) => r !== name))} /> requis</label>
-          <button title="supprimer le champ" onClick=${() => remove(name)}>×</button>
+          <label class="req" title=${t("champ obligatoire")}><input type="checkbox" checked=${req.includes(name)}
+            onChange=${(e) => set(props, e.target.checked ? [...req, name] : req.filter((r) => r !== name))} /> ${t("requis")}</label>
+          <button title=${t("supprimer le champ")} onClick=${() => remove(name)}>×</button>
         </div>
-        <${Field} label="" value=${sub.description || ""} placeholder="description (optionnelle)" onCommit=${describe} />
+        <${Field} label="" value=${sub.description || ""} placeholder=${t("description (optionnelle)")} onCommit=${describe} />
         <${SchemaBody} schema=${sub} onChange=${(s) => update(name, s)} />
       </div>`; })}
-    ${outer.length || req.some((r) => !(r in props)) ? html`<div class="schrow schouter"><span class="of">exige aussi</span>
+    ${outer.length || req.some((r) => !(r in props)) ? html`<div class="schrow schouter"><span class="of">${t("exige aussi")}</span>
       ${req.filter((r) => !(r in props)).map((r) => html`<span key=${r} class="chip">${r}
-        <button title="ne plus exiger ce champ" onClick=${() => set(props, req.filter((x) => x !== r))}>×</button></span>`)}
-      ${outer.some((o) => !req.includes(o) && !(o in props)) && html`<select value="" title="exiger un champ de l'objet englobant"
-        onChange=${(e) => e.target.value && set(props, [...req, e.target.value])}><option value="">+ champ…</option>
+        <button title=${t("ne plus exiger ce champ")} onClick=${() => set(props, req.filter((x) => x !== r))}>×</button></span>`)}
+      ${outer.some((o) => !req.includes(o) && !(o in props)) && html`<select value="" title=${t("exiger un champ de l'objet englobant")}
+        onChange=${(e) => e.target.value && set(props, [...req, e.target.value])}><option value="">${t("+ champ…")}</option>
         ${outer.filter((o) => !req.includes(o) && !(o in props)).map((o) => html`<option key=${o}>${o}</option>`)}</select>`}</div>` : null}
     <${Compositions} schema=${schema} onChange=${onChange} outer=${Object.keys(props)} />
-    <div class="schadd"><button onClick=${add}>+ Champ</button>
+    <div class="schadd"><button onClick=${add}>${t("+ Champ")}</button>
       ${COMBINATORS.filter((c) => !(c in schema)).map((c) => html`<button key=${c} title=${GROUP_HINT[c]} onClick=${() => addGroup(c)}>+ ${c}</button>`)}</div>
   </div>`;
 }
@@ -910,8 +920,8 @@ function SchemaEditor({ label, value, onCommit }) {
   const visual = value == null || value.type === "object";
   return html`<div>
     <div class="schhead"><label>${label}</label>
-      <button disabled=${!visual} title=${visual ? "" : "Ce schéma n'est pas un objet : édition en JSON uniquement"}
-        onClick=${() => setRaw(!raw)}>${raw || !visual ? "Visuel" : "JSON"}</button></div>
+      <button disabled=${!visual} title=${visual ? "" : t("Ce schéma n'est pas un objet : édition en JSON uniquement")}
+        onClick=${() => setRaw(!raw)}>${raw || !visual ? t("Visuel") : "JSON"}</button></div>
     ${raw || !visual ? html`<${Field} label="" kind="json" value=${value} onCommit=${onCommit} />`
       : html`<${SchemaProps} schema=${value || { type: "object", properties: {} }}
           onChange=${(s) => onCommit(Object.keys(s.properties).length || COMBINATORS.some((c) => c in s) ? s : null)} />`}
@@ -925,20 +935,20 @@ function EdgeSettings({ wf, edge, run, setEdgeSel }) {
     run({ ops: [{ op: "add_transition", step: edge.src, label, target }, { op: "remove_transition", step: edge.src, label: edge.label }] })
       .then(() => setEdgeSel({ src: edge.src, label })); };
   return html`<div class="settings"><h3 style=${{ margin: 0 }}>Transition</h3>
-    <div><label>de</label><input value=${edge.src} disabled /></div>
+    <div><label>${t("depuis")}</label><input value=${edge.src} disabled /></div>
     <${Field} label="label" value=${edge.label} onCommit=${rename} />
-    <div><label>vers</label><select value=${target}
+    <div><label>${t("vers")}</label><select value=${target}
       onChange=${(e) => run({ op: "retarget_transition", step: edge.src, label: edge.label, target: e.target.value })}>
       ${wf.steps.filter((s) => s.kind !== "initial").map((s) => html`<option key=${s.id}>${s.id}</option>`)}</select></div>
-    <button onClick=${() => run({ op: "remove_transition", step: edge.src, label: edge.label }).then(() => setEdgeSel(null))}>Supprimer la transition</button>
+    <button onClick=${() => run({ op: "remove_transition", step: edge.src, label: edge.label }).then(() => setEdgeSel(null))}>${t("Supprimer la transition")}</button>
   </div>`;
 }
 
 // Permission flags (`client_options.flags`): harness-independent names, mapped by each client
 // to its own args (sent by `/api/meta`). Without any, `-p` refuses every write.
 const FLAG_HELP = {
-  "auto-edit": "Modifier les fichiers sans demander",
-  "cursor:auto-edit": "Modifier les fichiers et lancer des commandes shell sans demander",
+  "auto-edit": t("Modifier les fichiers sans demander"),
+  "cursor:auto-edit": t("Modifier les fichiers et lancer des commandes shell sans demander"),
 };
 
 function Permissions({ step, clients, onCommit }) {
@@ -953,13 +963,13 @@ function Permissions({ step, clients, onCommit }) {
     onCommit(next.length ? { ...rest, flags: next } : rest);
   };
   return html`<div class="perms"><label>permissions</label>
-    ${!names.length && html`<div class="hint">${info ? `Le client ${info.name} n'a pas de permission réglable.` : "Client inconnu."}</div>`}
+    ${!names.length && html`<div class="hint">${info ? t("Le client {name} n'a pas de permission réglable.", { name: info.name }) : t("Client inconnu.")}</div>`}
     ${names.map((f) => html`<label key=${f} class="perm">
       <input type="checkbox" checked=${flags.includes(f)} onChange=${(e) => toggle(f, e.target.checked)} />
       <span><b>${f}</b> ${FLAG_HELP[`${info?.name}:${f}`] || FLAG_HELP[f] || ""}
-        ${known[f] ? html` <code>${known[f].join(" ")}</code>` : html` <span class="bad">non supporté par ce client</span>`}</span>
+        ${known[f] ? html` <code>${known[f].join(" ")}</code>` : html` <span class="bad">${t("non supporté par ce client")}</span>`}</span>
     </label>`)}
-    ${names.length > 0 && !flags.length && html`<div class="hint">Sans permission, l'agent ne peut écrire aucun fichier.</div>`}
+    ${names.length > 0 && !flags.length && html`<div class="hint">${t("Sans permission, l'agent ne peut écrire aucun fichier.")}</div>`}
   </div>`;
 }
 
@@ -970,13 +980,13 @@ const REF_FIELDS = { prompt: "template", system_prompt: "template", items: "expr
 // the graph) or in a JSON file (`path`).
 function SubWorkflow({ step, onCommit }) {
   const inline = hasInner(step);
-  return html`<div class="field"><label>sous-workflow</label>
+  return html`<div class="field"><label>${t("sous-workflow")}</label>
     <select value=${inline ? "inline" : "file"}
       onChange=${(e) => onCommit(e.target.value === "inline" ? { workflow: emptyWorkflow(), path: "" } : { workflow: null, path: "sub.json" })}>
-      <option value="inline">inline (dessiné dans l'étape)</option>
-      <option value="file">fichier JSON (path)</option></select>
+      <option value="inline">${t("inline (dessiné dans l'étape)")}</option>
+      <option value="file">${t("fichier JSON (path)")}</option></select>
     ${!inline && html`<${Field} key=${step.id + "path"} label="path" value=${step.path} onCommit=${(v) => onCommit({ path: v })} />`}
-    <div class="hint">Chaque passage reçoit un élément de la liste comme entrée : un objet tel quel (<code>{{input.titre}}</code>), sinon <code>{{input}}</code> ; sortie : <code>{"results": [...]}</code> dans l'ordre de la liste.</div>
+    <div class="hint">${t("Chaque passage reçoit un élément de la liste comme entrée : un objet tel quel (")}<code>{{input.title}}</code>${t("), sinon")} <code>{{input}}</code>${t("; sortie :")} <code>{"results": [...]}</code> ${t("dans l'ordre de la liste.")}</div>
   </div>`;
 }
 
@@ -987,7 +997,7 @@ function ClientSelect({ value, clients, onCommit }) {
   const names = clients.map((c) => c.name);
   return html`<div class="field"><label>client</label>
     <select value=${current} onChange=${(e) => onCommit(e.target.value)}>
-      ${!names.includes(current) && html`<option value=${current}>${current}${names.length ? " (inconnu)" : ""}</option>`}
+      ${!names.includes(current) && html`<option value=${current}>${current}${names.length ? ` (${t("inconnu")})` : ""}</option>`}
       ${names.map((n) => html`<option key=${n} value=${n}>${n}</option>`)}</select></div>`;
 }
 
@@ -999,7 +1009,7 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
   if (!step) return html`<div class="settings"><h3 style=${{ margin: 0 }}>Workflow</h3>
     <${Field} label="name" value=${wf.name} onCommit=${(v) => run({ op: "set_properties", name: v })} />
     <${Field} label="max_steps" value=${String(wf.max_steps)} onCommit=${(v) => run({ op: "set_properties", max_steps: v })} />
-    <div style=${{ color: "var(--dim)" }}>Sélectionne une étape pour éditer ses paramètres.</div></div>`;
+    <div style=${{ color: "var(--dim)" }}>${t("Sélectionne une étape pour éditer ses paramètres.")}</div></div>`;
   const wiring = wf.transitions[step.id] || {};
   const refs = state.references?.[refKey] || { prompt: [], condition: [] };
   const ids = wf.steps.map((s) => s.id);
@@ -1009,16 +1019,16 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
     <div><label>kind</label><select value=${step.kind}
       onChange=${(e) => run({ op: "change_step_kind", step: step.id, kind: e.target.value, fields: defaults(e.target.value) })}>
       ${kinds.map((k) => html`<option key=${k}>${k}</option>`)}</select></div>
-    ${(FIELDS[step.kind] || []).map(([f, t]) => t === "permissions"
+    ${(FIELDS[step.kind] || []).map(([f, fieldType]) => fieldType === "permissions"
       ? html`<${Permissions} key=${step.id + f} step=${step} clients=${clients}
           onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { client_options: v } })} />`
-      : t === "client" ? html`<${ClientSelect} key=${step.id + f} value=${step.client} clients=${clients}
+      : fieldType === "client" ? html`<${ClientSelect} key=${step.id + f} value=${step.client} clients=${clients}
           onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { client: v } })} />`
-      : t === "subworkflow" ? html`<${SubWorkflow} key=${step.id + f} step=${step}
+      : fieldType === "subworkflow" ? html`<${SubWorkflow} key=${step.id + f} step=${step}
           onCommit=${(fields) => run({ op: "update_step", step: step.id, fields })} />`
-      : t === "int" ? html`<${Field} key=${step.id + f} label=${f} value=${step[f] == null ? "" : String(step[f])} placeholder="4"
-          onCommit=${(v) => { const n = v.trim() === "" ? 4 : Number(v); Number.isInteger(n) && n >= 1 ? run({ op: "update_step", step: step.id, fields: { [f]: n } }) : setError(`${f} : entier >= 1 attendu`); }} />`
-      : html`<${t === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${t} value=${step[f]}
+      : fieldType === "int" ? html`<${Field} key=${step.id + f} label=${f} value=${step[f] == null ? "" : String(step[f])} placeholder="4"
+          onCommit=${(v) => { const n = v.trim() === "" ? 4 : Number(v); Number.isInteger(n) && n >= 1 ? run({ op: "update_step", step: step.id, fields: { [f]: n } }) : setError(t("{field} : entier >= 1 attendu", { field: f })); }} />`
+      : html`<${fieldType === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${fieldType} value=${step[f]}
       refs=${REF_FIELDS[f] && (REF_FIELDS[f] === "expr" ? refs.condition : refs.prompt)} refMode=${REF_FIELDS[f]}
       onCommit=${(v, err) => err ? setError(err) : run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`)}
     ${step.kind !== "final" && html`<div class="trlist"><label>transitions</label>
@@ -1028,11 +1038,11 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
           ${ids.filter((i) => i !== wf.steps.find((s) => s.kind === "initial")?.id).map((i) => html`<option key=${i}>${i}</option>`)}</select>
         <button onClick=${() => run({ op: "remove_transition", step: step.id, label })}>×</button>
         <div class="trcond"><${Field} key=${"cond" + step.id + label} label="condition" value=${(step.conditions || {})[label] || ""}
-          placeholder="condition, ex. ${step.id}.score >= 7" refs=${refs.condition} refMode="expr" hint=${false}
+          placeholder=${t("condition, ex. {step}.score >= 7", { step: step.id })} refs=${refs.condition} refMode="expr" hint=${false}
           onCommit=${(v) => run({ op: "set_condition", step: step.id, label, condition: v })} /></div></div>`)}
       <form class="trrow trnew" onSubmit=${(e) => { e.preventDefault(); const t = ids.find((i) => i !== step.id && wf.steps.find((s) => s.id === i).kind !== "initial") || step.id;
         if (newLabel.trim()) run({ op: "add_transition", step: step.id, label: newLabel.trim(), target: t }).then(() => setNewLabel("")); }}>
-        <input placeholder="nouveau label" value=${newLabel} onInput=${(e) => setNewLabel(e.target.value)} />
+        <input placeholder=${t("nouveau label")} value=${newLabel} onInput=${(e) => setNewLabel(e.target.value)} />
         <span></span><button>+</button></form></div>`}
   </div>`;
 }
@@ -1067,7 +1077,7 @@ function App() {
     try { apply(await api("GET", `/workflows/${n}`)); } catch (e) { setError(e.message); }
   };
   const create = async (name) => { try { setPositions({}); apply(await api("POST", "/workflows", { name })); refresh(); } catch (e) { setError(e.message); } };
-  const del = async (n) => { if (!confirm(`Supprimer ${n} ?`)) return;
+  const del = async (n) => { if (!confirm(t("Supprimer {name} ?", { name: n }))) return;
     await api("DELETE", `/workflows/${n}`); if (state?.name === n) setState(null); refresh(); };
   const run = async (op, path = []) => { setError(""); try { const s = await api("POST", `/workflows/${state.name}/ops`, { ...op, path }); apply(s); refresh(); }
     catch (e) { setError(e.message); throw e; } };
@@ -1089,7 +1099,7 @@ function App() {
           setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
           run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}
           edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} refKey=${selId && selLevel + selId} clients=${chatClients} />`}`
-      : html`<div class="settings">Choisis ou crée un workflow.</div>`}
+      : html`<div class="settings">${t("Choisis ou crée un workflow.")}</div>`}
     </div>
   </div>`;
 }

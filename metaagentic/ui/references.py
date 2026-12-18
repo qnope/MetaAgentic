@@ -27,7 +27,8 @@ from ..steps.template import HISTORY_REF, INPUT_REF, PREVIOUS_REF
 
 SCHEMA_COMPOSITIONS = ("allOf", "oneOf", "anyOf")
 
-# The texts under "info" are shown by the designer, which is in French.
+# The texts under "info" are shown by the designer, written in French: it translates them
+# (`referenceInfo` in `static/i18n.js`), so a change here must be made there too.
 PREVIOUS_ENTRY = {"ref": PREVIOUS_REF, "info": "sortie de l'étape précédente"}
 WORKFLOW_INPUT_ENTRY = {"ref": INPUT_REF, "info": "entrée du workflow (ou de la box)"}
 # The `input` of each run of the sub-workflow of a parallel_for_each.

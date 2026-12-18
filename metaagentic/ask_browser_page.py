@@ -5,7 +5,7 @@
 """
 
 PAGE_TEMPLATE = """<!DOCTYPE html>
-<html lang="fr"><head><meta charset="utf-8"><title>MetaAgentic · question</title>
+<html lang="en"><head><meta charset="utf-8"><title>MetaAgentic · question</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
 :root { color-scheme: dark; }
@@ -54,14 +54,14 @@ body.dragging .drop { border-color: #5b8def; color: #cfe0ff; background: #1b2438
   <div class="question">{{QUESTION}}</div>
   <div class="shown" id="shown"></div>
   <div id="form">
-    <textarea id="text" placeholder="Ta réponse…" autofocus></textarea>
-    <div class="drop">Colle une image (Ctrl+V / ⌘V), glisse des fichiers ici,
-      ou <button type="button" id="pick">choisis des fichiers</button>
+    <textarea id="text" autofocus></textarea>
+    <div class="drop"><span data-text="drop"></span>
+      <button type="button" id="pick" data-text="pick"></button>
       <input type="file" id="input" multiple hidden></div>
     <div class="files" id="files"></div>
     <div class="actions">
-      <button class="send" id="send">Envoyer</button>
-      <span class="hint">Ctrl+Entrée / ⌘+Entrée pour envoyer</span>
+      <button class="send" id="send" data-text="send"></button>
+      <span class="hint" data-text="hint"></span>
       <span class="error" id="error"></span>
     </div>
   </div>
@@ -70,6 +70,21 @@ body.dragging .drop { border-color: #5b8def; color: #cfe0ff; background: #1b2438
 const config = {{CONFIG}};
 const attached = [];
 const $ = (id) => document.getElementById(id);
+
+// Texts of the page, in the browser's language (French or English).
+const TEXTS = {
+  fr: { answer: "Ta réponse…", drop: "Colle une image (Ctrl+V / ⌘V), glisse des fichiers ici, ou",
+        pick: "choisis des fichiers", send: "Envoyer", hint: "Ctrl+Entrée / ⌘+Entrée pour envoyer",
+        remove: "Retirer", sent: "Réponse envoyée. Tu peux fermer cet onglet." },
+  en: { answer: "Your answer…", drop: "Paste an image (Ctrl+V / ⌘V), drop files here, or",
+        pick: "choose files", send: "Send", hint: "Ctrl+Enter / ⌘+Enter to send",
+        remove: "Remove", sent: "Answer sent. You can close this tab." },
+};
+const language = (navigator.language || "").toLowerCase().startsWith("fr") ? "fr" : "en";
+const labels = TEXTS[language];
+document.documentElement.lang = language;
+document.querySelectorAll("[data-text]").forEach((element) => { element.textContent = labels[element.dataset.text]; });
+$("text").placeholder = labels.answer;
 
 config.files.forEach((f, i) => {
   const link = document.createElement("a");
@@ -87,7 +102,7 @@ function render() {
       const img = document.createElement("img"); img.src = URL.createObjectURL(file); el.append(img);
     } else { const icon = document.createElement("div"); icon.className = "icon"; icon.textContent = "📄"; el.append(icon); }
     const name = document.createElement("div"); name.className = "name"; name.textContent = file.name; name.title = file.name;
-    const rm = document.createElement("button"); rm.className = "rm"; rm.textContent = "×"; rm.title = "Retirer";
+    const rm = document.createElement("button"); rm.className = "rm"; rm.textContent = "×"; rm.title = labels.remove;
     rm.onclick = () => { attached.splice(i, 1); render(); };
     el.append(name, rm); box.append(el);
   });
@@ -129,7 +144,8 @@ const base64 = (file) => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 function sent() {
-  $("form").innerHTML = '<div class="sent">Réponse envoyée. Tu peux fermer cet onglet.</div>';
+  const done = document.createElement("div"); done.className = "sent"; done.textContent = labels.sent;
+  $("form").replaceChildren(done);
 }
 async function send() {
   $("send").disabled = true; $("error").textContent = "";
