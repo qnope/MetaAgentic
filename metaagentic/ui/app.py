@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlparse
 from .. import runs
 from ..clients import available_clients, client_class, create_client
 from ..steps import StepError, available_steps
+from ..steps.script import INTERPRETER_COMMANDS
 from ..workflow import Workflow, WorkflowError, descend, move_step
 from .chat import chat
 from .operations import apply_op
@@ -151,9 +152,10 @@ class App:
         raise ApiError("not found", 404)
 
     def _meta(self) -> dict:
-        """What the designer needs to know once: step kinds, clients, MCP server."""
+        """What the designer needs to know once: step kinds, script languages, clients, MCP server."""
         client_names = available_clients()
-        return {"steps": available_steps(), "clients": client_names,
+        return {"steps": available_steps(), "script_languages": sorted(INTERPRETER_COMMANDS),
+                "clients": client_names,
                 "chat_clients": [self.client_info(name) for name in client_names],
                 "mcp_url": self.mcp_url}
 
