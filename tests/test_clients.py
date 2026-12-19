@@ -274,7 +274,8 @@ class ResolveCommandTest(unittest.TestCase):
             path = tmp + os.pathsep + os.environ.get("PATH", "")
             with mock.patch.dict(os.environ, {"PATH": path}):
                 out = CursorClient(executable="fake-agent", model="gpt-5").run("hi")
-        self.assertEqual(out, "ran -p --trust --model gpt-5")
+        # The wrapper prints plain text, not JSON events: its output is the answer as is.
+        self.assertEqual(out, "ran -p --trust --model gpt-5 " + " ".join(CURSOR_JSON))
 
 
 class RegistryTest(unittest.TestCase):
