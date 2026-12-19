@@ -40,6 +40,43 @@ class UiTest(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/workflows")[1], {"workflows": ["demo"]})
         self.assertEqual([e["ref"] for e in state["references"]["end"]["prompt"]], ["previous", "input"])
 
+    def test_workflows_of_folders_are_listed_after_the_directory_ones(self):
+        root = Path(self.tmp.name)
+        self.call("POST", "/api/workflows", {"name": "top"})
+        status, state = self.call("POST", "/api/workflows", {"name": "examples/demo"})
+        self.assertEqual(status, 200)
+        self.assertEqual(state["workflow"]["name"], "demo")
+        self.assertTrue((root / "examples" / "demo.json").is_file())
+        # Not workflows: other JSON files, hidden folders, deeper folders.
+        (root / "examples" / "settings.json").write_text('{"a": 1}', encoding="utf-8")
+        (root / ".hidden").mkdir()
+        (root / ".hidden" / "w.json").write_text('{"steps": []}', encoding="utf-8")
+        (root / "examples" / "deeper").mkdir()
+        (root / "examples" / "deeper" / "w.json").write_text('{"steps": []}', encoding="utf-8")
+        self.assertEqual(self.call("GET", "/api/workflows")[1],
+                         {"workflows": ["top", "examples/demo"]})
+
+    def test_workflow_of_a_folder_is_edited_through_its_encoded_name(self):
+        root = Path(self.tmp.name)
+        self.call("POST", "/api/workflows", {"name": "examples/demo"})
+        status, state = self.call("POST", "/api/workflows/examples%2Fdemo/ops",
+                                  {"op": "rename_step", "step": "start", "new_id": "begin"})
+        self.assertEqual(status, 200)
+        self.assertIn("begin", (root / "examples" / "demo.json").read_text(encoding="utf-8"))
+        self.call("PUT", "/api/workflows/examples%2Fdemo/positions",
+                  {"positions": {"begin": {"x": 1, "y": 2}}})
+        # The sidecar sits in the workflow's own folder, as if that folder were opened.
+        self.assertTrue((root / "examples" / ".ui" / "demo.json").is_file())
+        self.assertEqual(self.call("GET", "/api/workflows/examples%2Fdemo")[1]["positions"],
+                         {"begin": {"x": 1, "y": 2}})
+        self.assertEqual(self.call("DELETE", "/api/workflows/examples%2Fdemo")[0], 200)
+        self.assertFalse((root / "examples" / "demo.json").exists())
+
+    def test_folder_names_cannot_leave_the_directory(self):
+        for bad in ("../w", "a/b/c", ".hidden/w", "examples/", "/w"):
+            status, _ = self.call("POST", "/api/workflows", {"name": bad})
+            self.assertEqual(status, 400, bad)
+
     def test_invalid_name_and_duplicate(self):
         self.assertEqual(self.call("POST", "/api/workflows", {"name": "../x"})[0], 400)
         self.call("POST", "/api/workflows", {"name": "a"})
@@ -172,6 +209,23 @@ class UiTest(unittest.TestCase):
         self.assertEqual(seen, {"metaagentic": {"type": "http", "url": url}})
         self.assertIn('named "w"', prompts[0])
         self.assertIn("create_or_get_project", prompts[0])  # scripts can use AgenticProject
+
+    def test_chat_names_a_workflow_of_a_folder_with_its_folder(self):
+        self.call("POST", "/api/workflows", {"name": "examples/demo"})
+        prompts = []
+
+        class Recorder(FakeClient):
+            def complete(self, prompt, system_prompt=None, *args):
+                prompts.append(system_prompt)
+                return super().complete(prompt, system_prompt)
+
+        def factory(name, mcp_servers):
+            return Recorder(["ok"])
+        self.app.chat_fn = lambda *a, **kw: chat(*a, client_factory=factory, **kw)
+        self.app.mcp_url = "http://127.0.0.1:9/mcp"
+        status, _ = self.call("POST", "/api/workflows/examples%2Fdemo/chat", {"message": "hi"})
+        self.assertEqual(status, 200)
+        self.assertIn('named "examples/demo"', prompts[0])
 
     def test_chat_passes_client_model_and_effort(self):
         self.call("POST", "/api/workflows", {"name": "w"})

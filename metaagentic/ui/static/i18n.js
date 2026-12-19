@@ -79,6 +79,8 @@ export const ENGLISH = {
   "suivre": "follow",
   // Workflow list
   "nouveau workflow": "new workflow",
+  "nom, ou dossier/nom pour le créer dans un dossier": "name, or folder/name to create it in a folder",
+  "nouveau workflow dans ce dossier": "new workflow in this folder",
   "supprimer": "delete",
   "Supprimer {name} ?": "Delete {name}?",
   "Choisis ou crée un workflow.": "Pick or create a workflow.",
