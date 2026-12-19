@@ -270,6 +270,11 @@ class UiTest(unittest.TestCase):
                          {"mcpServers": {"metaagentic": {"type": "http", "url": url}}})
         self.assertIn("mcp__metaagentic", argv)
 
+    def test_meta_lists_script_languages(self):
+        status, meta = self.call("GET", "/api/meta")
+        self.assertIn("python", meta["script_languages"])
+        self.assertIn("powershell", meta["script_languages"])
+
     def test_meta_lists_chat_clients(self):
         status, meta = self.call("GET", "/api/meta")
         clients = {c["name"]: c for c in meta["chat_clients"]}

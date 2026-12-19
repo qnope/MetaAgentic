@@ -3,8 +3,10 @@ import { createRoot } from "react-dom/client";
 import htm from "htm";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { markedHighlight } from "marked-highlight";
 import { arrangeAll, fillMissing, hasInner, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
 import { t, referenceInfo, language, LANGUAGES, setLanguage } from "./i18n.js";
+import { highlightCode, ScriptEditor } from "./code.js";
 
 const html = htm.bind(React.createElement);
 
@@ -25,7 +27,7 @@ const workflowUrl = (name) => `/workflows/${encodeURIComponent(name)}`;
 const FIELDS = {
   agentic: [["client", "client"], ["system_prompt", "text"], ["prompt", "text"], ["model"], ["effort"],
             ["json_schema", "schema"], ["permissions", "permissions"], ["client_options", "json"]],
-  script: [["language"], ["script", "text"]],
+  script: [["language", "language"], ["script", "code"]],
   workflow: [["path"]],
   box: [],
   parallel_for_each: [["items"], ["sub-workflow", "subworkflow"], ["max_parallel", "int"]],
@@ -221,6 +223,8 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer");
   }
 });
+// Code blocks are highlighted in their language (```python ...).
+marked.use(markedHighlight({ emptyLangClass: "hljs", langPrefix: "hljs language-", highlight: highlightCode }));
 function Markdown({ text }) {
   const __html = DOMPurify.sanitize(marked.parse(text || "", { gfm: true, breaks: true }));
   return html`<div class="md" dangerouslySetInnerHTML=${{ __html }} />`;
@@ -787,10 +791,11 @@ const REF_MODES = {
 
 // Text field; with `refs` ([{ref, info}]) it suggests references to step outputs
 // (`{{` in a prompt, any identifier in a condition, Ctrl+Space to force).
-function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "template", hint = true }) {
+function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "template", hint = true, preview = false }) {
   const asText = kind === "json" ? JSON.stringify(value ?? null, null, 2) : value ?? "";
   const [v, setV] = useState(asText);
   const [menu, setMenu] = useState(null);
+  const [previewing, setPreviewing] = useState(false);
   const el = useRef();
   const caret = useRef(null);
   useEffect(() => setV(asText), [asText]);
@@ -833,8 +838,10 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
     onClick: (e) => menu && suggest(v, e.target.selectionStart) };
   const mode = refs ? REF_MODES[refMode] : null;
   return html`<div class=${"field" + (mode ? " " + refMode : "")}><label>${label}
-      ${mode && html` <span class=${"mode " + refMode} title=${mode.title}>${mode.badge}</span>`}</label>
-    ${kind ? html`<textarea rows=${kind === "json" ? 4 : 5} ...${common} />`
+      ${mode && html` <span class=${"mode " + refMode} title=${mode.title}>${mode.badge}</span>`}
+      ${preview && html`<${PreviewToggle} previewing=${previewing} setPreviewing=${setPreviewing} />`}</label>
+    ${previewing ? html`<${MarkdownPreview} text=${v} onEdit=${() => setPreviewing(false)} />`
+      : kind ? html`<textarea rows=${kind === "json" ? 4 : 5} ...${common} />`
       : html`<input placeholder=${placeholder || ""} ...${common} />`}
     ${menu && html`<div class="refmenu">${menu.items.map((r, i) => html`
       <div key=${r.ref} class=${"refitem" + (i === menu.i ? " on" : "")}
@@ -843,6 +850,29 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
     ${refs && hint && refMode === "template" ? html`<div class="hint">${t("Texte : les variables s'écrivent")} <code>{{plan}}</code> ${t("(tape")} <code>{{</code> ${t("ou Ctrl+Espace).")}</div>` : null}
     ${refs && hint && refMode === "expr" ? html`<div class="hint">${t("Expression évaluée : variables sans")} <code>{{ }}</code>${t(", ex.")} <code>review.score >= 7 and not review.blockers</code> ${t("(Ctrl+Espace).")}</div>` : null}
   </div>`;
+}
+
+// A prompt is written in Markdown: "Aperçu" shows it rendered, "Éditer" goes back to the text.
+function PreviewToggle({ previewing, setPreviewing }) {
+  return html`<span class="preview-toggle">
+    <button class=${previewing ? "" : "on"} onClick=${() => setPreviewing(false)}>${t("Éditer")}</button>
+    <button class=${previewing ? "on" : ""} onClick=${() => setPreviewing(true)}>${t("Aperçu")}</button></span>`;
+}
+
+// The rendered prompt; a double click goes back to editing it.
+function MarkdownPreview({ text, onEdit }) {
+  return html`<div class="preview" title=${t("Double-clic pour éditer")} onDoubleClick=${onEdit}>
+    ${text.trim() ? html`<${Markdown} text=${text} />` : html`<span class="empty">${t("(vide)")}</span>`}</div>`;
+}
+
+// Language of a script step, among those the executor can run (`/api/meta`'s
+// `script_languages`). A name it does not know stays shown, marked unknown.
+function ScriptLanguageSelect({ value, languages, onCommit }) {
+  const current = value || "python";
+  return html`<div class="field"><label>language</label>
+    <select value=${current} onChange=${(e) => onCommit(e.target.value)}>
+      ${!languages.includes(current) && html`<option value=${current}>${current}${languages.length ? ` (${t("inconnu")})` : ""}</option>`}
+      ${languages.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}</select></div>`;
 }
 
 // Visual editor for a JSON schema describing an object: one row per property (name, kind,
@@ -1026,6 +1056,8 @@ function Permissions({ step, clients, onCommit }) {
 
 // Fields holding a template (`{{ref}}`) or an expression over references.
 const REF_FIELDS = { prompt: "template", system_prompt: "template", items: "expr" };
+// Fields written in Markdown, which can be previewed rendered.
+const MARKDOWN_FIELDS = ["prompt", "system_prompt"];
 
 // Where a parallel_for_each step's sub-workflow is: inline (drawn inside the step, edited in
 // the graph) or in a JSON file (`path`).
@@ -1052,7 +1084,7 @@ function ClientSelect({ value, clients, onCommit }) {
       ${names.map((n) => html`<option key=${n} value=${n}>${n}</option>`)}</select></div>`;
 }
 
-function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel, refKey, clients = [] }) {
+function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel, setEdgeSel, refKey, clients = [], scriptLanguages = [] }) {
   const wf = state.workflow;
   if (edgeSel) return html`<${EdgeSettings} wf=${wf} edge=${edgeSel} run=${run} setEdgeSel=${setEdgeSel} />`;
   const step = wf.steps.find((s) => s.id === selected);
@@ -1075,12 +1107,17 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
           onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { client_options: v } })} />`
       : fieldType === "client" ? html`<${ClientSelect} key=${step.id + f} value=${step.client} clients=${clients}
           onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { client: v } })} />`
+      : fieldType === "language" ? html`<${ScriptLanguageSelect} key=${step.id + f} value=${step.language} languages=${scriptLanguages}
+          onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { language: v } })} />`
+      : fieldType === "code" ? html`<${ScriptEditor} key=${step.id + f} label=${f} value=${step[f]} language=${step.language}
+          onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`
       : fieldType === "subworkflow" ? html`<${SubWorkflow} key=${step.id + f} step=${step}
           onCommit=${(fields) => run({ op: "update_step", step: step.id, fields })} />`
       : fieldType === "int" ? html`<${Field} key=${step.id + f} label=${f} value=${step[f] == null ? "" : String(step[f])} placeholder="4"
           onCommit=${(v) => { const n = v.trim() === "" ? 4 : Number(v); Number.isInteger(n) && n >= 1 ? run({ op: "update_step", step: step.id, fields: { [f]: n } }) : setError(t("{field} : entier >= 1 attendu", { field: f })); }} />`
       : html`<${fieldType === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${fieldType} value=${step[f]}
       refs=${REF_FIELDS[f] && (REF_FIELDS[f] === "expr" ? refs.condition : refs.prompt)} refMode=${REF_FIELDS[f]}
+      preview=${MARKDOWN_FIELDS.includes(f)}
       onCommit=${(v, err) => err ? setError(err) : run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`)}
     ${step.kind !== "final" && html`<div class="trlist"><label>transitions</label>
       ${Object.entries(wiring).map(([label, target]) => html`<div class="trrow trcard" key=${label}>
@@ -1107,6 +1144,7 @@ function App() {
   const [error, setError] = useState("");
   const [kinds, setKinds] = useState([]);
   const [chatClients, setChatClients] = useState([]);
+  const [scriptLanguages, setScriptLanguages] = useState([]);
   const [arrangeKey, setArrangeKey] = useState(0);
   const savePositions = (p) => api("PUT", `${workflowUrl(state.name)}/positions`, { positions: p }).catch(() => {});
 
@@ -1121,7 +1159,7 @@ function App() {
     setPositions((old) => fillMissing(s.workflow, { ...s.positions, ...old }));
   }, []);
   const refresh = () => api("GET", "/workflows").then((r) => setNames(r.workflows));
-  useEffect(() => { refresh(); api("GET", "/meta").then((m) => { setKinds(m.steps); setChatClients(m.chat_clients || []); }); }, []);
+  useEffect(() => { refresh(); api("GET", "/meta").then((m) => { setKinds(m.steps); setChatClients(m.chat_clients || []); setScriptLanguages(m.script_languages || []); }); }, []);
 
   const select = async (n) => {
     setError(""); setSelected(null); setEdgeSel(null); setPositions({});
@@ -1149,7 +1187,7 @@ function App() {
         ${lvWf && html`<${Settings} state=${{ ...state, workflow: lvWf }} selected=${selId}
           setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
           run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}
-          edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} refKey=${selId && selLevel + selId} clients=${chatClients} />`}`
+          edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} refKey=${selId && selLevel + selId} clients=${chatClients} scriptLanguages=${scriptLanguages} />`}`
       : html`<div class="settings">${t("Choisis ou crée un workflow.")}</div>`}
     </div>
   </div>`;
