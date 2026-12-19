@@ -68,13 +68,33 @@ class RunLauncher:
             if not os.path.isdir(directory):
                 raise ApiError(f"directory {directory!r} does not exist")
         run_id = _new_run_id(workflow_file)
-        command = [sys.executable, str(EXECUTE_SCRIPT), os.path.abspath(workflow_file),
-                   "--input", input_text.strip() or "{}", "--ask", DESIGNER_MODE,
-                   "--run-id", run_id]
+        arguments = [os.path.abspath(workflow_file), "--input", input_text.strip() or "{}"]
         if client:
-            command += ["--client", client]
+            arguments += ["--client", client]
         if directory:
-            command += ["--directory", directory]
+            arguments += ["--directory", directory]
+        self._launch(run_id, arguments)
+        return run_id
+
+    def resume(self, run_id: str) -> str:
+        """Starts a run resuming the run `run_id`, which failed or was stopped: the steps
+        that gave an output in it give it back instead of running (`replay.py`). It runs
+        the same workflow file, with the same input, directory and forced client. Returns
+        the id of the new run once it is registered."""
+        info = runs.load(run_id)
+        if info is None:
+            raise ApiError(f"unknown run {run_id!r}", 404)
+        if info.get("status") == runs.RUNNING:
+            raise ApiError(f"run {run_id!r} is still running")
+        new_run_id = _new_run_id(info.get("workflow") or run_id)
+        self._launch(new_run_id, ["--resume", run_id])
+        return new_run_id
+
+    def _launch(self, run_id: str, arguments: list[str]) -> None:
+        """Starts `execute_workflow.py` with `arguments`, registered as `run_id`, asking
+        its questions in the designer; returns once the run is registered."""
+        command = [sys.executable, str(EXECUTE_SCRIPT), *arguments,
+                   "--ask", DESIGNER_MODE, "--run-id", run_id]
         if self._log_directory:
             command += ["--log-dir", self._log_directory]
         output_path = _output_path(run_id)
@@ -88,7 +108,6 @@ class RunLauncher:
         # uncollected would still look alive (`runs.pid_alive`).
         threading.Thread(target=process.wait, daemon=True).start()
         self._wait_until_registered(run_id, process, output_path)
-        return run_id
 
     def _wait_until_registered(self, run_id: str, process, output_path: str) -> None:
         """Waits until the run is registered; raises its error if it ended before."""

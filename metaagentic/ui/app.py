@@ -203,11 +203,14 @@ class App:
 
     def _route_run(self, method: str, run_id: str, rest_of_path: list[str], body: dict):
         """`/api/runs/<id>`: DELETE removes the run from the list, GET gives its state;
-        `.../stop` stops it, `.../answer` answers one of its questions and
+        `.../stop` stops it, `.../resume` starts a run resuming it (it failed or was
+        stopped; gives the new run's `id`), `.../answer` answers one of its questions and
         `.../questions/<question>/files/<n>` sends a file shown with a question."""
         if rest_of_path == ["stop"] and method == "POST":
             self.launcher.stop(run_id)
             return OK
+        if rest_of_path == ["resume"] and method == "POST":
+            return {"id": self.launcher.resume(run_id)}
         if rest_of_path == ["answer"] and method == "POST":
             info = self._load_run(run_id)
             ask_designer.answer_question(info["log"], str(body["question"]),
