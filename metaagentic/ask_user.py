@@ -11,6 +11,10 @@ a text plus attached files (images or anything else).
 user answers one line, several lines between two lines `\"\"\"`, and attaches files with
 `@path` or the clipboard image with `@clipboard`.
 
+A run launched from the designer uses the ask mode "designer": it has no terminal, so every
+question, `ask_user_terminal`'s too, is answered in the designer window following the run
+(`ask_designer.py`).
+
 Python scripts get `ask_user` and `ask_user_terminal` without importing them. Other
 languages run `"$METAAGENTIC_PYTHON" -m metaagentic.ask_user "question" [--file F]...
 [--open] [--terminal]`, which prints the answer as JSON (`{"output": text, "files": [...]}`).
@@ -37,6 +41,7 @@ from .desktop import clipboard_image, open_file
 
 __all__ = ["ASK_ENV", "ASK_HELP", "ASK_MODES", "ASK_MODE_ENV", "ASK_TOKEN_ENV", "Answer",
            "AskServer", "Asker", "BROWSER", "BROWSER_MODE", "CLIPBOARD", "DEFAULT_ASK_MODE",
+           "DESIGNER_MODE",
            "FILE_PREFIX", "MULTILINE", "PYTHON_ENV", "TERMINAL", "TERMINAL_MODE", "ask_user",
            "ask_user_terminal", "clipboard_image", "dropped_paths", "open_file",
            "read_answer"]
@@ -51,11 +56,13 @@ ASK_TOKEN_ENV = "METAAGENTIC_ASK_TOKEN"
 # `-m metaagentic.ask_user` from a script in another language).
 PYTHON_ENV = "METAAGENTIC_PYTHON"
 # Environment variable choosing where questions are asked: "browser" (a page where images
-# can be pasted and files dropped, see `ask_browser.py`) or "terminal" (e.g. over SSH).
+# can be pasted and files dropped, see `ask_browser.py`), "terminal" (e.g. over SSH) or
+# "designer" (the designer window following the run, see `ask_designer.py`).
 ASK_MODE_ENV = "METAAGENTIC_ASK_MODE"
 BROWSER_MODE = "browser"
 TERMINAL_MODE = "terminal"
-ASK_MODES = (BROWSER_MODE, TERMINAL_MODE)
+DESIGNER_MODE = "designer"
+ASK_MODES = (BROWSER_MODE, TERMINAL_MODE, DESIGNER_MODE)
 DEFAULT_ASK_MODE = BROWSER_MODE
 # File extensions counted as images by `Answer.images`.
 IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg",
@@ -151,18 +158,22 @@ class Asker:
       default).
     - `browser`: asks a question in a browser page (`ask_browser.ask_in_browser` by
       default).
-    - `mode`: "terminal" or "browser". None: the `METAAGENTIC_ASK_MODE` environment
-      variable, else `DEFAULT_ASK_MODE`."""
+    - `designer`: asks a question in the designer window following the run
+      (`ask_designer.ask_in_designer` by default).
+    - `mode`: "terminal", "browser" or "designer". None: the `METAAGENTIC_ASK_MODE`
+      environment variable, else `DEFAULT_ASK_MODE`."""
 
     def __init__(self, ask: Callable[[str], str],
                  opener: Callable[[str], None] = open_file,
                  paste: Callable[[], str | None] | None = None,
                  browser: Callable[[str, list[str]], tuple[str, list[str]]] | None = None,
-                 mode: str | None = None):
+                 mode: str | None = None,
+                 designer: Callable[[str, list[str]], tuple[str, list[str]]] | None = None):
         self._read_line = ask
         self._open_file = opener
         self._paste_clipboard_image = paste
         self._ask_in_browser = browser
+        self._ask_in_designer = designer
         self.mode = mode
         self._help_was_shown = False
 
@@ -174,17 +185,31 @@ class Asker:
         from .ask_browser import ask_in_browser
         return ask_in_browser(question, list(files), announce=_print_on_error_output)
 
+    def designer(self, question: str, files: list[str]) -> tuple[str, list[str]]:
+        """Asks `question` in the designer window; returns (text, paths of attached files)."""
+        if self._ask_in_designer:
+            return self._ask_in_designer(question, list(files))
+        from .ask_designer import ask_in_designer
+        return ask_in_designer(question, list(files))
+
     def ask(self, question: str, files: list[str] = (), open_files: bool = False,
             mode: str | None = None) -> Answer:
         """Asks `question`, shown with the paths of `files`, and returns the answer.
 
-        `mode` ("terminal" for `ask_user_terminal`) wins over the asker's own mode."""
-        mode = mode or self.mode or os.environ.get(ASK_MODE_ENV) or DEFAULT_ASK_MODE
+        `mode` ("terminal" for `ask_user_terminal`) wins over the asker's own mode, except
+        the mode "designer": a run launched from the designer has no terminal."""
+        configured_mode = self.mode or os.environ.get(ASK_MODE_ENV) or DEFAULT_ASK_MODE
+        if configured_mode == DESIGNER_MODE:
+            mode = DESIGNER_MODE
+        else:
+            mode = mode or configured_mode
         if mode not in ASK_MODES:
             raise ValueError(
                 f"unknown ask mode {mode!r} (expected one of {', '.join(ASK_MODES)})")
         with TERMINAL:
-            if mode == BROWSER_MODE:
+            if mode == DESIGNER_MODE:
+                text, attached_paths = self.designer(question, files)
+            elif mode == BROWSER_MODE:
                 _print_on_error_output(question)
                 text, attached_paths = self.browser(question, files)
             else:

@@ -31,8 +31,8 @@ from .processes import pid_alive
 from .run_definition import expand
 
 __all__ = ["DONE", "EVENTS_FILE", "FAILED", "INTERRUPTED", "KEEP_DAYS", "LiveRun",
-           "RUNNING", "RUN_FILE", "expand", "forget", "home", "list_runs", "load",
-           "pid_alive", "read_events", "registry", "summary", "write_json_file"]
+           "RUNNING", "RUN_FILE", "expand", "forget", "home", "is_valid_run_id", "list_runs",
+           "load", "pid_alive", "read_events", "registry", "summary", "write_json_file"]
 
 RUN_FILE = "run.json"
 EVENTS_FILE = "events.jsonl"
@@ -73,10 +73,12 @@ class LiveRun:
     used from several threads."""
 
     def __init__(self, path: str, workflow_file: str, definition: dict, input=None,
-                 directory: str | None = None):
+                 directory: str | None = None, run_id: str | None = None):
+        """`run_id`: the id of the run (chosen by the designer that launches it), else a
+        new one."""
         self.path = path
         folder_name = os.path.basename(path)
-        self.id = f"{folder_name}-{uuid.uuid4().hex[:6]}"
+        self.id = run_id or f"{folder_name}-{uuid.uuid4().hex[:6]}"
         self._lock = threading.Lock()
         workflow_file_name = os.path.splitext(os.path.basename(workflow_file))[0]
         self.info = {
@@ -135,7 +137,7 @@ def summary(info: dict) -> dict:
             if key not in FIELDS_LEFT_OUT_OF_SUMMARY}
 
 
-def _is_valid_run_id(run_id: str) -> bool:
+def is_valid_run_id(run_id: str) -> bool:
     """Whether `run_id` can be a run id: it must not be able to name a file outside the
     registry."""
     if not run_id:
@@ -146,7 +148,7 @@ def _is_valid_run_id(run_id: str) -> bool:
 def load(run_id: str) -> dict | None:
     """The content of the `run.json` of a registered run, None if there is no such run.
     Its status is `interrupted` when it says `running` while its process is gone."""
-    if not _is_valid_run_id(run_id):
+    if not is_valid_run_id(run_id):
         return None
     registry_entry = read_json_file(_registry_entry_path(run_id))
     if not registry_entry or not isinstance(registry_entry.get("log"), str):
