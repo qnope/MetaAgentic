@@ -6,6 +6,7 @@ from pathlib import Path
 
 from metaagentic.ask_user import Asker
 from metaagentic.clients import Client
+from metaagentic.steps import condition
 from metaagentic.workflow import Workflow
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "interview.json"
@@ -94,11 +95,25 @@ class InterviewExampleTest(unittest.TestCase):
         self.assertIn("PostgreSQL", compile_prompt)
         self.assertIn("- a todo app", compile_prompt)
 
-    def test_it_stops_after_ten_rounds(self):
-        endless_rounds = [{"known": "notes", "questions": [USERS_QUESTION]}] * 20
-        result, agent, shown_prompts = interview(endless_rounds, ["me"] * 20)
+    def test_a_large_request_can_take_a_hundred_questions(self):
+        ten_questions = [{"question": f"Decision {number}?"} for number in range(10)]
+        rounds = [{"known": "- [ ] tree", "questions": ten_questions}] * 10
+        rounds.append({"known": "- [x] tree", "questions": []})
+        result, agent, shown_prompts = interview(rounds, ["yes"] * 100)
         self.assertEqual(result, {"output": DOCUMENT})
-        self.assertEqual(len(shown_prompts), 10)
+        self.assertEqual(len(shown_prompts), 100)
+
+    def test_it_stops_after_thirty_rounds(self):
+        is_done = Workflow.load(str(EXAMPLE)).steps["ask"].conditions["done"]
+        still_asking = {"questions": [USERS_QUESTION]}
+
+        def context_after(rounds_answered: int) -> dict:
+            return {"ask": still_asking, "history": {"answer": [{}] * rounds_answered}}
+
+        self.assertFalse(condition.evaluate(is_done, context_after(29)))
+        self.assertTrue(condition.evaluate(is_done, context_after(30)))
+        # A round of questions is two steps (ask, answer): the limit of steps leaves room.
+        self.assertGreater(Workflow.load(str(EXAMPLE)).max_steps, 2 * 30 + 3)
 
 
 if __name__ == "__main__":
