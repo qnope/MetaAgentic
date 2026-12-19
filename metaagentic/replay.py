@@ -129,18 +129,42 @@ def recorded_output(step_id: str) -> tuple[bool, object]:
     return recording.take_output(events.full_step_id(step_id))
 
 
-def find_run(run_reference: str) -> dict:
-    """The `run.json` of the run to resume: `run_reference` is its log folder or its id.
+def find_run(run_reference: str, log_directory: str | None = None) -> dict:
+    """The `run.json` of the run to resume. `run_reference` is its id, its log folder, or
+    the name alone of its log folder (the end of the `[log]` line the run printed), which
+    is looked for in `log_directory` then among the registered runs.
     Raises ValueError when there is no such run or when it is still running."""
-    if os.path.isdir(run_reference):
-        info = runs.load_folder(run_reference)
-    else:
-        info = runs.load(run_reference)
+    info = _load_run(run_reference, log_directory)
     if info is None:
         raise ValueError(f"no run {run_reference!r} (give its id or its log folder)")
     if info.get("status") == runs.RUNNING:
         raise ValueError(f"run {info.get('id')!r} is still running")
     return info
+
+
+def _load_run(run_reference: str, log_directory: str | None) -> dict | None:
+    if os.path.isdir(run_reference):
+        return runs.load_folder(run_reference)
+    info = runs.load(run_reference)
+    if info is None and log_directory:
+        info = runs.load_folder(os.path.join(log_directory, run_reference))
+    if info is None:
+        info = _registered_run_logged_in(run_reference)
+    return info
+
+
+def _registered_run_logged_in(folder_name: str) -> dict | None:
+    """The registered run whose log folder is named `folder_name`, None if there is none.
+    Raises ValueError when several runs (launched from different directories) have a log
+    folder of that name."""
+    run_ids = [run_summary["id"] for run_summary in runs.list_runs()
+               if os.path.basename(run_summary.get("log", "")) == folder_name]
+    if len(run_ids) > 1:
+        raise ValueError(f"several runs have a log folder named {folder_name!r}: give "
+                         f"the id of one of them ({', '.join(sorted(run_ids))})")
+    if not run_ids:
+        return None
+    return runs.load(run_ids[0])
 
 
 def recording_of(info: dict, start_step_id: str | None = None) -> Recording:

@@ -245,7 +245,8 @@ class Workflow:
         - "debug" when that data holds a `debug` value (given as `target`);
         - "metrics" with what the step cost as `target`: `{"seconds": ..., "usage": {...}}`
           (`usage`: the tokens of its harness calls, sub-workflows included, when the
-          harness tells them; see `clients/usage.py`);
+          harness tells them; see `clients/usage.py`), also reported for a step
+          that fails (without "output"): its tokens were spent too;
         - "transition" once the step emitted `label`, leading to step `target`.
         Without `on_event`, a nested run reports to the listener of the run it is nested in
         (see `events.py`).
@@ -284,7 +285,7 @@ class Workflow:
                 data = recorded_output
                 report("output", step.id, None, data)
             else:
-                data, metrics = _run_and_measure(step, data, context)
+                data, metrics = _run_and_measure(step, data, context, report)
                 report("output", step.id, None, data)
                 report("metrics", step.id, None, metrics)
             if isinstance(data, dict) and data.get(DEBUG_KEY):
@@ -427,13 +428,26 @@ def _first_final_step_id(workflow: Workflow) -> str:
     raise WorkflowError("no final step")
 
 
-def _run_and_measure(step: Step, data: Data, context: dict) -> tuple[Data, dict]:
+def _run_and_measure(step: Step, data: Data, context: dict, report) -> tuple[Data, dict]:
     """Runs `step`; returns its output and what it cost: `{"seconds", "usage"}`, `usage`
-    only when its harness calls told some."""
+    only when its harness calls told some.
+
+    When the step fails (or the run is interrupted), what it cost until then is reported
+    as its "metrics" event before the error goes on: its tokens were spent too, and the
+    total of the run must count them."""
     start = time.monotonic()
     with measure() as meter:
-        output = step.run(data, context)
+        try:
+            output = step.run(data, context)
+        except BaseException:
+            report("metrics", step.id, None, _metrics_since(start, meter))
+            raise
+    return output, _metrics_since(start, meter)
+
+
+def _metrics_since(start: float, meter) -> dict:
+    """What a step cost: the time since `start` and the usage `meter` added up."""
     metrics: dict = {"seconds": round(time.monotonic() - start, 3)}
     if not meter.usage.is_empty():
         metrics["usage"] = meter.usage.to_dict()
-    return output, metrics
+    return metrics

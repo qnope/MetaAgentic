@@ -8,9 +8,10 @@ python execute_workflow.py --resume RUN [--from STEP] [workflow.json] [options]
 `--client` forces the client of every agentic step, sub-workflows included, whatever the
 workflow files say (`metaagentic/steps/forced_client.py`).
 
-`--resume` runs again a run that failed (its id or its log folder): the steps that gave an
-output in it give it back instead of running, so the run goes on from the step that failed
-without calling the agents before it again (`metaagentic/replay.py`). It takes the
+`--resume` runs again a run that failed (its id, its log folder or the name of that
+folder): the steps that gave an output in it give it back instead of running, so the run
+goes on from the step that failed without calling the agents before it again
+(`metaagentic/replay.py`). It takes the
 workflow file, the input, the directory and the forced client of that run, unless they are
 given (the input cannot be: the recorded outputs depend on it). `--from STEP` runs again
 that step and every step after it.
@@ -28,6 +29,7 @@ chooses the id of the run (`--run-id`) and answers the questions of scripts in i
 import argparse
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -54,6 +56,9 @@ EXIT_CODE_ERROR = 1
 # A step taking less time than this, without any harness call, gets no `[metrics]` line:
 # initial and final steps would otherwise fill the log with "0.0 s".
 SECONDS_WORTH_LOGGING = 0.1
+
+# The error of a run stopped by Ctrl+C or by the designer ("Arrêter").
+INTERRUPTED_TEXT = "interrupted before it ended"
 
 
 class RunReporter:
@@ -161,6 +166,8 @@ class RunReporter:
             self.run_log.write(f"[error] {error_text}")
         if self.live_run is not None:
             self.live_run.finish(status, error=error_text, metrics=metrics)
+            sys.stderr.write(f"to resume this run: "
+                             f"execute_workflow.py --resume {self.live_run.id}\n")
 
     def close(self) -> None:
         if self.run_log is not None:
@@ -191,8 +198,9 @@ def build_argument_parser() -> argparse.ArgumentParser:
                              "string ({{input}} renders it) (default: {}; with --resume: "
                              "the input of the resumed run)")
     parser.add_argument("--resume", metavar="RUN",
-                        help="run again a run that failed (its id or its log folder): the "
-                             "steps that gave an output in it give it back instead of "
+                        help="run again a run that failed (its id, its log folder or the "
+                             "name of that folder): the steps that gave an output in it "
+                             "give it back instead of "
                              "running; its workflow file, input, directory and client are "
                              "taken unless given")
     parser.add_argument("--from", dest="from_step", metavar="STEP",
@@ -242,7 +250,8 @@ def prepare_resume(arguments) -> tuple[replay.Recording | None, object]:
     if arguments.input is not None:
         raise ValueError("--input cannot be given with --resume: the run goes on with "
                          "the input of the resumed run")
-    resumed_run = replay.find_run(arguments.resume)
+    log_directory = os.path.abspath(arguments.log_dir or DEFAULT_LOG_DIR)
+    resumed_run = replay.find_run(arguments.resume, log_directory)
     recording = replay.recording_of(resumed_run, arguments.from_step)
     if arguments.workflow is None:
         arguments.workflow = resumed_run["workflow"]
@@ -274,8 +283,20 @@ def run_workflow(arguments, reporter: RunReporter, recording: replay.Recording |
         return workflow.run(workflow_input, on_event=reporter.on_event)
 
 
+def listen_to_interrupts() -> None:
+    """Makes an interrupt (SIGINT, what Ctrl+C sends) stop this run even if the process
+    was started ignoring it. A shell script starting a program in the background (`&`)
+    makes it ignore interrupts, and so do the runs that program starts: a designer
+    started that way could not stop its runs, which it does by interrupting them."""
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+
 def main(argv=None) -> int:
     arguments = build_argument_parser().parse_args(argv)
+    launched_by_the_designer = arguments.run_id is not None
+    if launched_by_the_designer:
+        listen_to_interrupts()
     if arguments.ask:
         os.environ[ASK_MODE_ENV] = arguments.ask
     if arguments.ask == DESIGNER_MODE and arguments.no_log:
@@ -310,9 +331,10 @@ def main(argv=None) -> int:
         return EXIT_CODE_ERROR
     except BaseException as error:
         # For instance Ctrl+C: it is written in the log, then raised again.
-        was_interrupted = isinstance(error, KeyboardInterrupt)
-        reporter.run_failed(f"{type(error).__name__}: {error}",
-                            runs.INTERRUPTED if was_interrupted else runs.FAILED)
+        if isinstance(error, KeyboardInterrupt):
+            reporter.run_failed(INTERRUPTED_TEXT, runs.INTERRUPTED)
+        else:
+            reporter.run_failed(f"{type(error).__name__}: {error}")
         raise
     finally:
         os.chdir(directory_of_the_caller)

@@ -13,7 +13,7 @@ from execute_workflow import RunReporter
 from metaagentic.clients import ClaudeClient, CursorClient, GrokClient
 from metaagentic.clients.usage import (Usage, measure, metrics_text, read_usage,
                                        report_usage)
-from metaagentic.steps import Data
+from metaagentic.steps import Data, StepError
 from metaagentic.workflow import Workflow
 import tests.fakes  # noqa: F401  (registers the test_function step kind)
 
@@ -110,6 +110,11 @@ def spend(tokens):
     return run
 
 
+def spend_then_fail(data: Data) -> Data:
+    report_usage(Usage(input_tokens=4, cost_usd=0.02))
+    raise StepError("boom")
+
+
 spend_ten = spend(10)
 spend_five = spend(5)
 spend_seven = spend(7)
@@ -160,6 +165,31 @@ class WorkflowMetricsTest(unittest.TestCase):
         self.assertEqual(seen["b/s"]["usage"]["input_tokens"], 7)
         self.assertEqual(seen["b"]["usage"]["input_tokens"], 7)
 
+    def test_a_failing_step_reports_what_it_spent(self):
+        inner = {"steps": [{"kind": "initial", "id": "a", "transitions": ["go"]},
+                           spending_step("s", "spend_then_fail"),
+                           {"kind": "final", "id": "z"}],
+                 "transitions": {"a": {"go": "s"}, "s": {"go": "z"}}}
+        workflow = Workflow.from_dict({
+            "steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
+                      spending_step("one", "spend_ten"),
+                      {"kind": "box", "id": "b", "workflow": inner, "transitions": ["done"]},
+                      {"kind": "final", "id": "f"}],
+            "transitions": {"i": {"go": "one"}, "one": {"go": "b"}, "b": {"done": "f"}}})
+        events_seen = []
+
+        def on_event(event, step_id, label, target):
+            events_seen.append((event, step_id, target))
+        with self.assertRaisesRegex(StepError, "boom"):
+            workflow.run({}, on_event=on_event)
+        metrics_by_step = {step_id: target for event, step_id, target in events_seen
+                           if event == "metrics"}
+        self.assertEqual(metrics_by_step["b/s"]["usage"], {"input_tokens": 4, "cost_usd": 0.02})
+        self.assertEqual(metrics_by_step["b"]["usage"], {"input_tokens": 4, "cost_usd": 0.02})
+        # A failed step gives no output: resuming the run runs it again.
+        self.assertNotIn(("output", "b/s"), [(event, step_id)
+                                             for event, step_id, _ in events_seen])
+
 
 
 class RunTotalTest(unittest.TestCase):
@@ -202,3 +232,30 @@ class RunTotalTest(unittest.TestCase):
         info = runs.load(run["id"])
         self.assertEqual(info["metrics"]["usage"], {"input_tokens": 7, "cost_usd": 0.01})
         self.assertIn("seconds", info["metrics"])
+
+    def test_total_of_a_failed_run_counts_the_failed_step(self):
+        from execute_workflow import main
+        from metaagentic import runs
+        home, directory = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, home, True)
+        self.addCleanup(shutil.rmtree, directory, True)
+        old_home = os.environ.get("METAAGENTIC_HOME", "")
+        os.environ["METAAGENTIC_HOME"] = home
+        self.addCleanup(os.environ.__setitem__, "METAAGENTIC_HOME", old_home)
+        path = os.path.join(directory, "w.json")
+        with open(path, "w", encoding="utf-8") as file:
+            json.dump({"steps": [{"kind": "initial", "id": "i", "transitions": ["go"]},
+                                 spending_step("one", "spend_ten"),
+                                 spending_step("two", "spend_then_fail"),
+                                 {"kind": "final", "id": "f"}],
+                       "transitions": {"i": {"go": "one"}, "one": {"go": "two"},
+                                       "two": {"go": "f"}}}, file)
+        errors = StringIO()
+        with redirect_stderr(errors), redirect_stdout(StringIO()):
+            self.assertEqual(main([path, "--log-dir", os.path.join(directory, "logs")]), 1)
+        (run,) = runs.list_runs()
+        info = runs.load(run["id"])
+        self.assertEqual(info["status"], runs.FAILED)
+        self.assertEqual(info["metrics"]["usage"], {"input_tokens": 14, "cost_usd": 0.03})
+        self.assertIn("[metrics] two: ", errors.getvalue())
+        self.assertIn(f"--resume {run['id']}", errors.getvalue())

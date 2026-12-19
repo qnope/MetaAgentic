@@ -531,7 +531,7 @@ function RunView({ id }) {
       ${canStop && run.status === "running" && html`<button onClick=${stopRun} title=${t("Arrête le run et les scripts ou agents qu'il exécute")}>${t("■ Arrêter")}</button>`}
       ${(run.status === "failed" || run.status === "interrupted") && html`<button onClick=${resumeRun}
         title=${t("Relance le workflow dans un nouveau run : les étapes déjà passées redonnent leur sortie au lieu de s'exécuter, il reprend à l'étape qui a échoué")}>${t("↻ Reprendre")}</button>`}
-      <span class="dim path" title=${`${t("workflow :")} ${run.workflow}\n${t("dossier :")} ${run.directory}\nlogs: ${run.log}`}>${run.workflow}</span>
+      <span class="dim path" title=${`${t("workflow :")} ${run.workflow}\n${t("dossier :")} ${run.directory}\nlogs: ${run.log}`}><bdi>${run.workflow}</bdi></span>
     </div>
     ${error && html`<div class="err">${error}</div>`}
     <div class="runbody">
