@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import ask_designer, runs
+from .. import ask_designer, runs, worktrees
 from ..clients import available_clients, client_class, create_client
 from ..steps import StepError, available_steps
 from ..steps.script import INTERPRETER_COMMANDS
@@ -164,6 +164,8 @@ class App:
             return self._route_run(method, path_parts[1], path_parts[2:], body)
         if path_parts == ["directories"]:
             return list_directories(body.get("path") or os.getcwd())
+        if path_parts == ["worktrees"]:
+            return list_worktrees_of(body.get("path") or os.getcwd())
         if path_parts == ["workflows"]:
             if method == "POST":
                 self.store.create(body.get("name", ""))
@@ -191,14 +193,15 @@ class App:
 
     def _start_run(self, body: dict) -> dict:
         """Runs the workflow `body["workflow"]` (a name of the store) with the `input`
-        (text: a JSON object, or plain text), `client` (forced) and `directory` of
-        `body`; returns the id of the run."""
+        (text: a JSON object, or plain text), `client` (forced), `directory` and
+        `worktree` of `body`; returns the id of the run."""
         workflow_file = self.store.workflow_file(body["workflow"])
         # Called for its check: an invalid workflow is refused before starting a process.
         self.store.load(body["workflow"])
         run_id = self.launcher.start(workflow_file, str(body.get("input") or ""),
                                      body.get("client") or None,
-                                     body.get("directory") or None)
+                                     body.get("directory") or None,
+                                     body.get("worktree") or None)
         return {"id": run_id}
 
     def _route_run(self, method: str, run_id: str, rest_of_path: list[str], body: dict):
@@ -337,6 +340,19 @@ def list_directories(path: str) -> dict:
                    for name in directory_names]
     return {"path": absolute_path, "parent": os.path.dirname(absolute_path),
             "directories": directories}
+
+
+def list_worktrees_of(path: str) -> dict:
+    """The git worktrees of the repository holding the folder `path`, to pick the one a
+    run works in: `{"worktrees": [{"path", "branch", "head", "main"}], "error"}`; outside a
+    git repository, no worktrees and the reason in `error` (not an API error: the dialog
+    then simply offers none)."""
+    absolute_path = os.path.abspath(os.path.expanduser(path))
+    try:
+        found_worktrees = worktrees.list_worktrees(absolute_path)
+    except worktrees.WorktreeError as error:
+        return {"worktrees": [], "error": str(error)}
+    return {"worktrees": [worktree.to_dict() for worktree in found_worktrees], "error": ""}
 
 
 def _is_visible_directory(entry: os.DirEntry) -> bool:

@@ -23,7 +23,7 @@ const FIELDS = {
   script: [["language", "language"], ["script", "code"]],
   workflow: [["path"]],
   box: [],
-  parallel_for_each: [["items"], ["sub-workflow", "subworkflow"], ["max_parallel", "int"]],
+  parallel_for_each: [["items"], ["sub-workflow", "subworkflow"], ["max_parallel", "int"], ["worktree", "worktree"]],
   initial: [], final: [],
 };
 
@@ -1147,6 +1147,28 @@ function SubWorkflow({ step, onCommit }) {
   </div>`;
 }
 
+// Where the runs of a parallel_for_each work (`worktree`, `steps/foreach.py`): all in the
+// workflow's directory, each in a new git worktree ("new"), or in a pool of worktrees named by
+// folder or branch (the user's own, already set up; a name naming none is created).
+const NEW_WORKTREES = "new";
+const worktreeNames = (text) => text.split(",").map((name) => name.trim()).filter(Boolean);
+function WorktreeSetting({ step, onCommit }) {
+  const mode = step.worktree == null ? "none" : step.worktree === NEW_WORKTREES ? "new" : "pool";
+  const pickMode = (newMode) => onCommit(newMode === "none" ? null : newMode === "new" ? NEW_WORKTREES : ["../" + t("mon-worktree")]);
+  return html`<div class="field"><label>worktree</label>
+    <select value=${mode} onChange=${(e) => pickMode(e.target.value)}>
+      <option value="none">${t("aucun : tous dans le dossier du workflow")}</option>
+      <option value="new">${t("un nouveau worktree git par passage")}</option>
+      <option value="pool">${t("des worktrees existants (un par passage en cours)")}</option></select>
+    ${mode === "pool" && html`<${Field} key=${step.id + "worktrees"} label="" value=${step.worktree.join(", ")}
+      placeholder=${t("dossiers ou branches, séparés par des virgules")}
+      onCommit=${(v) => { const names = worktreeNames(v); if (names.length) onCommit(names); }} />`}
+    <div class="hint">${mode === "new" ? t("Chaque passage travaille sur sa propre branche, gardée ensuite ; sortie : aussi")
+      : mode === "pool" ? t("Un worktree n'est utilisé que par un passage à la fois ; sortie : aussi")
+      : t("Les agents des passages parallèles modifient alors les mêmes fichiers.")}${mode !== "none" && html` <code>{"worktrees": [{path, branch}]}</code>`}</div>
+  </div>`;
+}
+
 // Client of an agentic step, picked among the registered clients. A name the designer does
 // not know (a plugin not loaded here) stays selectable, marked unknown.
 function ClientSelect({ value, clients, onCommit }) {
@@ -1187,6 +1209,8 @@ function Settings({ state, selected, setSelected, run, setError, kinds, edgeSel,
           onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { [f]: v } })} />`
       : fieldType === "subworkflow" ? html`<${SubWorkflow} key=${step.id + f} step=${step}
           onCommit=${(fields) => run({ op: "update_step", step: step.id, fields })} />`
+      : fieldType === "worktree" ? html`<${WorktreeSetting} key=${step.id + f} step=${step}
+          onCommit=${(v) => run({ op: "update_step", step: step.id, fields: { worktree: v } })} />`
       : fieldType === "int" ? html`<${Field} key=${step.id + f} label=${f} value=${step[f] == null ? "" : String(step[f])} placeholder="4"
           onCommit=${(v) => { const n = v.trim() === "" ? 4 : Number(v); Number.isInteger(n) && n >= 1 ? run({ op: "update_step", step: step.id, fields: { [f]: n } }) : setError(t("{field} : entier >= 1 attendu", { field: f })); }} />`
       : html`<${fieldType === "schema" ? SchemaEditor : Field} key=${step.id + f} label=${f} kind=${fieldType} value=${step[f]}

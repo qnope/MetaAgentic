@@ -1,5 +1,5 @@
 // Running a workflow from the designer: the "Exécuter" dialog (workflow, input, client,
-// working directory), and, in the window following the run, the panel answering the
+// working directory, git worktree), and, in the window following the run, the panel answering the
 // questions its scripts ask (`ask_user`, `ask_user_terminal` too: `ask_designer.py`).
 import React, { useState, useEffect, useRef } from "react";
 import htm from "htm";
@@ -12,7 +12,8 @@ export const RUN_WINDOW_FEATURES = "width=1300,height=820";
 export const runWindowUrl = (id) => `/?run=${encodeURIComponent(id)}`;
 export const openRunWindow = (id) => window.open(runWindowUrl(id), `run-${id}`, RUN_WINDOW_FEATURES);
 
-// Kept in the browser: the input last used for each workflow, the client and the directory.
+// Kept in the browser: the input last used for each workflow, the client, the directory and
+// the worktree.
 const LAUNCH_SETTINGS_KEY = "launchSettings";
 
 function loadLaunchSettings() {
@@ -23,11 +24,13 @@ function loadLaunchSettings() {
   }
 }
 
-function saveLaunchSettings({ workflow, input, client, directory }) {
+function saveLaunchSettings({ workflow, input, client, directory, worktreeChoice, newWorktree }) {
   const settings = loadLaunchSettings();
   settings.inputs = { ...settings.inputs, [workflow]: input };
   settings.client = client;
   settings.directory = directory;
+  settings.worktreeChoice = worktreeChoice;
+  settings.newWorktree = newWorktree;
   localStorage.setItem(LAUNCH_SETTINGS_KEY, JSON.stringify(settings));
 }
 
@@ -67,6 +70,56 @@ function DirectoryBrowser({ path, onPick }) {
   </div>`;
 }
 
+const baseName = (path) => path.split(/[\\/]/).pop();
+
+// Value of the worktree list asking for a new worktree (the others are worktree paths, "" for none).
+const NEW_WORKTREE = "\u0000new";
+// How long the dialog waits after the directory was typed before listing its worktrees.
+const WORKTREE_LISTING_DELAY_MS = 300;
+
+// The git worktrees of the repository of `directory` (`GET /api/worktrees`): `{worktrees, error}`.
+function useWorktrees(directory) {
+  const [listing, setListing] = useState({ worktrees: [], error: "" });
+  useEffect(() => {
+    let isCurrent = true;
+    const timer = setTimeout(() => {
+      api("GET", `/worktrees?path=${encodeURIComponent(directory)}`)
+        .then((answer) => { if (isCurrent) setListing(answer); })
+        .catch((failure) => { if (isCurrent) setListing({ worktrees: [], error: failure.message }); });
+    }, WORKTREE_LISTING_DELAY_MS);
+    return () => { isCurrent = false; clearTimeout(timer); };
+  }, [directory]);
+  return listing;
+}
+
+const worktreeLabel = (worktree) => {
+  const branch = worktree.branch || t("HEAD détachée");
+  const main = worktree.main ? ` (${t("principal")})` : "";
+  return `${baseName(worktree.path)} · ${branch}${main}`;
+};
+
+// Where the run works in the repository of its directory: the directory as it is, one of the
+// worktrees already there (with what the user set up in it: builds, dependencies...), or a new
+// worktree on a new branch (`execute_workflow.py --worktree`).
+function WorktreePicker({ directory, choice, onChoice, newName, onNewName }) {
+  const { worktrees, error } = useWorktrees(directory);
+  const choiceIsListed = !choice || choice === NEW_WORKTREE || worktrees.some((worktree) => worktree.path === choice);
+  return html`<label><span>${t("Worktree git")} <span class="dim">· ${error ? t("le dossier n'est pas dans un dépôt git") : t("pour isoler le run ou réutiliser un worktree déjà configuré")}</span></span>
+    <div class="dirrow">
+      <select value=${choice} disabled=${Boolean(error) && !choice} onChange=${(event) => onChoice(event.target.value)}>
+        <option value="">${t("aucun : le dossier tel quel")}</option>
+        ${worktrees.map((worktree) => html`<option key=${worktree.path} value=${worktree.path} title=${worktree.path}>${worktreeLabel(worktree)}</option>`)}
+        ${!choiceIsListed && html`<option value=${choice}>${baseName(choice)} · ${t("introuvable")}</option>`}
+        <option value=${NEW_WORKTREE}>${t("nouveau worktree…")}</option>
+      </select>
+      ${choice === NEW_WORKTREE && html`<input value=${newName} placeholder=${t("nom de la nouvelle branche")} spellcheck="false"
+        onInput=${(event) => onNewName(event.target.value)} />`}
+    </div></label>`;
+}
+
+// What `--worktree` gets: the path of the chosen worktree, the branch of a new one, or nothing.
+const worktreeArgument = (choice, newName) => (choice === NEW_WORKTREE ? newName.trim() : choice);
+
 // Dialog of the "Exécuter" button. The run window is opened at the click (a window opened
 // after the server's answer would be blocked as a popup), then sent to the run.
 export function LaunchDialog({ names, current, clients, defaultDirectory, onClose }) {
@@ -75,6 +128,8 @@ export function LaunchDialog({ names, current, clients, defaultDirectory, onClos
   const [input, setInput] = useState(savedInput(current));
   const [client, setClient] = useState(saved.client || "");
   const [directory, setDirectory] = useState(saved.directory || defaultDirectory || "");
+  const [worktreeChoice, setWorktreeChoice] = useState(saved.worktreeChoice || "");
+  const [newWorktree, setNewWorktree] = useState(saved.newWorktree || "");
   const [isBrowsing, setIsBrowsing] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState("");
@@ -92,8 +147,9 @@ export function LaunchDialog({ names, current, clients, defaultDirectory, onClos
     setIsStarting(true);
     setError("");
     try {
-      const { id } = await api("POST", "/runs", { workflow, input, client, directory });
-      saveLaunchSettings({ workflow, input, client, directory });
+      const worktree = worktreeArgument(worktreeChoice, newWorktree);
+      const { id } = await api("POST", "/runs", { workflow, input, client, directory, worktree });
+      saveLaunchSettings({ workflow, input, client, directory, worktreeChoice, newWorktree });
       if (runWindow) runWindow.location.href = runWindowUrl(id);
       else openRunWindow(id);
       onClose();
@@ -125,17 +181,18 @@ export function LaunchDialog({ names, current, clients, defaultDirectory, onClos
           <button type="button" class=${isBrowsing ? "on" : ""} onClick=${() => setIsBrowsing(!isBrowsing)}>${t("Parcourir")}</button>
         </div></label>
       ${isBrowsing && html`<${DirectoryBrowser} path=${directory || defaultDirectory || "."} onPick=${setDirectory} />`}
+      <${WorktreePicker} directory=${directory || defaultDirectory || "."} choice=${worktreeChoice} onChoice=${setWorktreeChoice}
+        newName=${newWorktree} onNewName=${setNewWorktree} />
       <div class="dim hint">${t("Les questions des scripts (ask_user) s'affichent dans la fenêtre de suivi du run.")}</div>
       ${error && html`<div class="err">${error}</div>`}
       <div class="row0"><span class="grow"></span>
         <button type="button" onClick=${onClose}>${t("Annuler")}</button>
-        <button class="primary" disabled=${!workflow || isStarting}>${isStarting ? t("Démarrage…") : t("▶ Lancer")}</button></div>
+        <button class="primary" disabled=${!workflow || isStarting || (worktreeChoice === NEW_WORKTREE && !newWorktree.trim())}>${isStarting ? t("Démarrage…") : t("▶ Lancer")}</button></div>
     </form>
   </div>`;
 }
 
 const IMAGE_FILE = /\.(png|jpe?g|gif|bmp|webp|svg|ico)$/i;
-const baseName = (path) => path.split(/[\\/]/).pop();
 
 // A file of the computer of the browser, read to be sent with the answer: `{name, data}`,
 // `data` in base64 (what `ask_browser.save_uploaded_files` saves), plus a preview address.
