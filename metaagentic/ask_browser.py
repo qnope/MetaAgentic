@@ -3,9 +3,13 @@
 A terminal only passes text. In a browser page the user can also paste an image (a
 screenshot), drag and drop files, pick them, and type several lines.
 
+The page can also show a form (`ask_form_in_browser`): several questions, each with
+suggested answers to click and a field for another answer (`ask_form.py`).
+
 The page is served by a small web server on this computer only (`127.0.0.1`, a port chosen
 by the system), under a random token, and opened with `webbrowser`. The page sends the
-answer as `{"text", "files": [{"name", "data": base64}]}`: the files are saved under
+answer as `{"text", "files": [{"name", "data": base64}]}` (for a form, also `answers` and
+`stopped`): the files are saved under
 `<temporary folder>/metaagentic-uploads/<time>-<random>/`.
 
 Standard library only, so it works the same on Linux, macOS and Windows.
@@ -45,15 +49,21 @@ class QuestionServer(ThreadingHTTPServer):
     """Web server of one question: it also holds the question and, later, its answer."""
     daemon_threads = True
 
-    def __init__(self, question: str, shown_files: list[str]):
+    def __init__(self, question: str, shown_files: list[str], form: dict | None = None):
         # Port 0: the system chooses a free port.
         super().__init__(("127.0.0.1", 0), QuestionHandler)
         self.question = question
         self.shown_files = shown_files
+        # None for a single question, else `{"questions": [...], "allow_stop": bool}`.
+        self.form = form
         self.token = secrets.token_urlsafe(16)
         self.was_answered = threading.Event()
         self.answer_text = ""
         self.answer_files: list[str] = []
+        # For a form: what the user answered to each question, and whether they asked for
+        # no more questions (see the reply in `ask_form.py`).
+        self.form_answers: list = []
+        self.was_stopped = False
 
     @property
     def url(self) -> str:
@@ -104,7 +114,7 @@ class QuestionHandler(BaseHTTPRequestHandler):
 
     def send_page(self) -> None:
         page = build_page(self.server.question, self.server.shown_files,
-                          self.server.was_answered.is_set())
+                          self.server.was_answered.is_set(), self.server.form)
         self.send_content(200, page.encode("utf-8"), HTML)
 
     def send_shown_file(self, path: str) -> None:
@@ -128,6 +138,8 @@ class QuestionHandler(BaseHTTPRequestHandler):
             answer = json.loads(self.rfile.read(answer_length).decode("utf-8"))
             self.server.answer_text = str(answer.get("text", ""))
             self.server.answer_files = save_uploaded_files(answer.get("files") or [])
+            self.server.form_answers = answer.get("answers") or []
+            self.server.was_stopped = bool(answer.get("stopped"))
         except (ValueError, TypeError, AttributeError, OSError) as error:
             return self.send_content(400, f"invalid answer: {error}".encode(), PLAIN_TEXT)
         self.server.was_answered.set()
@@ -145,6 +157,30 @@ def ask_in_browser(question: str, files: list[str] = (),
     open it by hand if needed."""
     shown_files = [os.fspath(file) for file in files]
     server = QuestionServer(question, shown_files)
+    _wait_for_the_answer(server, opener, announce)
+    return server.answer_text, server.answer_files
+
+
+def ask_form_in_browser(questions: list[dict], allow_stop: bool = False,
+                        opener: Callable[[str], object] = webbrowser.open,
+                        announce: Callable[[str], object] = print) -> dict:
+    """Shows `questions` (`[{"question", "choices"}]`) as one form in a browser page, waits
+    for the answers and returns the reply described in `ask_form.py`:
+    `{"answers": [{"choices", "text"}], "files": [paths], "stopped": bool}`.
+
+    With `allow_stop`, the page has a second button to send the answers and ask for no
+    more questions. `opener` and `announce`: see `ask_in_browser`."""
+    form = {"questions": questions, "allow_stop": bool(allow_stop)}
+    server = QuestionServer("", [], form)
+    _wait_for_the_answer(server, opener, announce)
+    return {"answers": server.form_answers, "files": server.answer_files,
+            "stopped": server.was_stopped}
+
+
+def _wait_for_the_answer(server: QuestionServer, opener: Callable[[str], object],
+                         announce: Callable[[str], object]) -> None:
+    """Serves the page of `server`, opens it and returns once the user sent the answer
+    (then held by `server`)."""
     serving_thread = threading.Thread(target=server.serve_forever, daemon=True)
     serving_thread.start()
     try:
@@ -162,7 +198,6 @@ def ask_in_browser(question: str, files: list[str] = (),
     finally:
         server.shutdown()
         server.server_close()
-    return server.answer_text, server.answer_files
 
 
 def save_uploaded_files(uploaded_files: list) -> list[str]:
@@ -209,12 +244,14 @@ def is_image(path: str) -> bool:
     return content_type.startswith("image/")
 
 
-def build_page(question: str, shown_files: list[str], was_answered: bool) -> str:
-    """The HTML of the page asking `question`."""
+def build_page(question: str, shown_files: list[str], was_answered: bool,
+               form: dict | None = None) -> str:
+    """The HTML of the page asking `question`, or the questions of `form`."""
     page_config = {
         "files": [{"name": os.path.basename(path), "path": path, "image": is_image(path)}
                   for path in shown_files],
         "answered": was_answered,
+        "form": form,
     }
     # "<" is escaped so that the JSON cannot close the <script> tag that holds it.
     config_json = json.dumps(page_config).replace("<", "\\u003c")

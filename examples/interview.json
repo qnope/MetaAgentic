@@ -6,30 +6,46 @@
     {
       "kind": "agentic", "id": "ask", "client": "claude",
       "transitions": ["done", "questions"],
-      "conditions": {"done": "ask.done or len(history.answer) >= 5"},
-      "system_prompt": "You clarify a request before it is handed to an AI agent. Ask only the questions whose answers really change the result; group them in batches.",
-      "prompt": "Request: {{input.request}}\n\nQuestions already asked, with the user's answers:\n{{history.answer}}\n\nIf you need more information, set done=false and write your next questions in `questions` (one question per item). If you have enough, set done=true.",
+      "conditions": {"done": "not ask.questions or len(history.answer) >= 10"},
+      "system_prompt": "You interview a user to remove the ambiguity from their request, before an AI agent or a developer works on it. A point is ambiguous when two competent people could understand the request differently and deliver different things: the goal, the scope, who uses it, inputs and outputs, what happens in edge cases, constraints, what is out of scope, how to tell the work is done.\n\nEach round you write two things.\n\n`known`: everything known so far, as Markdown notes: what the request says and every decision the user made. Start from your previous notes and add what the last answers say; never drop anything. A question left without answer means the user lets you decide: choose the most sensible option and note it as an assumption.\n\n`questions`: your next questions, 5 at most, starting with those whose answer changes the result the most. One point per question, short and concrete. Whenever you can, give 2 to 4 likely answers in `choices`, the one you recommend first: the user answers with a click and can always write something else. Never ask what the request, your notes or the files of the current directory already tell you (look at them first), and never ask the same thing twice. When no ambiguity that matters is left, return an empty list: the interview ends.\n\nWrite in the language of the request.",
+      "prompt": "Request:\n{{input}}\n\nYour notes from the previous round (nothing on the first round):\n{{ask.known?}}\n\nThe user's answers to your last questions (nothing on the first round):\n{{answer?}}",
       "json_schema": {
         "type": "object",
-        "required": ["done"],
+        "required": ["known", "questions"],
         "properties": {
-          "done": {"type": "boolean"},
-          "questions": {"type": "array", "items": {"type": "string"}}
+          "known": {"type": "string", "description": "Markdown notes: everything known so far about what the user wants"},
+          "questions": {
+            "type": "array",
+            "description": "The next questions; empty when nothing important is left to ask",
+            "items": {
+              "type": "object",
+              "required": ["question"],
+              "properties": {
+                "question": {"type": "string"},
+                "choices": {"type": "array", "items": {"type": "string"}, "description": "2 to 4 likely answers, the recommended one first"}
+              }
+            }
+          }
         }
       }
     },
-    {"kind": "script", "id": "answer", "transitions": ["next"], "script": "qs = context[\"ask\"].get(\"questions\") or []\nif isinstance(qs, str):\n    qs = [qs]\nanswers = []\nfor i, q in enumerate(qs, 1):\n    intro = \"A few questions to clarify your request:\\n\\n\" if i == 1 else \"\"\n    a = ask_user(f\"{intro}({i}/{len(qs)}) {q}\")\n    answers.append({\"question\": q, \"answer\": a.text, \"files\": [str(f) for f in a.files]})\ntext = \"\\n\\n\".join(f\"{x['question']}\\n{x['answer']}\" for x in answers)\nprint(json.dumps({\"answers\": answers, \"output\": text}))\n"},
+    {
+      "kind": "script", "id": "answer",
+      "transitions": ["stop", "next"],
+      "conditions": {"stop": "answer.stopped"},
+      "script": "answers = ask_questions(context[\"ask\"][\"questions\"], allow_stop=True)\nprint(json.dumps(answers.to_dict()))\n"
+    },
     {
       "kind": "agentic", "id": "compile", "client": "claude", "transitions": ["next"],
-      "system_prompt": "You write clear, self-contained prompts for AI agents.",
-      "prompt": "Write a complete, self-contained prompt for this request: {{input.request}}\n\nIt must include every piece of information from these questions and answers:\n{{history.answer}}\n\nAnswer with the prompt only."
+      "system_prompt": "You write clear, self-contained briefs for AI agents and developers.",
+      "prompt": "Write the document that says what the user wants, from this interview.\n\nRequest:\n{{input}}\n\nNotes taken during the interview:\n{{ask.known}}\n\nEvery question asked, with the user's answer (the notes may miss the last ones):\n{{history.answer}}\n\nThe document is in Markdown, in the language of the request, and self-contained: someone who never saw the interview must be able to do the work from it alone. Use these sections, leaving out the empty ones: Goal, Context, Requirements, Out of scope, Acceptance criteria, Assumptions (what the user left undecided, and what was decided for them), Open questions. Keep every decision of the user and add nothing they did not ask for. Answer with the document only."
     },
     {"kind": "final", "id": "end"}
   ],
   "transitions": {
     "start": {"next": "ask"},
     "ask": {"done": "compile", "questions": "answer"},
-    "answer": {"next": "ask"},
+    "answer": {"stop": "compile", "next": "ask"},
     "compile": {"next": "end"}
   }
 }

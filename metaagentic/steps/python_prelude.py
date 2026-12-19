@@ -1,7 +1,7 @@
 """Code run before a Python script step.
 
-It imports `json`, `os`, `sys`, `ask_user`, `ask_user_terminal` and AgenticProject, loads `context`, then runs
-the script with all those names available. The script is compiled under the name
+It imports `json`, `os`, `sys`, `ask_user`, `ask_user_terminal`, `ask_questions` and
+AgenticProject, loads `context`, then runs the script with all those names available. The script is compiled under the name
 `<script>`, so error messages show its own line numbers.
 """
 from __future__ import annotations
@@ -21,10 +21,10 @@ _AGENTIC_PROJECT_SOURCES = _REPOSITORY_ROOT / "vendor" / "AgenticProject" / "src
 PYTHON_PRELUDE = f"""\
 import json, os, sys
 try:
-    from metaagentic.ask_user import Answer, ask_user, ask_user_terminal
+    from metaagentic.ask_user import Answer, Answers, ask_questions, ask_user, ask_user_terminal
 except ImportError:
     sys.path.append({str(_METAAGENTIC_ROOT)!r})
-    from metaagentic.ask_user import Answer, ask_user, ask_user_terminal
+    from metaagentic.ask_user import Answer, Answers, ask_questions, ask_user, ask_user_terminal
 try:
     import agentic_project
 except ImportError:

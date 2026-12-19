@@ -209,11 +209,41 @@ function readFile(file) {
   });
 }
 
+const NO_ANSWER = { choices: [], text: "" };
+
+// The questions of a form (`ask_questions`, `ask_form.py`): each one with its choices as buttons
+// (several can be picked) and a field for another answer. `answers` holds, for each question,
+// `{choices: [picked], text}`.
+function FormQuestions({ questions, answers, onChange, onKeyDown }) {
+  const answerOf = (index) => answers[index] || NO_ANSWER;
+  const change = (index, changes) => onChange(questions.map((question, i) =>
+    i === index ? { ...answerOf(i), ...changes } : answerOf(i)));
+  const togglePick = (index, choice) => {
+    const picked = answerOf(index).choices;
+    const isPicked = picked.includes(choice);
+    change(index, { choices: isPicked ? picked.filter((other) => other !== choice) : [...picked, choice] });
+  };
+  return html`<div class="qform">
+    <div class="dim">${t("Clique une ou plusieurs réponses, ou écris la tienne. Aucune réponse n'est obligatoire.")}</div>
+    ${questions.map((question, index) => html`<div key=${index} class="qask">
+      <div class="qasktext">${index + 1}. ${question.question}</div>
+      ${question.choices.length > 0 && html`<div class="qchoices">${question.choices.map((choice) => html`
+        <button type="button" key=${choice} class=${answerOf(index).choices.includes(choice) ? "picked" : ""}
+          onClick=${() => togglePick(index, choice)}>${choice}</button>`)}</div>`}
+      <textarea rows="1" value=${answerOf(index).text} onKeyDown=${onKeyDown}
+        onInput=${(event) => change(index, { text: event.target.value })}
+        placeholder=${t("Autre réponse, ou précision…")} />
+    </div>`)}
+  </div>`;
+}
+
 // The oldest question waiting for an answer: its text, the files shown with it (images
-// previewed), and the answer: text, pasted images, dropped or picked files.
+// previewed), and the answer: text, pasted images, dropped or picked files. A form (several
+// questions asked at once) shows its questions instead of the text field.
 export function QuestionPanel({ runId, questions, onAnswered }) {
   const question = questions[0];
   const [text, setText] = useState("");
+  const [formAnswers, setFormAnswers] = useState([]);
   const [files, setFiles] = useState([]);
   const [isSending, setIsSending] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
@@ -221,7 +251,7 @@ export function QuestionPanel({ runId, questions, onAnswered }) {
   const textarea = useRef();
   const picker = useRef();
   useEffect(() => {
-    setText(""); setFiles([]); setError("");
+    setText(""); setFormAnswers([]); setFiles([]); setError("");
     textarea.current?.focus();
   }, [question?.id]);
   if (!question) return null;
@@ -235,17 +265,20 @@ export function QuestionPanel({ runId, questions, onAnswered }) {
     } catch (failure) { setError(failure.message); }
   };
   const removeFile = (index) => setFiles((previous) => previous.filter((file, i) => i !== index));
-  const send = async () => {
+  const form = question.form;
+  // `stopped`: the user also asks for no more questions (a form asked with `allow_stop`).
+  const send = async (stopped) => {
     setIsSending(true);
     try {
       await api("POST", `${runPath}/answer`, {
-        question: question.id, text, files: files.map(({ name, data }) => ({ name, data })) });
+        question: question.id, text, files: files.map(({ name, data }) => ({ name, data })),
+        answers: formAnswers, stopped });
       onAnswered(question.id);
     } catch (failure) { setError(failure.message); }
     setIsSending(false);
   };
   const onKeyDown = (event) => {
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(); }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); send(false); }
   };
   const onPaste = (event) => {
     const pastedFiles = [...event.clipboardData.files];
@@ -254,17 +287,19 @@ export function QuestionPanel({ runId, questions, onAnswered }) {
   const onDragOver = (event) => { event.preventDefault(); setIsDragging(true); };
   const onDrop = (event) => { event.preventDefault(); setIsDragging(false); addFiles(event.dataTransfer.files); };
 
-  return html`<div class=${"question" + (isDragging ? " dragging" : "")}
+  return html`<div class=${"question" + (form ? " form" : "") + (isDragging ? " dragging" : "")}
       onDragOver=${onDragOver} onDragLeave=${() => setIsDragging(false)} onDrop=${onDrop}>
-    <div class="qhead">❓ ${t("Le workflow te pose une question")}
+    <div class="qhead">❓ ${t(form ? "Le workflow te pose des questions" : "Le workflow te pose une question")}
       ${questions.length > 1 && html`<span class="dim"> · ${t("{count} en attente", { count: questions.length })}</span>`}</div>
-    <div class="qtext">${question.question}</div>
+    ${!form && html`<div class="qtext">${question.question}</div>`}
     ${question.files?.length > 0 && html`<div class="qfiles">${question.files.map((path, index) => html`
       <a key=${index} href=${shownFileUrl(index)} target="_blank" title=${path}>
         ${IMAGE_FILE.test(path) ? html`<img src=${shownFileUrl(index)} />` : html`📄 ${baseName(path)}`}</a>`)}</div>`}
-    <textarea ref=${textarea} rows="4" value=${text} onInput=${(event) => setText(event.target.value)}
+    ${form && html`<${FormQuestions} questions=${form.questions} answers=${formAnswers}
+      onChange=${setFormAnswers} onKeyDown=${onKeyDown} />`}
+    ${!form && html`<textarea ref=${textarea} rows="4" value=${text} onInput=${(event) => setText(event.target.value)}
       onKeyDown=${onKeyDown} onPaste=${onPaste}
-      placeholder=${t("Ta réponse… Ctrl/⌘+Entrée pour envoyer. Colle une capture ou dépose des fichiers ici.")} />
+      placeholder=${t("Ta réponse… Ctrl/⌘+Entrée pour envoyer. Colle une capture ou dépose des fichiers ici.")} />`}
     ${files.length > 0 && html`<div class="attached">${files.map((file, index) => html`
       <span key=${index} class="chip" title=${file.name}>
         ${file.preview ? html`<img src=${file.preview} />` : "📄"} ${file.name}
@@ -273,7 +308,11 @@ export function QuestionPanel({ runId, questions, onAnswered }) {
       <button type="button" onClick=${() => picker.current.click()}>${t("📎 Joindre des fichiers")}</button>
       <input type="file" multiple hidden ref=${picker} onChange=${(event) => { addFiles(event.target.files); event.target.value = ""; }} />
       <span class="grow"></span>
-      <button class="primary" disabled=${isSending} onClick=${send}>${t("Envoyer")}</button>
+      <span class="qsend">
+        ${form?.allow_stop && html`<button type="button" disabled=${isSending}
+          onClick=${() => send(true)}>${t("Envoyer et arrêter les questions")}</button>`}
+        <button class="primary" disabled=${isSending} onClick=${() => send(false)}>${t("Envoyer")}</button>
+      </span>
     </div>
     ${error && html`<div class="err">${error}</div>`}
   </div>`;

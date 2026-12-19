@@ -11,11 +11,16 @@ a text plus attached files (images or anything else).
 user answers one line, several lines between two lines `\"\"\"`, and attaches files with
 `@path` or the clipboard image with `@clipboard`.
 
+`ask_questions` asks several questions at once, each with suggested answers: one form in
+the browser page or the designer window, one question after the other in the terminal
+(`ask_form.py`).
+
 A run launched from the designer uses the ask mode "designer": it has no terminal, so every
 question, `ask_user_terminal`'s too, is answered in the designer window following the run
 (`ask_designer.py`).
 
-Python scripts get `ask_user` and `ask_user_terminal` without importing them. Other
+Python scripts get `ask_user`, `ask_user_terminal` and `ask_questions` without importing
+them. Other
 languages run `"$METAAGENTIC_PYTHON" -m metaagentic.ask_user "question" [--file F]...
 [--open] [--terminal]`, which prints the answer as JSON (`{"output": text, "files": [...]}`).
 
@@ -35,14 +40,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
+from .ask_form import (STOP_ANSWER, Answers, answers_of, normalized_questions,
+                       questions_as_text, terminal_question, typed_reply)
 from .ask_terminal import (ASK_HELP, BROWSER, CLIPBOARD, FILE_PREFIX, MULTILINE,
                            dropped_paths, read_answer)
 from .desktop import clipboard_image, open_file
 
 __all__ = ["ASK_ENV", "ASK_HELP", "ASK_MODES", "ASK_MODE_ENV", "ASK_TOKEN_ENV", "Answer",
-           "AskServer", "Asker", "BROWSER", "BROWSER_MODE", "CLIPBOARD", "DEFAULT_ASK_MODE",
-           "DESIGNER_MODE",
-           "FILE_PREFIX", "MULTILINE", "PYTHON_ENV", "TERMINAL", "TERMINAL_MODE", "ask_user",
+           "Answers", "AskServer", "Asker", "BROWSER", "BROWSER_MODE", "CLIPBOARD",
+           "DEFAULT_ASK_MODE", "DESIGNER_MODE",
+           "FILE_PREFIX", "MULTILINE", "PYTHON_ENV", "TERMINAL", "TERMINAL_MODE",
+           "ask_questions", "ask_user",
            "ask_user_terminal", "clipboard_image", "dropped_paths", "open_file",
            "read_answer"]
 
@@ -122,23 +130,46 @@ def ask_user_terminal(question: str, files: Iterable[str | os.PathLike] = (),
     return _ask(question, files, open_files, mode=TERMINAL_MODE)
 
 
+def ask_questions(questions: Iterable[str | dict], allow_stop: bool = False) -> Answers:
+    """Asks several questions at once and returns the `Answers` of the user.
+
+    Each question is a text, or a dict `{"question": text, "choices": [suggested answers]}`:
+    the user picks one or several choices, types their own answer, or leaves the question
+    without answer. With `allow_stop`, the user can also ask for no more questions
+    (`answers.stopped`).
+
+    In a browser page or in the designer window the questions are shown together, as one
+    form. In the terminal they are asked one after the other."""
+    questions = normalized_questions(questions)
+    if not os.environ.get(ASK_ENV):
+        return Asker(input).ask_questions(questions, allow_stop)
+    reply = _ask_the_step({"questions": questions, "allow_stop": bool(allow_stop)})
+    return Answers.from_dict(reply)
+
+
 def _ask(question: str, files: Iterable[str | os.PathLike], open_files: bool,
          mode: str | None) -> Answer:
     """Asks `question` in `mode` (None: the step's ask mode, see `Asker`)."""
     file_paths = [os.path.abspath(os.path.expanduser(os.fspath(file))) for file in files]
-    server_address = os.environ.get(ASK_ENV)
-    if not server_address:
+    if not os.environ.get(ASK_ENV):
         return Asker(input).ask(question, file_paths, open_files, mode)
-    host, _, port = server_address.rpartition(":")
-    request = {"token": os.environ.get(ASK_TOKEN_ENV, ""), "question": str(question),
-               "files": file_paths, "open": bool(open_files), "mode": mode}
+    reply = _ask_the_step({"question": str(question), "files": file_paths,
+                           "open": bool(open_files), "mode": mode})
+    return Answer.from_dict(reply)
+
+
+def _ask_the_step(request: dict) -> dict:
+    """Sends `request` to the step running this script (its `AskServer`) and returns the
+    reply. Raises `RuntimeError` when the step could not get an answer."""
+    host, _, port = os.environ[ASK_ENV].rpartition(":")
+    request_with_token = {"token": os.environ.get(ASK_TOKEN_ENV, ""), **request}
     with socket.create_connection((host, int(port))) as connection:
-        connection.sendall(_to_json_line(request))
+        connection.sendall(_to_json_line(request_with_token))
         with connection.makefile("r", encoding="utf-8") as reply_stream:
             reply = json.loads(reply_stream.readline() or "{}")
     if "error" in reply or OUTPUT_KEY not in reply:
         raise RuntimeError(f"ask_user: {reply.get('error', 'no answer')}")
-    return Answer.from_dict(reply)
+    return reply
 
 
 def _to_json_line(data: dict) -> bytes:
@@ -198,14 +229,7 @@ class Asker:
 
         `mode` ("terminal" for `ask_user_terminal`) wins over the asker's own mode, except
         the mode "designer": a run launched from the designer has no terminal."""
-        configured_mode = self.mode or os.environ.get(ASK_MODE_ENV) or DEFAULT_ASK_MODE
-        if configured_mode == DESIGNER_MODE:
-            mode = DESIGNER_MODE
-        else:
-            mode = mode or configured_mode
-        if mode not in ASK_MODES:
-            raise ValueError(
-                f"unknown ask mode {mode!r} (expected one of {', '.join(ASK_MODES)})")
+        mode = self._mode_to_ask_in(mode)
         with TERMINAL:
             if mode == DESIGNER_MODE:
                 text, attached_paths = self.designer(question, files)
@@ -215,6 +239,64 @@ class Asker:
             else:
                 text, attached_paths = self._ask_in_terminal(question, files, open_files)
         return Answer(text, [Path(path) for path in attached_paths])
+
+    def _mode_to_ask_in(self, wanted_mode: str | None) -> str:
+        """The mode a question is asked in: `wanted_mode` if given, else the asker's own
+        mode. The mode "designer" always wins: such a run has no terminal."""
+        configured_mode = self.mode or os.environ.get(ASK_MODE_ENV) or DEFAULT_ASK_MODE
+        if configured_mode == DESIGNER_MODE:
+            mode = DESIGNER_MODE
+        else:
+            mode = wanted_mode or configured_mode
+        if mode not in ASK_MODES:
+            raise ValueError(
+                f"unknown ask mode {mode!r} (expected one of {', '.join(ASK_MODES)})")
+        return mode
+
+    def ask_questions(self, questions: Iterable[str | dict],
+                      allow_stop: bool = False) -> Answers:
+        """Asks `questions` at once (see `ask_questions`) and returns the answers."""
+        questions = normalized_questions(questions)
+        if not questions:
+            return Answers()
+        mode = self._mode_to_ask_in(None)
+        with TERMINAL:
+            if mode == DESIGNER_MODE:
+                reply = self.designer_form(questions, allow_stop)
+            elif mode == BROWSER_MODE:
+                _print_on_error_output(questions_as_text(questions))
+                reply = self.browser_form(questions, allow_stop)
+            else:
+                reply = self._ask_form_in_terminal(questions, allow_stop)
+        return answers_of(questions, reply)
+
+    def browser_form(self, questions: list[dict], allow_stop: bool) -> dict:
+        """Asks `questions` as one form in a browser page; returns the reply
+        (`ask_form.py`)."""
+        from .ask_browser import ask_form_in_browser
+        return ask_form_in_browser(questions, allow_stop, announce=_print_on_error_output)
+
+    def designer_form(self, questions: list[dict], allow_stop: bool) -> dict:
+        """Asks `questions` as one form in the designer window; returns the reply
+        (`ask_form.py`)."""
+        from .ask_designer import ask_form_in_designer
+        return ask_form_in_designer(questions, allow_stop)
+
+    def _ask_form_in_terminal(self, questions: list[dict], allow_stop: bool) -> dict:
+        """Asks `questions` one after the other in the terminal; returns the reply
+        (`ask_form.py`). After `/stop`, the questions left are not asked."""
+        reply_entries: list[dict] = []
+        attached_paths: list[str] = []
+        was_stopped = False
+        for number, question in enumerate(questions, start=1):
+            shown_question = terminal_question(question, number, len(questions), allow_stop)
+            typed_text, paths = self._ask_in_terminal(shown_question, [], False)
+            if allow_stop and typed_text.strip() == STOP_ANSWER:
+                was_stopped = True
+                break
+            reply_entries.append(typed_reply(typed_text, question["choices"]))
+            attached_paths.extend(paths)
+        return {"answers": reply_entries, "files": attached_paths, "stopped": was_stopped}
 
     def _ask_in_terminal(self, question: str, files: list[str], open_files: bool
                          ) -> tuple[str, list[str]]:
@@ -250,18 +332,23 @@ class _QuestionHandler(socketserver.StreamRequestHandler):
             received_token = str(request.get("token", ""))
             if not hmac.compare_digest(received_token, ask_server.token):
                 raise PermissionError("bad token")
-            answer = ask_server.asker.ask(
-                str(request.get("question", "")),
-                [str(file) for file in request.get("files", [])],
-                bool(request.get("open")),
-                request.get("mode"))
-            reply = answer.to_dict()
+            reply = _answer_of_the_user(ask_server.asker, request).to_dict()
         except (EOFError, KeyboardInterrupt):
             reply = {"error": "no answer (input closed)"}
         except Exception as error:
             # The script receives the error and fails with it.
             reply = {"error": f"{type(error).__name__}: {error}"}
         self.wfile.write(_to_json_line(reply))
+
+
+def _answer_of_the_user(asker: Asker, request: dict) -> Answer | Answers:
+    """Asks what `request` (sent by `ask_user` or `ask_questions`) holds, with `asker`."""
+    if "questions" in request:
+        return asker.ask_questions(request["questions"], bool(request.get("allow_stop")))
+    return asker.ask(str(request.get("question", "")),
+                     [str(file) for file in request.get("files", [])],
+                     bool(request.get("open")),
+                     request.get("mode"))
 
 
 class AskServer:

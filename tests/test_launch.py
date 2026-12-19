@@ -96,6 +96,33 @@ class AskDesignerTest(unittest.TestCase):
             ask_designer.answer_question(self.run_folder, "123-abc", "x", [])
         self.assertIsNone(ask_designer.load_question(self.run_folder, "../run"))
 
+    def test_form_is_answered_in_the_designer(self):
+        questions = [{"question": "Which database?", "choices": ["SQLite", "PostgreSQL"]},
+                     {"question": "Who uses it?", "choices": []}]
+        answers = []
+
+        def ask():
+            asker = Asker(input, mode=DESIGNER_MODE)
+            with mock.patch.dict(os.environ, {ask_designer.QUESTIONS_ENV: self.run_folder}):
+                answers.append(asker.ask_questions(questions, allow_stop=True))
+
+        thread = threading.Thread(target=ask)
+        with redirect_stderr(StringIO()):
+            thread.start()
+            (question,) = wait_for(lambda: ask_designer.pending_questions(self.run_folder),
+                                   "the form")
+        self.assertEqual(question["form"], {"questions": questions, "allow_stop": True})
+        self.assertEqual(question["question"], "1. Which database?\n2. Who uses it?")
+        ask_designer.answer_question(
+            self.run_folder, question["id"], "", [],
+            [{"choices": ["SQLite"], "text": ""}, {"choices": [], "text": "Only me"}], True)
+        thread.join(SECONDS_TO_WAIT)
+        (form_answers,) = answers
+        self.assertEqual(form_answers.answers, [
+            {"question": "Which database?", "answer": "SQLite"},
+            {"question": "Who uses it?", "answer": "Only me"}])
+        self.assertTrue(form_answers.stopped)
+
     def test_designer_mode_also_takes_terminal_questions(self):
         asked = []
 
@@ -264,6 +291,22 @@ class LaunchedRunTest(unittest.TestCase):
         self.assertEqual(os.path.realpath(result["cwd"]), os.path.realpath(self.work))
         self.assertEqual(result["input"], {"n": 1})
         self.assertFalse(state["can_stop"])
+
+    def test_form_is_answered_through_the_api(self):
+        self.save("answers = ask_questions([{'question': 'Which color?', "
+                  "'choices': ['red', 'green']}, 'Why?'])\n"
+                  "print(json.dumps(answers.to_dict()))")
+        run_id = self.start()
+        (question,) = wait_for(lambda: self.state(run_id)["questions"], "the form")
+        self.assertEqual(question["form"]["questions"][0]["choices"], ["red", "green"])
+        status, _ = self.app.handle("POST", f"/api/runs/{run_id}/answer", {
+            "question": question["id"],
+            "answers": [{"choices": ["green"], "text": ""}, {"choices": [], "text": "calm"}]})
+        self.assertEqual(status, 200)
+        state = self.wait_until_ended(run_id)
+        self.assertEqual(state["run"]["status"], runs.DONE, state["run"].get("error"))
+        self.assertEqual(state["run"]["result"]["output"], "Which color?\ngreen\n\nWhy?\ncalm")
+        self.assertFalse(state["run"]["result"]["stopped"])
 
     def test_stop_interrupts_the_run(self):
         self.save("import time\ntime.sleep(60)")
