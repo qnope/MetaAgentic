@@ -135,10 +135,7 @@ class McpServerTest(unittest.TestCase):
     """End to end: launch the server over stdio as a harness would, and call its tools."""
 
     def test_stdio_server(self):
-        try:
-            from mcp import Client, StdioServerParameters
-        except ImportError:
-            self.skipTest("mcp not installed")
+        from mcp import Client, StdioServerParameters
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         file = Path(tmp.name) / "w.json"
@@ -164,10 +161,7 @@ class McpServerTest(unittest.TestCase):
 
     def test_http_server(self):
         """The designer's mode: one HTTP server for a directory, tools take workflow names."""
-        try:
-            from mcp import Client
-        except ImportError:
-            self.skipTest("mcp not installed")
+        from mcp import Client
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         file = Path(tmp.name) / "w.json"

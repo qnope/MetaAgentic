@@ -68,7 +68,6 @@ def chat(path: str | Path, history: list[dict], message: str,
         which_workflow = (f'The workflow you edit is named "{workflow_name}": pass it as '
                           "`workflow` to every tool, and never edit another one.")
     else:
-        _check_mcp_is_installed()
         mcp_server = command(path)
         which_workflow = "The tools edit the current workflow (omit `workflow`)."
     system_prompt = SYSTEM_PROMPT.format(
@@ -81,10 +80,3 @@ def chat(path: str | Path, history: list[dict], message: str,
         agent.client.on_tool_call = on_tool_call
     return agent.run(format_conversation(history, message)).strip()
 
-
-def _check_mcp_is_installed() -> None:
-    """The MCP server the harness launches needs the `mcp` package."""
-    try:
-        import mcp  # noqa: F401
-    except ImportError:
-        raise RuntimeError("the chat needs the `mcp` package: pip install -e .[mcp]") from None

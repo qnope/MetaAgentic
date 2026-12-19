@@ -182,10 +182,7 @@ class UiTest(unittest.TestCase):
         def factory(name, mcp_servers):
             seen.update(mcp_servers)
             return FakeClient(["  ok  "])
-        try:
-            reply = chat(path, [], "go", client_factory=factory)
-        except RuntimeError as e:  # `mcp` not installed
-            self.skipTest(str(e))
+        reply = chat(path, [], "go", client_factory=factory)
         self.assertEqual(reply, "ok")
         server = seen["metaagentic"]
         self.assertIn("metaagentic.ai_tools.mcp_server", server["args"])

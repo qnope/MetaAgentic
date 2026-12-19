@@ -97,11 +97,8 @@ def main(argv=None) -> int:
     mcp_url = None
     stop_mcp_server = _do_nothing
     if mcp_port:
-        try:
-            mcp_url, stop_mcp_server = start_http(store.root, mcp_port)
-            print(f"ai_tools MCP server on {mcp_url}")
-        except ImportError:
-            print("ai_tools MCP server not started: pip install -e .[mcp] (needed by the chat)")
+        mcp_url, stop_mcp_server = start_http(store.root, mcp_port)
+        print(f"ai_tools MCP server on {mcp_url}")
 
     app = App(store, mcp_url=mcp_url)
     web_server = ThreadingHTTPServer(("127.0.0.1", arguments.port), make_handler(app))
