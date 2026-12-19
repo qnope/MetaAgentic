@@ -265,6 +265,20 @@ class LaunchedRunTest(unittest.TestCase):
         state = self.wait_until_ended(run_id)
         self.assertIn(state["run"]["status"], (runs.INTERRUPTED, runs.FAILED))
 
+    def test_resume_runs_again_with_the_same_settings(self):
+        self.save("if not os.path.exists('fixed'): sys.exit('not fixed')\n"
+                  "print(json.dumps({'input': json.load(sys.stdin)}))")
+        failed_run_id = self.start(input='{"n": 2}', directory=str(self.work))
+        self.assertEqual(self.wait_until_ended(failed_run_id)["run"]["status"], runs.FAILED)
+        (self.work / "fixed").write_text("")
+        status, answer = self.app.handle("POST", f"/api/runs/{failed_run_id}/resume", {})
+        self.assertEqual(status, 200, answer)
+        state = self.wait_until_ended(answer["id"])
+        self.assertEqual(state["run"]["status"], runs.DONE, state["run"].get("error"))
+        self.assertEqual(state["run"]["resumed_from"], failed_run_id)
+        self.assertEqual(state["run"]["result"], {"input": {"n": 2}})
+        self.assertIn("reused", [event["event"] for event in state["events"]])
+
     def test_a_run_that_cannot_start_reports_why(self):
         self.save("print('never')")
         status, answer = self.app.handle("POST", "/api/runs", {

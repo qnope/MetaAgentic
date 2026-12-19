@@ -32,7 +32,7 @@ from .run_definition import expand
 
 __all__ = ["DONE", "EVENTS_FILE", "FAILED", "INTERRUPTED", "KEEP_DAYS", "LiveRun",
            "RUNNING", "RUN_FILE", "expand", "forget", "home", "is_valid_run_id", "list_runs",
-           "load", "pid_alive", "read_events", "registry", "summary", "write_json_file"]
+           "load", "load_folder", "pid_alive", "read_events", "registry", "summary", "write_json_file"]
 
 RUN_FILE = "run.json"
 EVENTS_FILE = "events.jsonl"
@@ -73,9 +73,11 @@ class LiveRun:
     used from several threads."""
 
     def __init__(self, path: str, workflow_file: str, definition: dict, input=None,
-                 directory: str | None = None, run_id: str | None = None):
+                 directory: str | None = None, run_id: str | None = None,
+                 client: str | None = None, resumed_from: str | None = None):
         """`run_id`: the id of the run (chosen by the designer that launches it), else a
-        new one."""
+        new one. `client`: the client forced on every agentic step, if any.
+        `resumed_from`: the id of the run this one resumes (`replay.py`), if any."""
         self.path = path
         folder_name = os.path.basename(path)
         self.id = run_id or f"{folder_name}-{uuid.uuid4().hex[:6]}"
@@ -93,6 +95,10 @@ class LiveRun:
             "started": _current_time_text(),
             "status": RUNNING,
         }
+        if client:
+            self.info["client"] = client
+        if resumed_from:
+            self.info["resumed_from"] = resumed_from
         self._events_file = open(os.path.join(path, EVENTS_FILE), "a", encoding="utf-8")
         self._write_run_file()
         try:
@@ -153,8 +159,13 @@ def load(run_id: str) -> dict | None:
     registry_entry = read_json_file(_registry_entry_path(run_id))
     if not registry_entry or not isinstance(registry_entry.get("log"), str):
         return None
-    info = read_json_file(os.path.join(registry_entry["log"], RUN_FILE))
-    if info is None:
+    return load_folder(registry_entry["log"])
+
+
+def load_folder(log_folder: str) -> dict | None:
+    """Like `load`, for the run whose log folder is `log_folder` (registered or not)."""
+    info = read_json_file(os.path.join(log_folder, RUN_FILE))
+    if not isinstance(info, dict):
         return None
     if info.get("status") == RUNNING and not pid_alive(info.get("pid")):
         info["status"] = INTERRUPTED

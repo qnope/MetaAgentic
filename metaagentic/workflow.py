@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable, Iterable
 
-from . import events
+from . import events, replay
 from .clients.usage import measure
 from .steps import DEBUG_KEY, OUTPUT_KEY, Data, FinalStep, Step, create_step
 from .steps import condition
@@ -239,6 +239,8 @@ class Workflow:
 
         `on_event(event, step_id, label, target)` is called while it runs with the event:
         - "enter" before a step runs;
+        - "reused" instead of running the step, when the run resumes a failed run and the
+          step had given an output in it (`replay.py`), followed by "output";
         - "output" with the data the step returned as `target`;
         - "debug" when that data holds a `debug` value (given as `target`);
         - "metrics" with what the step cost as `target`: `{"seconds": ..., "usage": {...}}`
@@ -276,9 +278,15 @@ class Workflow:
             step = self.steps[current_step_id]
             report("enter", step.id, None, None)
             context[PREVIOUS_REF] = data
-            data, metrics = _run_and_measure(step, data, context)
-            report("output", step.id, None, data)
-            report("metrics", step.id, None, metrics)
+            was_recorded, recorded_output = replay.recorded_output(step.id)
+            if was_recorded:
+                report(replay.REUSED_EVENT, step.id, None, None)
+                data = recorded_output
+                report("output", step.id, None, data)
+            else:
+                data, metrics = _run_and_measure(step, data, context)
+                report("output", step.id, None, data)
+                report("metrics", step.id, None, metrics)
             if isinstance(data, dict) and data.get(DEBUG_KEY):
                 report("debug", step.id, None, data[DEBUG_KEY])
             if isinstance(step, FinalStep):

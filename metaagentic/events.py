@@ -25,6 +25,9 @@ SEPARATOR = "/"
 
 _current_listener: contextvars.ContextVar[OnEvent | None] = contextvars.ContextVar(
     "on_event", default=None)
+# Prefix of the step ids of the sub-workflow running now ("" at the top level), kept even
+# when nobody listens: replaying a recorded run (`replay.py`) finds steps by these ids.
+_current_prefix: contextvars.ContextVar[str] = contextvars.ContextVar("prefix", default="")
 
 
 def current() -> OnEvent | None:
@@ -42,13 +45,29 @@ def sink(on_event: OnEvent | None):
         _current_listener.reset(token)
 
 
+def full_step_id(step_id: str) -> str:
+    """The id `step_id` has in the events of the run: prefixed with the sub-workflows it
+    runs in (`review/check`, `each[2]/agent`)."""
+    return _current_prefix.get() + step_id
+
+
+@contextlib.contextmanager
 def scope(name: str):
     """Block in which a sub-workflow runs: its events go to the current listener, with its
     step ids and transition targets prefixed with `name/`."""
+    prefix = name + SEPARATOR
+    prefix_token = _current_prefix.set(_current_prefix.get() + prefix)
+    try:
+        with _prefixed_sink(prefix):
+            yield
+    finally:
+        _current_prefix.reset(prefix_token)
+
+
+def _prefixed_sink(prefix: str):
     parent_listener = _current_listener.get()
     if parent_listener is None:
         return sink(None)
-    prefix = name + SEPARATOR
 
     def report_with_prefix(event, step_id, label, target):
         if event == "transition" and isinstance(target, str):

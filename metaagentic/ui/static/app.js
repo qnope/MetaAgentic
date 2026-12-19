@@ -8,7 +8,7 @@ import { arrangeAll, fillMissing, hasInner, stepSize, NODE_H, PAD, HEADER } from
 import { t, referenceInfo, language, LANGUAGES, setLanguage } from "./i18n.js";
 import { highlightCode, ScriptEditor } from "./code.js";
 import { api } from "./api.js";
-import { LaunchDialog, QuestionPanel, openRunWindow } from "./launch.js";
+import { LaunchDialog, QuestionPanel, openRunWindow, runWindowUrl } from "./launch.js";
 
 const html = htm.bind(React.createElement);
 
@@ -378,8 +378,9 @@ function EventLine({ e, onOpen }) {
     : e.event === "output" ? html`<b>${e.step}</b> → <span class="out" onClick=${openOutput} title=${t("voir le JSON complet")}>${short(e.target)}</span>`
     : e.event === "transition" ? html`<b>${e.step}</b> <span class="lbl">--${e.label}--></span> ${e.target}`
     : e.event === "metrics" ? html`<b>${e.step}</b> <span class="lbl">${metricsText(e.target)}</span>`
+    : e.event === "reused" ? html`<b>${e.step}</b> <span class="lbl">${t("sortie reprise du run précédent")}</span>`
     : html`<b>${e.step}</b> <span class="out">${short(e.target)}</span>`;
-  return html`<div class=${"ev " + e.event}><span class="t">${clock(e.t)}</span><span class="k">${{ enter: "▶", output: "✓", transition: "↦", debug: "debug", metrics: "⏱" }[e.event] || e.event}</span> ${body}</div>`;
+  return html`<div class=${"ev " + e.event}><span class="t">${clock(e.t)}</span><span class="k">${{ enter: "▶", output: "✓", transition: "↦", debug: "debug", metrics: "⏱", reused: "↺" }[e.event] || e.event}</span> ${body}</div>`;
 }
 
 // Full JSON of a step's data, indented, with keys, strings, numbers and literals colored.
@@ -498,6 +499,14 @@ function RunView({ id }) {
     if (!confirm(t("Arrêter ce run ?"))) return;
     try { await api("POST", `/runs/${encodeURIComponent(id)}/stop`); setCanStop(false); } catch (e) { setError(e.message); }
   };
+  // Runs the workflow again in a new run: the steps that gave an output in this one give it
+  // back (replay.py), so it goes on from the step that failed. This window then follows it.
+  const resumeRun = async () => {
+    try {
+      const { id: newRunId } = await api("POST", `/runs/${encodeURIComponent(id)}/resume`);
+      window.location.href = runWindowUrl(newRunId);
+    } catch (e) { setError(e.message); }
+  };
   const [follow, setFollow] = useState(true);
   useEffect(() => { if (follow && journal.current) journal.current.scrollTop = journal.current.scrollHeight; }, [events, selected, follow]);
   if (!data?.workflow) return html`<div class="runview"><div class="settings">${error || t("Chargement…")}</div></div>`;
@@ -515,10 +524,13 @@ function RunView({ id }) {
       <span class=${"status " + run.status}><span class="dot"></span>${STATUS_TEXT[run.status] || run.status}</span>
       <b>${run.name}</b>
       <span class="dim">${t("démarré à {time}", { time: new Date(run.started).toLocaleTimeString() })} · ${since(run.started, run.ended)}</span>
+      ${run.resumed_from && html`<a class="dim" href=${runWindowUrl(run.resumed_from)} title=${t("Run repris par celui-ci")}>${t("reprend {id}", { id: run.resumed_from })}</a>`}
       ${totalMetrics?.usage && html`<span class="dim usage" title=${t("Tokens de toutes les étapes du run")}>
         ${t("tokens : {tokens}", { tokens: tokensText(totalMetrics.usage) })}${totalMetrics.usage.cost_usd != null ? ` · ${formatCost(totalMetrics.usage.cost_usd)}` : ""}</span>`}
       <span class="grow"></span>
       ${canStop && run.status === "running" && html`<button onClick=${stopRun} title=${t("Arrête le run et les scripts ou agents qu'il exécute")}>${t("■ Arrêter")}</button>`}
+      ${(run.status === "failed" || run.status === "interrupted") && html`<button onClick=${resumeRun}
+        title=${t("Relance le workflow dans un nouveau run : les étapes déjà passées redonnent leur sortie au lieu de s'exécuter, il reprend à l'étape qui a échoué")}>${t("↻ Reprendre")}</button>`}
       <span class="dim path" title=${`${t("workflow :")} ${run.workflow}\n${t("dossier :")} ${run.directory}\nlogs: ${run.log}`}>${run.workflow}</span>
     </div>
     ${error && html`<div class="err">${error}</div>`}
