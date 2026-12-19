@@ -4,10 +4,12 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import time
 from pathlib import Path
 from typing import Callable, Iterable
 
 from . import events
+from .clients.usage import measure
 from .steps import DEBUG_KEY, OUTPUT_KEY, Data, FinalStep, Step, create_step
 from .steps import condition
 from .steps.template import HISTORY_REF, INPUT_REF, PREVIOUS_REF, RESERVED
@@ -239,6 +241,9 @@ class Workflow:
         - "enter" before a step runs;
         - "output" with the data the step returned as `target`;
         - "debug" when that data holds a `debug` value (given as `target`);
+        - "metrics" with what the step cost as `target`: `{"seconds": ..., "usage": {...}}`
+          (`usage`: the tokens of its harness calls, sub-workflows included, when the
+          harness tells them; see `clients/usage.py`);
         - "transition" once the step emitted `label`, leading to step `target`.
         Without `on_event`, a nested run reports to the listener of the run it is nested in
         (see `events.py`).
@@ -271,8 +276,9 @@ class Workflow:
             step = self.steps[current_step_id]
             report("enter", step.id, None, None)
             context[PREVIOUS_REF] = data
-            data = step.run(data, context)
+            data, metrics = _run_and_measure(step, data, context)
             report("output", step.id, None, data)
+            report("metrics", step.id, None, metrics)
             if isinstance(data, dict) and data.get(DEBUG_KEY):
                 report("debug", step.id, None, data[DEBUG_KEY])
             if isinstance(step, FinalStep):
@@ -411,3 +417,15 @@ def _first_final_step_id(workflow: Workflow) -> str:
         if step.kind == "final":
             return step.id
     raise WorkflowError("no final step")
+
+
+def _run_and_measure(step: Step, data: Data, context: dict) -> tuple[Data, dict]:
+    """Runs `step`; returns its output and what it cost: `{"seconds", "usage"}`, `usage`
+    only when its harness calls told some."""
+    start = time.monotonic()
+    with measure() as meter:
+        output = step.run(data, context)
+    metrics: dict = {"seconds": round(time.monotonic() - start, 3)}
+    if not meter.usage.is_empty():
+        metrics["usage"] = meter.usage.to_dict()
+    return output, metrics

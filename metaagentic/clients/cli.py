@@ -11,6 +11,7 @@ from .command_runner import Runner, resolve_command, run_command
 from .model_listing import parse_model_list
 from .per_thread import PerThread
 from .tool_calls import ToolCall, ToolCallback, parse_messages_stream
+from .usage import read_usage, report_usage
 
 __all__ = ["CliClient", "PerThread", "Runner", "parse_model_list", "resolve_command",
            "run_command"]
@@ -34,8 +35,9 @@ class CliClient(Client):
     supports_mcp = False
     # Flag names shared by all harnesses (e.g. "auto-edit") -> the arguments of this one.
     FLAGS: dict[str, list[str]] = {}
-    # Arguments making the harness print JSON events that tell its tool calls (read by
-    # `parse_trace`). Only used when `on_tool_call` is set. Empty: it cannot tell them.
+    # Arguments making the harness print JSON events (read by `parse_trace`): they tell its
+    # answer, its tool calls and its usage (tokens, cost). Empty: the harness prints only
+    # its answer.
     trace_args: list[str] = []
 
     def __init__(self, executable: str | None = None, model: str | None = None,
@@ -110,9 +112,9 @@ class CliClient(Client):
 
     @property
     def tracing(self) -> bool:
-        """Whether the calls report the tools the agent used: someone listens
-        (`on_tool_call`) and the harness can tell them (`trace_args`)."""
-        return bool(self.on_tool_call and self.trace_args)
+        """Whether the harness prints JSON events (`trace_args`), telling its tool calls
+        and its usage."""
+        return bool(self.trace_args)
 
     def output_args(self) -> list[str]:
         """Arguments choosing the output format: `trace_args` when tracing."""
@@ -147,15 +149,26 @@ class CliClient(Client):
             raise ClientError(f"{self.name}: timed out after {self.timeout}s") from error
 
         answer_and_tool_calls = self.parse_trace(process.stdout) if self.tracing else None
+        self._report_usage_of(process.stdout)
         if process.returncode != 0:
             error_text = _error_text(process, answer_and_tool_calls)
             raise ClientError(f"{self.name}: exit code {process.returncode}: {error_text}")
         if answer_and_tool_calls is None:
             return process.stdout.strip()
         answer, tool_calls = answer_and_tool_calls
-        for tool_call in tool_calls:
-            self.on_tool_call(tool_call)
+        if self.on_tool_call:
+            for tool_call in tool_calls:
+                self.on_tool_call(tool_call)
         return answer.strip()
+
+    def _report_usage_of(self, stdout: str) -> None:
+        """Tells the current meter (`usage.measure`) what the call cost, when the harness
+        printed it. A failed call is counted too: its tokens were spent."""
+        if not self.tracing:
+            return
+        usage = read_usage(stdout)
+        if usage is not None:
+            report_usage(usage)
 
 
 def _error_text(process, answer_and_tool_calls) -> str:

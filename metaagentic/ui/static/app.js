@@ -304,11 +304,17 @@ const graphKey = (id) => id.split("/").map((p) => p.replace(/\[\d+\]$/, "")).joi
 function liveState(events, status) {
   const nodes = {}, edges = {}, running = new Set();
   let last = null;
-  const node = (k) => nodes[k] || (nodes[k] = { visits: 0, running: 0, outputs: [], status: "idle" });
+  const node = (k) => nodes[k] || (nodes[k] = { visits: 0, running: 0, outputs: [], status: "idle", metrics: null });
+  // What the whole run cost so far: the sum of its top-level steps (a box already counts its own).
+  let total = null;
   for (const e of events) {
     const k = graphKey(e.step), n = node(k);
     if (e.event === "enter") { n.visits++; running.add(e.step); }
     else if (e.event === "output") { running.delete(e.step); n.outputs.push(e); }
+    else if (e.event === "metrics") {
+      n.metrics = addMetrics(n.metrics, e.target);
+      if (!e.step.includes("/")) total = addMetrics(total, e.target);
+    }
     else if (e.event === "transition") { running.delete(e.step); last = k + ">" + e.label; edges[last] = (edges[last] || 0) + 1; }
   }
   for (const id of running) node(graphKey(id)).running++;
@@ -316,7 +322,44 @@ function liveState(events, status) {
   for (const n of Object.values(nodes))
     n.status = n.running ? (!ended ? "running" : status === "interrupted" ? "stopped" : "failed")
       : n.visits ? "done" : "idle";
-  return { nodes, edges, last: ended ? null : last };
+  return { nodes, edges, last: ended ? null : last, total };
+}
+
+// Metrics of steps ({seconds, usage: {input_tokens, output_tokens, cache_read_tokens,
+// cache_write_tokens, cost_usd}}, see clients/usage.py) added up: a step run several times, the
+// elements of a for-each, the steps of a run.
+const USAGE_FIELDS = ["input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_usd"];
+function addMetrics(sum, metrics) {
+  const result = { seconds: (sum?.seconds || 0) + (metrics?.seconds || 0), usage: sum?.usage ? { ...sum.usage } : null };
+  if (metrics?.usage) {
+    result.usage = result.usage || {};
+    for (const field of USAGE_FIELDS)
+      if (metrics.usage[field] != null) result.usage[field] = (result.usage[field] || 0) + metrics.usage[field];
+  }
+  return result;
+}
+// A step gets a metrics line in the journal when it used tokens or took some time (not the
+// initial and final steps), like the [metrics] lines of run.log.
+const SECONDS_WORTH_SHOWING = 0.1;
+const metricsWorthShowing = (m) => !!m && (!!m.usage || m.seconds >= SECONDS_WORTH_SHOWING);
+const formatSeconds = (seconds) => seconds < 60 ? `${seconds.toFixed(1)} s`
+  : seconds < 3600 ? `${Math.floor(seconds / 60)} min ${Math.round(seconds % 60)} s`
+  : `${Math.floor(seconds / 3600)} h ${Math.floor(seconds / 60) % 60} min`;
+const formatCount = (n) => (n || 0).toLocaleString();
+const formatCost = (usd) => `$${usd < 0.01 ? usd.toFixed(4) : usd.toFixed(2)}`;
+function tokensText(usage) {
+  if (!usage) return "";
+  const cache = (usage.cache_read_tokens || 0) + (usage.cache_write_tokens || 0);
+  return t("{input} en entrée / {output} en sortie", { input: formatCount(usage.input_tokens), output: formatCount(usage.output_tokens) })
+    + (cache ? t(" (+{n} en cache)", { n: formatCount(cache) }) : "");
+}
+// One line: "12.3 s · 1,200 in / 300 out tokens · $0.0123".
+function metricsText(metrics) {
+  if (!metrics) return "";
+  const parts = [formatSeconds(metrics.seconds || 0)];
+  if (metrics.usage) parts.push(t("tokens : {tokens}", { tokens: tokensText(metrics.usage) }));
+  if (metrics.usage?.cost_usd != null) parts.push(formatCost(metrics.usage.cost_usd));
+  return parts.join(" · ");
 }
 const badgeText = (st) => st.status === "running" ? (st.running > 1 ? `▶ ${st.running}` : "▶")
   : st.status === "failed" ? "✗" : st.status === "stopped" ? "■" : st.visits > 1 ? `✓ ×${st.visits}` : "✓";
@@ -324,6 +367,8 @@ const badgeW = (st) => 14 + 8 * [...badgeText(st)].length;
 const STEP_STATUS_TEXT = { running: t("en cours"), done: t("terminée"), failed: t("en échec"), stopped: t("interrompue"), idle: t("pas encore exécutée") };
 const liveTitle = (st) => `${STEP_STATUS_TEXT[st.status]}`
   + `\n${t(st.visits > 1 ? "{n} exécutions" : "{n} exécution", { n: st.visits })}${st.running > 1 ? t(", {n} en parallèle", { n: st.running }) : ""}`;
+// Tooltip of a step of the live graph: its status, then what it cost.
+const liveTooltip = (st) => liveTitle(st) + (st.metrics ? `\n${metricsText(st.metrics)}` : "");
 
 // Data shown as text: a plain-text result ({"output": text}) as that text, else indented JSON.
 const asText = (v) => v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 1 && typeof v.output === "string"
@@ -336,8 +381,9 @@ function EventLine({ e, onOpen }) {
   const body = e.event === "enter" ? html`<b>${e.step}</b>`
     : e.event === "output" ? html`<b>${e.step}</b> → <span class="out" onClick=${openOutput} title=${t("voir le JSON complet")}>${short(e.target)}</span>`
     : e.event === "transition" ? html`<b>${e.step}</b> <span class="lbl">--${e.label}--></span> ${e.target}`
+    : e.event === "metrics" ? html`<b>${e.step}</b> <span class="lbl">${metricsText(e.target)}</span>`
     : html`<b>${e.step}</b> <span class="out">${short(e.target)}</span>`;
-  return html`<div class=${"ev " + e.event}><span class="t">${clock(e.t)}</span><span class="k">${{ enter: "▶", output: "✓", transition: "↦", debug: "debug" }[e.event] || e.event}</span> ${body}</div>`;
+  return html`<div class=${"ev " + e.event}><span class="t">${clock(e.t)}</span><span class="k">${{ enter: "▶", output: "✓", transition: "↦", debug: "debug", metrics: "⏱" }[e.event] || e.event}</span> ${body}</div>`;
 }
 
 // Full JSON of a step's data, indented, with keys, strings, numbers and literals colored.
@@ -451,7 +497,11 @@ function RunView({ id }) {
   if (!data?.workflow) return html`<div class="runview"><div class="settings">${error || t("Chargement…")}</div></div>`;
   const run = data.run, live = liveState(events, run.status);
   const st = selected && (live.nodes[selected] || { status: "idle", visits: 0, outputs: [], running: 0 });
-  const shown = selected ? events.filter((e) => graphKey(e.step) === selected || graphKey(e.step).startsWith(selected + "/")) : events;
+  const isShownInJournal = (e) => e.event !== "metrics" || metricsWorthShowing(e.target);
+  const ofSelectedStep = (e) => graphKey(e.step) === selected || graphKey(e.step).startsWith(selected + "/");
+  const shown = events.filter((e) => isShownInJournal(e) && (!selected || ofSelectedStep(e)));
+  // Once the run ended, run.json holds the total (its duration is the whole run's).
+  const totalMetrics = run.metrics || live.total;
   const since = (a, b) => { const s = Math.round(((b ? new Date(b) : new Date()) - new Date(a)) / 1000);
     return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min`; };
   return html`<div class="runview">
@@ -459,6 +509,8 @@ function RunView({ id }) {
       <span class=${"status " + run.status}><span class="dot"></span>${STATUS_TEXT[run.status] || run.status}</span>
       <b>${run.name}</b>
       <span class="dim">${t("démarré à {time}", { time: new Date(run.started).toLocaleTimeString() })} · ${since(run.started, run.ended)}</span>
+      ${totalMetrics?.usage && html`<span class="dim usage" title=${t("Tokens de toutes les étapes du run")}>
+        ${t("tokens : {tokens}", { tokens: tokensText(totalMetrics.usage) })}${totalMetrics.usage.cost_usd != null ? ` · ${formatCost(totalMetrics.usage.cost_usd)}` : ""}</span>`}
       <span class="grow"></span>
       <span class="dim path" title=${`${t("workflow :")} ${run.workflow}\n${t("dossier :")} ${run.directory}\nlogs: ${run.log}`}>${run.workflow}</span>
     </div>
@@ -472,6 +524,11 @@ function RunView({ id }) {
         ${st ? html`<div class="settings stepinfo">
           <div class="row0"><h3>${selected}</h3><button onClick=${() => setSelected(null)} title=${t("voir tout le run")}>×</button></div>
           <div class=${"status " + st.status}>${liveTitle(st)}</div>
+          ${st.metrics && html`<div class="metrics" title=${t("Total de toutes ses exécutions (sous-étapes comprises)")}>
+            <div>${t("Durée : {value}", { value: formatSeconds(st.metrics.seconds || 0) })}</div>
+            ${st.metrics.usage && html`<div>${t("Tokens : {value}", { value: tokensText(st.metrics.usage) })}</div>`}
+            ${st.metrics.usage?.cost_usd != null && html`<div>${t("Coût : {value}", { value: formatCost(st.metrics.usage.cost_usd) })}</div>`}
+          </div>`}
           ${st.outputs.length ? html`<label>${t("Sorties (la plus récente d'abord)")}</label>
             ${st.outputs.slice(-20).reverse().map((o, i) => html`<details key=${o.t + o.step} open=${i === 0} class="output">
               <summary>${clock(o.t)}${o.step !== selected ? ` · ${o.step}` : ""}</summary>
@@ -715,7 +772,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
             <text x=${w / 2} y="45" text-anchor="middle">${s.id}</text>`}
           ${isBox && html`<g transform=${`translate(${PAD},${HEADER})`}>${renderLevel(s.workflow, key + "/", inner)}</g>`}
           ${st && st.visits > 0 && html`<g class="badge" transform=${s.kind === "initial" ? `translate(${w / 2 - 24},${h - 18})`
-            : s.kind === "final" ? `translate(${w / 2 - 25},20)` : `translate(${w - 6},-6)`}><title>${liveTitle(st)}</title>
+            : s.kind === "final" ? `translate(${w / 2 - 25},20)` : `translate(${w - 6},-6)`}><title>${liveTooltip(st)}</title>
             <rect x=${-badgeW(st)} y="-10" width=${badgeW(st)} height="20" rx="10" />
             <text x=${-badgeW(st) / 2} y="5" text-anchor="middle">${badgeText(st)}</text></g>`}
           ${!ro && s.kind !== "final" && html`<circle class="handle" cx=${w / 2} cy=${h} r="7" title=${t("glisser vers une étape pour créer une transition")}

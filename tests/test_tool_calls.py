@@ -84,10 +84,10 @@ class Runner:
 
 
 class TracingClientTest(unittest.TestCase):
-    def test_not_traced_without_callback(self):
+    def test_plain_answer_without_callback(self):
+        """A harness printing plain text (not JSON events) still gives its answer."""
         r = Runner("answer")
         self.assertEqual(ClaudeClient(runner=r).run("hi"), "answer")
-        self.assertNotIn("--output-format", r.argv)
 
     def test_claude(self):
         r, seen = Runner(CLAUDE), []

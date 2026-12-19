@@ -63,7 +63,8 @@ class ClaudeNativeTest(unittest.TestCase):
         r = SequenceRunner('{"n": 1}')
         out = ClaudeClient(runner=r).run("hi", json_schema=SCHEMA)
         self.assertEqual(out, '{"n": 1}')
-        self.assertEqual(r.calls[0][0], ["claude", "-p", "--json-schema", json.dumps(SCHEMA)])
+        self.assertEqual(r.calls[0][0], ["claude", "-p", "--json-schema", json.dumps(SCHEMA),
+                                         *ClaudeClient.trace_args])
         self.assertEqual(r.calls[0][1], "hi")
 
 
