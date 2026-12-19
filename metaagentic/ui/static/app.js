@@ -7,18 +7,11 @@ import { markedHighlight } from "marked-highlight";
 import { arrangeAll, fillMissing, hasInner, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
 import { t, referenceInfo, language, LANGUAGES, setLanguage } from "./i18n.js";
 import { highlightCode, ScriptEditor } from "./code.js";
+import { api } from "./api.js";
+import { LaunchDialog, QuestionPanel, openRunWindow } from "./launch.js";
 
 const html = htm.bind(React.createElement);
 
-async function api(method, path, body) {
-  const r = await fetch("/api" + path, {
-    method, headers: { "Content-Type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await r.json();
-  if (!r.ok) throw new Error(data.error || r.statusText);
-  return data;
-}
 
 // A workflow name may hold a folder (`examples/interview`): its `/` is encoded in the URL.
 const workflowUrl = (name) => `/workflows/${encodeURIComponent(name)}`;
@@ -63,7 +56,6 @@ const agentLine = (s) => {
 const RECENT_MS = 24 * 3600 * 1000, RECENT_MAX = 5;
 const STATUS_TEXT = { running: t("en cours"), done: t("terminé"), failed: t("en échec"), interrupted: t("interrompu") };
 const hhmm = (iso) => iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-const openRun = (id) => window.open(`/?run=${encodeURIComponent(id)}`, `run-${id}`, "width=1300,height=820");
 
 function useRuns() {
   const [runs, setRuns] = useState([]);
@@ -81,14 +73,14 @@ function RunList() {
   const running = runs.filter((r) => r.status === "running");
   const recent = runs.filter((r) => r.status !== "running" && Date.now() - new Date(r.ended || r.started) < RECENT_MS).slice(0, RECENT_MAX);
   const forget = (e, id) => { e.stopPropagation(); api("DELETE", `/runs/${encodeURIComponent(id)}`).then(() => setRuns((rs) => rs.filter((r) => r.id !== id))).catch(() => {}); };
-  const item = (r) => html`<div key=${r.id} class=${"wf run " + r.status} onDoubleClick=${() => openRun(r.id)}
+  const item = (r) => html`<div key=${r.id} class=${"wf run " + r.status} onDoubleClick=${() => openRunWindow(r.id)}
       title=${`${r.workflow}\n${t("dossier :")} ${r.directory}\nlogs: ${r.log}\n${STATUS_TEXT[r.status] || r.status}${r.error ? " : " + r.error : ""}\n\n${t("Double-clic pour suivre en direct")}`}>
     <span class="dot"></span><span class="rname">${r.name}</span><span class="when">${hhmm(r.started)}</span>
     ${r.status !== "running" && html`<span class="x" title=${t("retirer de la liste")} onClick=${(e) => forget(e, r.id)}>×</span>`}</div>`;
   return html`<div class="runs">
     <h2>${t("En cours d'exécution")}</h2>
     <div class="grow">
-      ${running.length ? running.map(item) : html`<div class="empty">${t("Aucun workflow en cours. Lance-en un avec")} <code>execute_workflow.py</code>.</div>`}
+      ${running.length ? running.map(item) : html`<div class="empty">${t("Aucun workflow en cours. Lance-en un avec ▶ Exécuter ou")} <code>execute_workflow.py</code>.</div>`}
       ${recent.length > 0 && html`<div class="sub">${t("Récents")}</div>${recent.map(item)}`}
     </div></div>`;
 }
@@ -475,6 +467,9 @@ function RunView({ id }) {
   // Data shown in the full JSON dialog: { title, value }, or null when it is closed.
   const [opened, setOpened] = useState(null);
   const closeDialog = useCallback(() => setOpened(null), []);
+  // Questions of the run's scripts waiting for an answer (runs launched from the designer).
+  const [questions, setQuestions] = useState([]);
+  const [canStop, setCanStop] = useState(false);
   const offset = useRef(0);
   const journal = useRef();
   useEffect(() => {
@@ -488,6 +483,8 @@ function RunView({ id }) {
         setData((d) => ({ ...d, ...(r.workflow ? { workflow: r.workflow, input: r.input } : {}), run: r.run }));
         offset.current = r.next;
         if (r.events.length) setEvents((es) => [...es, ...r.events]);
+        setQuestions(r.questions || []);
+        setCanStop(!!r.can_stop);
         setError("");
         if (r.run.status === "running") timer = setTimeout(poll, POLL_MS);
       } catch (e) { if (!stop) { setError(e.message); timer = setTimeout(poll, 3 * POLL_MS); } }
@@ -495,7 +492,12 @@ function RunView({ id }) {
     poll();
     return () => { stop = true; clearTimeout(timer); };
   }, [id]);
-  useEffect(() => { if (data?.run) document.title = `${data.run.status === "running" ? "▶" : "■"} ${data.run.name} · MetaAgentic`; }, [data?.run?.status]);
+  useEffect(() => { if (data?.run) document.title = `${questions.length ? "❓" : data.run.status === "running" ? "▶" : "■"} ${data.run.name} · MetaAgentic`; }, [data?.run?.status, questions.length]);
+  const onAnswered = (questionId) => setQuestions((waiting) => waiting.filter((question) => question.id !== questionId));
+  const stopRun = async () => {
+    if (!confirm(t("Arrêter ce run ?"))) return;
+    try { await api("POST", `/runs/${encodeURIComponent(id)}/stop`); setCanStop(false); } catch (e) { setError(e.message); }
+  };
   const [follow, setFollow] = useState(true);
   useEffect(() => { if (follow && journal.current) journal.current.scrollTop = journal.current.scrollHeight; }, [events, selected, follow]);
   if (!data?.workflow) return html`<div class="runview"><div class="settings">${error || t("Chargement…")}</div></div>`;
@@ -516,6 +518,7 @@ function RunView({ id }) {
       ${totalMetrics?.usage && html`<span class="dim usage" title=${t("Tokens de toutes les étapes du run")}>
         ${t("tokens : {tokens}", { tokens: tokensText(totalMetrics.usage) })}${totalMetrics.usage.cost_usd != null ? ` · ${formatCost(totalMetrics.usage.cost_usd)}` : ""}</span>`}
       <span class="grow"></span>
+      ${canStop && run.status === "running" && html`<button onClick=${stopRun} title=${t("Arrête le run et les scripts ou agents qu'il exécute")}>${t("■ Arrêter")}</button>`}
       <span class="dim path" title=${`${t("workflow :")} ${run.workflow}\n${t("dossier :")} ${run.directory}\nlogs: ${run.log}`}>${run.workflow}</span>
     </div>
     ${error && html`<div class="err">${error}</div>`}
@@ -525,6 +528,7 @@ function RunView({ id }) {
           selected=${selected} setSelected=${setSelected} edgeSel=${null} setEdgeSel=${() => {}} run=${() => Promise.resolve()} kinds=${[]} live=${live} />
       </div>
       <div class="pane runside">
+        ${run.status === "running" && html`<${QuestionPanel} runId=${id} questions=${questions} onAnswered=${onAnswered} />`}
         ${st ? html`<div class="settings stepinfo">
           <div class="row0"><h3>${selected}</h3><button onClick=${() => setSelected(null)} title=${t("voir tout le run")}>×</button></div>
           <div class=${"status " + st.status}>${liveTitle(st)}</div>
@@ -565,7 +569,7 @@ const splitKey = (key) => { const i = key.lastIndexOf("/"); return { prefix: key
 // `live` (run view, read-only): status of each step key ({status, visits, running}) under `nodes`,
 // transitions taken under `edges` ("key>label": count) and the latest one under `last`.
 // Each change of `arrangeKey` (after a chat reply that edited the workflow) arranges the graph.
-function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, kinds, live, arrangeKey }) {
+function Graph({ state, positions, setPositions, savePositions, selected, setSelected, edgeSel, setEdgeSel, run, kinds, live, arrangeKey, actions }) {
   const ro = !!live;
   const [mode, setMode] = useState("graph");
   const [kind, setKind] = useState("agentic");
@@ -801,6 +805,7 @@ function Graph({ state, positions, setPositions, savePositions, selected, setSel
       <button class="primary" onClick=${doArrange}>Arrange</button>
       <button title=${t("Ajuster")} onClick=${() => fit()}>⤢</button><button onClick=${() => { const v = view; zoom(0.8, v.x + v.w / 2, v.y + v.h / 2); }}>+</button><button onClick=${() => { const v = view; zoom(1.25, v.x + v.w / 2, v.y + v.h / 2); }}>−</button>
       <span class="grow"></span>
+      ${actions}
       ${!ro && html`<button onClick=${() => setMode(mode === "graph" ? "scxml" : "graph")}>${mode === "graph" ? "SCXML" : t("Graphe")}</button>`}
     </div>
     ${mode === "scxml" ? html`<pre>${state.scxml}</pre>` : html`
@@ -1203,6 +1208,9 @@ function App() {
   const [chatClients, setChatClients] = useState([]);
   const [scriptLanguages, setScriptLanguages] = useState([]);
   const [arrangeKey, setArrangeKey] = useState(0);
+  const [isLaunching, setIsLaunching] = useState(false);
+  const [defaultDirectory, setDefaultDirectory] = useState("");
+  const closeLaunch = useCallback(() => setIsLaunching(false), []);
   const savePositions = (p) => api("PUT", `${workflowUrl(state.name)}/positions`, { positions: p }).catch(() => {});
 
   // Level the settings pane works on: the selected edge's, else the selected step's.
@@ -1216,7 +1224,7 @@ function App() {
     setPositions((old) => fillMissing(s.workflow, { ...s.positions, ...old }));
   }, []);
   const refresh = () => api("GET", "/workflows").then((r) => setNames(r.workflows));
-  useEffect(() => { refresh(); api("GET", "/meta").then((m) => { setKinds(m.steps); setChatClients(m.chat_clients || []); setScriptLanguages(m.script_languages || []); }); }, []);
+  useEffect(() => { refresh(); api("GET", "/meta").then((m) => { setKinds(m.steps); setChatClients(m.chat_clients || []); setScriptLanguages(m.script_languages || []); setDefaultDirectory(m.directory || ""); }); }, []);
 
   const select = async (n) => {
     setError(""); setSelected(null); setEdgeSel(null); setPositions({});
@@ -1240,13 +1248,16 @@ function App() {
     <div class="pane right">
       ${state ? html`
         <${Graph} state=${state} positions=${positions} setPositions=${setPositions} savePositions=${savePositions} selected=${selected}
-          setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${quiet} kinds=${kinds} arrangeKey=${arrangeKey} />
+          setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${quiet} kinds=${kinds} arrangeKey=${arrangeKey}
+          actions=${html`<button class="primary" onClick=${() => setIsLaunching(true)} title=${t("Lancer ce workflow et suivre son exécution")}>${t("▶ Exécuter")}</button>`} />
         ${lvWf && html`<${Settings} state=${{ ...state, workflow: lvWf }} selected=${selId}
           setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
           run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}
           edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} refKey=${selId && selLevel + selId} clients=${chatClients} scriptLanguages=${scriptLanguages} />`}`
       : html`<div class="settings">${t("Choisis ou crée un workflow.")}</div>`}
     </div>
+    ${isLaunching && html`<${LaunchDialog} names=${names} current=${state?.name} clients=${chatClients}
+      defaultDirectory=${defaultDirectory} onClose=${closeLaunch} />`}
   </div>`;
 }
 

@@ -202,3 +202,23 @@ pre.json .j-key { color: #9cc0ff; } pre.json .j-str { color: #a8d8a0; } pre.json
 .hljs-variable, .hljs-template-variable, .hljs-params { color: #f07178; }
 .hljs-attr, .hljs-attribute, .hljs-property { color: #89ddff; }
 .hljs-meta, .hljs-subst { color: #89ddff; } .hljs-deletion { color: var(--err); }
+/* "Exécuter" dialog (launch.js). */
+.launchdialog { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; width: min(620px, 92vw); max-height: 88vh; overflow: auto; display: flex; flex-direction: column; padding: 14px; gap: 10px; }
+.launchdialog .row0 { display: flex; align-items: center; gap: 6px; } .launchdialog h3 { margin: 0; }
+.launchdialog label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--dim); }
+.launchdialog .dirrow { display: flex; gap: 6px; } .launchdialog .dirrow input { font-family: ui-monospace, monospace; font-size: 12px; }
+.launchdialog .dirrow button.on { border-color: var(--accent); }
+.launchdialog .hint { font-size: 12px; }
+.folders { max-height: 200px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); padding: 4px 0; font-size: 13px; }
+.folderitem { padding: 3px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .folderitem:hover { background: #23272f; }
+.folders .dim, .folders .err { padding: 3px 10px; }
+/* Question of a script, answered in the run window (launch.js). */
+.question { flex: none; max-height: 60%; overflow: auto; margin: 8px; padding: 10px; border: 2px solid #e0a050; border-radius: 8px; background: #2a2418; display: flex; flex-direction: column; gap: 8px; }
+.question.dragging { border-style: dashed; border-color: var(--accent); }
+.question .qhead { font-weight: 600; color: #e0a050; }
+.question .qtext { white-space: pre-wrap; word-break: break-word; }
+.question .qfiles, .question .attached { display: flex; flex-wrap: wrap; gap: 6px; }
+.question .qfiles a { color: var(--accent); font-size: 12px; } .question .qfiles img { max-width: 220px; max-height: 160px; border-radius: 4px; border: 1px solid var(--line); }
+.question .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; background: #23272f; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; max-width: 220px; overflow: hidden; white-space: nowrap; }
+.question .chip img { height: 20px; border-radius: 3px; } .question .chip .x { cursor: pointer; color: var(--dim); } .question .chip .x:hover { color: var(--err); }
+.question .qactions { display: flex; gap: 6px; align-items: center; }

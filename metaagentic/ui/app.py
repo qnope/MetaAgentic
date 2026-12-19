@@ -1,15 +1,19 @@
 """The JSON API of the designer: what the browser asks, and what it is answered."""
 from __future__ import annotations
 
+import mimetypes
+import os
+from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
-from .. import runs
+from .. import ask_designer, runs
 from ..clients import available_clients, client_class, create_client
 from ..steps import StepError, available_steps
 from ..steps.script import INTERPRETER_COMMANDS
 from ..workflow import Workflow, WorkflowError, descend, move_step
 from .chat import chat
+from .launcher import RunLauncher
 from .operations import apply_op
 from .references import all_references
 from .scxml import to_scxml
@@ -18,20 +22,30 @@ from .store import ApiError, Store
 OK = {"ok": True}
 CHAT_HARNESS_OPTIONS = ("client", "model", "effort")
 EMPTY_DEFINITION = {"steps": [], "transitions": {}}
+ANY_FILE = "application/octet-stream"
+
+
+@dataclass
+class FileContent:
+    """An answer of the API that is a file rather than JSON (a file shown with a question)."""
+    content: bytes
+    content_type: str
 
 
 class App:
     """Answers the requests of the API. `handle` receives each request and returns
     (HTTP status code, data to send back as JSON)."""
 
-    def __init__(self, store: Store, chat_fn: Callable = chat, mcp_url: str | None = None):
+    def __init__(self, store: Store, chat_fn: Callable = chat, mcp_url: str | None = None,
+                 launcher: RunLauncher | None = None):
         """`chat_fn`: the function answering a chat message (`chat.chat`).
         `mcp_url`: the address of the ai_tools MCP server serving the directory of the
         store (see `server.main`). Without it, the chat lets the harness launch its own
-        server."""
+        server. `launcher`: starts the runs asked by the "Exécuter" button."""
         self.store = store
         self.chat_fn = chat_fn
         self.mcp_url = mcp_url
+        self.launcher = launcher or RunLauncher()
         self._listed_models_by_client: dict[str, list[str]] = {}
 
     # ---- Clients
@@ -90,16 +104,18 @@ class App:
     def run_state(self, run_id: str, since: int = 0) -> dict:
         """A run followed live (`runs.py`): the summary of the run (`run`), its `events`
         written after the position `since` of its events file, and `next`, the position to
-        ask from next time.
+        ask from next time, the `questions` of its scripts waiting for an answer, and
+        whether this designer can stop it (`can_stop`: it launched it).
 
         The first time (`since` is 0), the answer also holds the `workflow` as it was when
         the run started and its `input`."""
-        info = runs.load(run_id)
-        if info is None:
-            raise ApiError(f"unknown run {run_id!r}", 404)
+        info = self._load_run(run_id)
         events, next_position = runs.read_events(info, since)
-        state = {"run": runs.summary(info), "events": events, "next": next_position}
-        if info["status"] != runs.RUNNING:
+        is_running = info["status"] == runs.RUNNING
+        state = {"run": runs.summary(info), "events": events, "next": next_position,
+                 "questions": ask_designer.pending_questions(info["log"]) if is_running else [],
+                 "can_stop": is_running and self.launcher.can_stop(run_id)}
+        if not is_running:
             state["run"]["result"] = info.get("result")
         if not since:
             state["workflow"] = info.get("definition") or EMPTY_DEFINITION
@@ -141,9 +157,13 @@ class App:
         if len(path_parts) == 3 and path_parts[0] == "clients" and path_parts[2] == "models":
             return self.model_choices(path_parts[1])
         if path_parts == ["runs"]:
+            if method == "POST":
+                return self._start_run(body)
             return {"runs": runs.list_runs()}
-        if len(path_parts) == 2 and path_parts[0] == "runs":
-            return self._route_run(method, path_parts[1], body)
+        if len(path_parts) >= 2 and path_parts[0] == "runs":
+            return self._route_run(method, path_parts[1], path_parts[2:], body)
+        if path_parts == ["directories"]:
+            return list_directories(body.get("path") or os.getcwd())
         if path_parts == ["workflows"]:
             if method == "POST":
                 self.store.create(body.get("name", ""))
@@ -159,16 +179,65 @@ class App:
         return {"steps": available_steps(), "script_languages": sorted(INTERPRETER_COMMANDS),
                 "clients": client_names,
                 "chat_clients": [self.client_info(name) for name in client_names],
-                "mcp_url": self.mcp_url}
+                "mcp_url": self.mcp_url, "directory": os.getcwd()}
 
-    def _route_run(self, method: str, run_id: str, body: dict):
-        """`/api/runs/<id>`: DELETE removes the run from the list, GET gives its state."""
+    # ---- Runs launched and followed by the designer
+
+    def _load_run(self, run_id: str) -> dict:
+        info = runs.load(run_id)
+        if info is None:
+            raise ApiError(f"unknown run {run_id!r}", 404)
+        return info
+
+    def _start_run(self, body: dict) -> dict:
+        """Runs the workflow `body["workflow"]` (a name of the store) with the `input`
+        (text: a JSON object, or plain text), `client` (forced) and `directory` of
+        `body`; returns the id of the run."""
+        workflow_file = self.store.workflow_file(body["workflow"])
+        # Called for its check: an invalid workflow is refused before starting a process.
+        self.store.load(body["workflow"])
+        run_id = self.launcher.start(workflow_file, str(body.get("input") or ""),
+                                     body.get("client") or None,
+                                     body.get("directory") or None)
+        return {"id": run_id}
+
+    def _route_run(self, method: str, run_id: str, rest_of_path: list[str], body: dict):
+        """`/api/runs/<id>`: DELETE removes the run from the list, GET gives its state;
+        `.../stop` stops it, `.../answer` answers one of its questions and
+        `.../questions/<question>/files/<n>` sends a file shown with a question."""
+        if rest_of_path == ["stop"] and method == "POST":
+            self.launcher.stop(run_id)
+            return OK
+        if rest_of_path == ["answer"] and method == "POST":
+            info = self._load_run(run_id)
+            ask_designer.answer_question(info["log"], str(body["question"]),
+                                         str(body.get("text") or ""), body.get("files") or [])
+            return OK
+        if (len(rest_of_path) == 4 and rest_of_path[0] == "questions"
+                and rest_of_path[2] == "files"):
+            return self._question_file(run_id, rest_of_path[1], rest_of_path[3])
+        if rest_of_path:
+            raise ApiError("not found", 404)
         if method == "DELETE":
-            if runs.load(run_id) is None:
-                raise ApiError(f"unknown run {run_id!r}", 404)
+            self._load_run(run_id)
             runs.forget(run_id)
             return OK
         return self.run_state(run_id, int(body.get("since") or 0))
+
+    def _question_file(self, run_id: str, question_id: str, file_number: str) -> FileContent:
+        """The file number `file_number` shown with a question (an image previewed in the
+        window...). Only the files the script gave with the question can be read."""
+        question = ask_designer.load_question(self._load_run(run_id)["log"], question_id)
+        shown_files = question.get("files", []) if question else []
+        if not file_number.isdigit() or int(file_number) >= len(shown_files):
+            raise ApiError("not found", 404)
+        path = shown_files[int(file_number)]
+        try:
+            with open(path, "rb") as shown_file:
+                content = shown_file.read()
+        except OSError as error:
+            raise ApiError(f"cannot read {path}: {error.strerror or error}", 404)
+        return FileContent(content, mimetypes.guess_type(path)[0] or ANY_FILE)
 
     def _route_workflow(self, method: str, name: str, rest_of_path: list[str], body: dict):
         """`/api/workflows/<name>` and what follows it."""
@@ -248,3 +317,27 @@ class App:
         self.store.save_sidecar(name, sidecar)
         # The workflow is loaded again: the agent edited its file through its tools.
         return self.state(name)
+
+
+def list_directories(path: str) -> dict:
+    """The folders of the folder `path` (hidden ones left out), to pick the directory a run
+    works in: `{"path": absolute path, "parent": its parent folder,
+    "directories": [{"name", "path"}]}`."""
+    absolute_path = os.path.abspath(os.path.expanduser(path))
+    try:
+        entries = list(os.scandir(absolute_path))
+    except OSError as error:
+        raise ApiError(f"cannot read the folder {absolute_path!r}: {error.strerror or error}")
+    directory_names = sorted((entry.name for entry in entries
+                              if _is_visible_directory(entry)), key=str.lower)
+    directories = [{"name": name, "path": os.path.join(absolute_path, name)}
+                   for name in directory_names]
+    return {"path": absolute_path, "parent": os.path.dirname(absolute_path),
+            "directories": directories}
+
+
+def _is_visible_directory(entry: os.DirEntry) -> bool:
+    try:
+        return entry.is_dir() and not entry.name.startswith(".")
+    except OSError:
+        return False

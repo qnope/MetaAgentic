@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ..ai_tools.mcp_server import start_http
-from .app import App
+from .app import App, FileContent
 from .operations import apply_op
 from .store import ApiError, Store
 
@@ -43,6 +43,8 @@ def make_handler(app: App):
                 return self.send_content(400, b'{"error": "invalid JSON body"}',
                                          JSON_CONTENT_TYPE)
             status, answer = app.handle(method, self.path, body)
+            if isinstance(answer, FileContent):
+                return self.send_content(status, answer.content, answer.content_type)
             answer_json = json.dumps(answer, ensure_ascii=False)
             self.send_content(status, answer_json.encode(), JSON_CONTENT_TYPE)
 

@@ -22,11 +22,16 @@ def english_keys() -> set[str]:
     return {key.replace("\\'", "'") for key in TRANSLATION_KEY.findall(dictionary)}
 
 
+# Files of the front end whose texts go through `t(...)`.
+TRANSLATED_FILES = ["app.js", "launch.js"]
+
+
 def translated_texts() -> set[str]:
-    source = (STATIC / "app.js").read_text(encoding="utf-8")
     texts = set()
-    for first, second in TRANSLATED_TEXT.findall(source):
-        texts.update(text for text in (first, second) if text)
+    for file_name in TRANSLATED_FILES:
+        source = (STATIC / file_name).read_text(encoding="utf-8")
+        for first, second in TRANSLATED_TEXT.findall(source):
+            texts.update(text for text in (first, second) if text)
     return texts
 
 

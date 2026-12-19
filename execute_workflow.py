@@ -2,7 +2,7 @@
 
 python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]
                             [--log-dir DIR | --no-log] [--ask browser|terminal]
-                            [--client NAME]
+                            [--client NAME] [--run-id ID]
 
 `--client` forces the client of every agentic step, sub-workflows included, whatever the
 workflow files say (`metaagentic/steps/forced_client.py`).
@@ -12,6 +12,10 @@ files (`metaagentic/run_log.py`): one folder per run, in `.metaagentic/logs` of 
 directory the command is launched from (or in `--log-dir`). The folder holds `run.log`, one
 file per parallel_for_each element, and `run.json` + `events.jsonl`, through which the
 designer follows the run live (`metaagentic/runs.py`).
+
+The designer launches runs with this script ("Exécuter", `metaagentic/ui/launcher.py`): it
+chooses the id of the run (`--run-id`) and answers the questions of scripts in its window
+(`--ask designer`, which needs the log files: questions go through the log folder).
 """
 import argparse
 import json
@@ -23,7 +27,8 @@ import time
 from metaagentic import events, runs
 from metaagentic.clients import available_clients
 from metaagentic.clients.usage import Usage, metrics_text
-from metaagentic.ask_user import ASK_MODE_ENV, ASK_MODES
+from metaagentic.ask_designer import QUESTIONS_ENV
+from metaagentic.ask_user import ASK_MODE_ENV, ASK_MODES, DESIGNER_MODE
 from metaagentic.json_files import to_readable_json
 from metaagentic.run_log import RunLog, new_run_directory
 from metaagentic.runs import LiveRun
@@ -62,8 +67,10 @@ class RunReporter:
         self._has_steps = False
 
     def start_log_files(self, log_directory: str, workflow_file: str, workflow: Workflow,
-                        workflow_input, run_directory: str | None) -> None:
-        """Creates the log folder of the run and writes what the run is."""
+                        workflow_input, run_directory: str | None,
+                        run_id: str | None = None) -> None:
+        """Creates the log folder of the run and writes what the run is. `run_id`: the id
+        the run is registered under (chosen by the designer), else a new one."""
         workflow_file_name = os.path.splitext(os.path.basename(workflow_file))[0]
         self.run_log = RunLog(new_run_directory(log_directory, workflow_file_name))
         sys.stderr.write(f"[log] {self.run_log.path}\n")
@@ -72,7 +79,7 @@ class RunReporter:
         self.run_log.write(f"[input] {to_readable_json(workflow_input)}")
         definition = runs.expand(workflow.to_dict(), workflow_file)
         self.live_run = LiveRun(self.run_log.path, workflow_file, definition,
-                                workflow_input, run_directory)
+                                workflow_input, run_directory, run_id=run_id)
 
     def log(self, line: str, step_id: str | None = None) -> None:
         """Writes one line on the error output and in the log files. `step_id` is the step
@@ -171,14 +178,19 @@ def build_argument_parser() -> argparse.ArgumentParser:
                              "relative sub-workflow paths stay relative to the workflow file")
     parser.add_argument("--ask", choices=ASK_MODES,
                         help="where scripts ask the user (ask_user): in a browser page where "
-                             "images can be pasted and files dropped, or in the terminal "
-                             f"(e.g. over SSH) (default: ${ASK_MODE_ENV}, else browser; in "
-                             "the terminal, the answer @browser opens the page)")
+                             "images can be pasted and files dropped, in the terminal "
+                             "(e.g. over SSH), or in the designer window following the run "
+                             "(every question, ask_user_terminal's too; needs the log files) "
+                             f"(default: ${ASK_MODE_ENV}, else browser; in the terminal, the "
+                             "answer @browser opens the page)")
     parser.add_argument("--client", choices=available_clients(),
                         help="client every agentic step runs with, sub-workflows included, "
                              "instead of the one the workflow names; a step moved to another "
                              "client runs with that client's default model (its effort is "
                              "kept when the client takes it without a model)")
+    parser.add_argument("--run-id", metavar="ID",
+                        help="id the run is registered under, for the designer that "
+                             "launches it (default: a new one)")
     log_options = parser.add_mutually_exclusive_group()
     log_options.add_argument(
         "--log-dir", metavar="DIR",
@@ -198,7 +210,9 @@ def run_workflow(arguments, reporter: RunReporter):
     if not arguments.no_log:
         log_directory = os.path.abspath(arguments.log_dir or DEFAULT_LOG_DIR)
         reporter.start_log_files(log_directory, arguments.workflow, workflow,
-                                 workflow_input, arguments.directory)
+                                 workflow_input, arguments.directory, arguments.run_id)
+        # Questions asked in the designer window go through the log folder of the run.
+        os.environ[QUESTIONS_ENV] = reporter.run_log.path
     if arguments.directory is not None:
         os.chdir(arguments.directory)
     return workflow.run(workflow_input, on_event=reporter.on_event)
@@ -208,6 +222,12 @@ def main(argv=None) -> int:
     arguments = build_argument_parser().parse_args(argv)
     if arguments.ask:
         os.environ[ASK_MODE_ENV] = arguments.ask
+    if arguments.ask == DESIGNER_MODE and arguments.no_log:
+        print("error: --ask designer needs the log files (no --no-log)", file=sys.stderr)
+        return EXIT_CODE_ERROR
+    if arguments.run_id is not None and not runs.is_valid_run_id(arguments.run_id):
+        print(f"error: invalid run id {arguments.run_id!r}", file=sys.stderr)
+        return EXIT_CODE_ERROR
     if arguments.directory is not None and not os.path.isdir(arguments.directory):
         print(f"error: directory {arguments.directory!r} does not exist", file=sys.stderr)
         return EXIT_CODE_ERROR
