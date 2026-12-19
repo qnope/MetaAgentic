@@ -154,6 +154,7 @@ textarea { font-family: ui-monospace, monospace; font-size: 12px; resize: vertic
 .journal { flex: 1 1 50%; min-height: 0; overflow: auto; padding: 6px 10px; font: 12px ui-monospace, monospace; }
 .ev { padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ev .t { color: var(--dim); margin-right: 6px; } .ev .k { display: inline-block; width: 16px; color: var(--dim); }
+.ev.metrics .k { color: var(--dim); } .stepinfo .metrics { margin: 6px 0; color: var(--dim); font-size: 12px; } .runhead .usage { white-space: nowrap; }
 .ev.enter .k { color: #5fd18a; } .ev.output .out { color: #9cc0ff; } .ev .lbl { color: var(--dim); } .ev.debug { color: #e0a050; }
 .node.st-running > rect { stroke: #5fd18a; stroke-width: 3; animation: running 1.2s ease-in-out infinite; }
 .node.st-failed > rect { stroke: var(--err); stroke-width: 3; } .node.st-stopped > rect { stroke: #e0a050; stroke-width: 3; stroke-dasharray: 6 4; }

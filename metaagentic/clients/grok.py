@@ -67,8 +67,6 @@ class GrokClient(CliClient):
     def build_command(self, system_prompt, model, effort, json_schema=None):
         command = [self.executable, "--prompt-file", str(self._prompt_file),
                    "--no-auto-update"]
-        if not self.tracing:
-            command += ["--output-format", "plain"]
         if model:
             command += ["--model", model]
         if effort:

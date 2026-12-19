@@ -63,8 +63,8 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(info["result"], {"n": 3})
         events, offset = runs.read_events(info)
         self.assertEqual([(e["event"], e["step"]) for e in events][:4],
-                         [("enter", "start"), ("output", "start"), ("transition", "start"),
-                          ("enter", "s")])
+                         [("enter", "start"), ("output", "start"), ("metrics", "start"),
+                          ("transition", "start")])
         self.assertIn({"n": 3}, [e["target"] for e in events if e["event"] == "output"])
         self.assertEqual(runs.read_events(info, offset), ([], offset))
         # Only output events are kept out of run.log.

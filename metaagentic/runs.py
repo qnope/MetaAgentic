@@ -112,13 +112,16 @@ class LiveRun:
                 self._events_file.write(line + "\n")
                 self._events_file.flush()
 
-    def finish(self, status: str, result=None, error: str | None = None) -> None:
+    def finish(self, status: str, result=None, error: str | None = None,
+               metrics: dict | None = None) -> None:
         """Writes how the run ended: its `status`, its `result` when it is done, its
-        `error` if any."""
+        `error` if any, and what the whole run cost (`metrics`: `{"seconds", "usage"}`)."""
         with self._lock:
             self._events_file.close()
             self.info["status"] = status
             self.info["ended"] = _current_time_text()
+            if metrics is not None:
+                self.info["metrics"] = metrics
             if status == DONE:
                 self.info["result"] = result
             if error is not None:

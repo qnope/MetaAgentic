@@ -18,9 +18,11 @@ import json
 import os
 import sys
 import threading
+import time
 
-from metaagentic import runs
+from metaagentic import events, runs
 from metaagentic.clients import available_clients
+from metaagentic.clients.usage import Usage, metrics_text
 from metaagentic.ask_user import ASK_MODE_ENV, ASK_MODES
 from metaagentic.json_files import to_readable_json
 from metaagentic.run_log import RunLog, new_run_directory
@@ -36,6 +38,10 @@ DEFAULT_LOG_DIR = os.path.join(".metaagentic", "logs")
 EXIT_CODE_SUCCESS = 0
 EXIT_CODE_ERROR = 1
 
+# A step taking less time than this, without any harness call, gets no `[metrics]` line:
+# initial and final steps would otherwise fill the log with "0.0 s".
+SECONDS_WORTH_LOGGING = 0.1
+
 
 class RunReporter:
     """Tells what happens during a run: on the error output, in the log files of the run
@@ -48,6 +54,12 @@ class RunReporter:
         # Parallel runs (parallel_for_each) write one line at a time, in the same order on
         # the error output and in the files.
         self._lock = threading.Lock()
+        self._start = time.monotonic()
+        # Tokens of the whole run: the sum of the top-level steps (a box's usage already
+        # holds the usage of its inner steps).
+        self.total_usage = Usage()
+        # Whether a step ran: a run failing before (unreadable file...) has no total.
+        self._has_steps = False
 
     def start_log_files(self, log_directory: str, workflow_file: str, workflow: Workflow,
                         workflow_input, run_directory: str | None) -> None:
@@ -76,12 +88,15 @@ class RunReporter:
     def on_event(self, event, step_id, label, target) -> None:
         """Receives the events of the workflow and of its sub-workflows, whose step ids
         are prefixed with the step running them: `box/step`, `for_each[2]/step`."""
+        self._has_steps = True
         if self.live_run is not None:
             self.live_run.on_event(event, step_id, label, target)
         if event == "output":
             # Outputs are only kept in events.jsonl, for the designer.
             return
-        if event == "enter":
+        if event == "metrics":
+            self._on_metrics(step_id, target)
+        elif event == "enter":
             self.log(f"[step] {step_id}", step_id)
         elif event == "debug":
             debug_text = target if isinstance(target, str) else to_readable_json(target)
@@ -89,17 +104,41 @@ class RunReporter:
         else:
             self.log(f"[transition] {step_id} --{label}--> {target}", step_id)
 
+    def _on_metrics(self, step_id: str, metrics: dict) -> None:
+        """Logs how long a step took and the tokens it used; adds them to the total."""
+        is_top_level_step = events.SEPARATOR not in step_id
+        if is_top_level_step and metrics.get("usage"):
+            with self._lock:
+                self.total_usage.add(Usage.from_dict(metrics["usage"]))
+        if metrics.get("usage") or metrics.get("seconds", 0) >= SECONDS_WORTH_LOGGING:
+            self.log(f"[metrics] {step_id}: {metrics_text(metrics)}", step_id)
+
+    def total_metrics(self) -> dict:
+        """What the whole run cost: `{"seconds", "usage"}`, like a step's `metrics`."""
+        metrics: dict = {"seconds": round(time.monotonic() - self._start, 3)}
+        if not self.total_usage.is_empty():
+            metrics["usage"] = self.total_usage.to_dict()
+        return metrics
+
+    def _log_total(self) -> dict:
+        metrics = self.total_metrics()
+        if self._has_steps:
+            self.log(f"[total] {metrics_text(metrics)}")
+        return metrics
+
     def run_succeeded(self, result) -> None:
+        metrics = self._log_total()
         if self.run_log is not None:
             self.run_log.write(f"[result] {to_readable_json(result)}")
         if self.live_run is not None:
-            self.live_run.finish(runs.DONE, result=result)
+            self.live_run.finish(runs.DONE, result=result, metrics=metrics)
 
     def run_failed(self, error_text: str, status: str = runs.FAILED) -> None:
+        metrics = self._log_total()
         if self.run_log is not None:
             self.run_log.write(f"[error] {error_text}")
         if self.live_run is not None:
-            self.live_run.finish(status, error=error_text)
+            self.live_run.finish(status, error=error_text, metrics=metrics)
 
     def close(self) -> None:
         if self.run_log is not None:

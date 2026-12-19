@@ -6,7 +6,6 @@ With `--workflow`, every tool edits that file (and only that one); with `--direc
 call names a workflow of that directory (`<name>.json`); otherwise each call gives the file
 path in its `workflow` argument. Default transport: stdio; `--http PORT` serves streamable HTTP
 on http://127.0.0.1:PORT/mcp (what the designer UI does, see `start_http`).
-Needs the `mcp` package: `pip install -e .[mcp]`.
 """
 from __future__ import annotations
 

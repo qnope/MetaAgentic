@@ -12,6 +12,11 @@ from metaagentic.clients import (ClaudeClient, Client, ClientError, CursorClient
                                  available_clients, create_client, register_client)
 
 
+# Arguments asking each harness for its JSON events (answer, tool calls, usage).
+CLAUDE_JSON = ClaudeClient.trace_args
+CURSOR_JSON = CursorClient.trace_args
+
+
 class FakeRunner:
     def __init__(self, stdout="  answer\n", returncode=0, stderr="", exc=None):
         self.result = subprocess.CompletedProcess([], returncode, stdout, stderr)
@@ -32,7 +37,7 @@ class ClaudeClientTest(unittest.TestCase):
         self.assertEqual(out, "answer")
         argv, stdin, _ = r.calls[0]
         self.assertEqual(argv, ["claude", "-p", "--model", "opus",
-                                "--append-system-prompt", "be brief"])
+                                "--append-system-prompt", "be brief", *CLAUDE_JSON])
         self.assertEqual(stdin, "hi")
 
     def test_effort(self):
@@ -40,14 +45,14 @@ class ClaudeClientTest(unittest.TestCase):
         ClaudeClient(model="opus", effort="high", runner=r).run("hi", "sys")
         self.assertEqual(r.calls[0][0], ["claude", "-p", "--model", "opus",
                                          "--effort", "high",
-                                         "--append-system-prompt", "sys"])
+                                         "--append-system-prompt", "sys", *CLAUDE_JSON])
 
     def test_per_call_overrides_defaults(self):
         r = FakeRunner()
         ClaudeClient(model="opus", effort="low", runner=r).run(
             "hi", model="sonnet", effort="max")
         self.assertEqual(r.calls[0][0],
-                         ["claude", "-p", "--model", "sonnet", "--effort", "max"])
+                         ["claude", "-p", "--model", "sonnet", "--effort", "max", *CLAUDE_JSON])
 
     def test_invalid_per_call_effort(self):
         with self.assertRaisesRegex(ValueError, "invalid effort"):
@@ -60,7 +65,7 @@ class ClaudeClientTest(unittest.TestCase):
     def test_no_system_prompt(self):
         r = FakeRunner()
         ClaudeClient(runner=r).run("hi")
-        self.assertEqual(r.calls[0][0], ["claude", "-p"])
+        self.assertEqual(r.calls[0][0], ["claude", "-p", *CLAUDE_JSON])
 
     def test_failure(self):
         with self.assertRaisesRegex(ClientError, "exit code 2: boom"):
@@ -80,7 +85,7 @@ class CursorClientTest(unittest.TestCase):
     def test_system_prompt_prepended(self):
         r = FakeRunner()
         CursorClient(runner=r).run("hi", "sys")
-        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--trust"])
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--trust", *CURSOR_JSON])
         self.assertEqual(r.calls[0][1], "sys\n\nhi")
 
 
@@ -108,7 +113,10 @@ class CursorEffortTest(unittest.TestCase):
         r = runner or ListingRunner()
         effort = kw.pop("call_effort", None)
         CursorClient(runner=r, **kw).run("hi", effort=effort)
-        return [argv for argv, *_ in r.calls if "--list-models" not in argv][0]
+        argv = [argv for argv, *_ in r.calls if "--list-models" not in argv][0]
+        # The JSON output arguments come last: what is checked is the model before them.
+        self.assertEqual(argv[-len(CURSOR_JSON):], CURSOR_JSON)
+        return argv[:-len(CURSOR_JSON)]
 
     def test_effort_selects_the_listed_variant(self):
         # Cursor lists one model per effort: `<model>-<effort>`, not `model[effort]`.
@@ -173,7 +181,7 @@ class GrokClientTest(unittest.TestCase):
         self.assertEqual(argv[argv.index("--model") + 1], "grok-build")
         self.assertEqual(argv[argv.index("--effort") + 1], "high")
         self.assertEqual(argv[argv.index("--rules") + 1], "sys")
-        self.assertEqual(argv[argv.index("--output-format") + 1], "plain")
+        self.assertEqual(argv[-2:], ["--output-format", "streaming-messages-json"])
         self.assertEqual(seen["prompt"], "hi")
         self.assertIsNone(seen["input"])
         self.assertNotIn("--cwd", argv)
@@ -192,7 +200,7 @@ class GrokClientTest(unittest.TestCase):
     def test_auto_edit(self):
         seen = {}
         GrokClient(flags=["auto-edit"], runner=self.runner(seen)).run("hi")
-        self.assertEqual(seen["argv"][-4:], ["--allow", "Edit", "--allow", "Write"])
+        self.assertEqual(seen["argv"][-6:-2], ["--allow", "Edit", "--allow", "Write"])
 
     def test_mcp_servers_through_a_temporary_workspace(self):
         seen = {}
@@ -266,7 +274,8 @@ class ResolveCommandTest(unittest.TestCase):
             path = tmp + os.pathsep + os.environ.get("PATH", "")
             with mock.patch.dict(os.environ, {"PATH": path}):
                 out = CursorClient(executable="fake-agent", model="gpt-5").run("hi")
-        self.assertEqual(out, "ran -p --trust --model gpt-5")
+        # The wrapper prints plain text, not JSON events: its output is the answer as is.
+        self.assertEqual(out, "ran -p --trust --model gpt-5 " + " ".join(CURSOR_JSON))
 
 
 class RegistryTest(unittest.TestCase):
@@ -303,12 +312,14 @@ class FlagsTest(unittest.TestCase):
     def test_claude_auto_edit(self):
         r = FakeRunner()
         ClaudeClient(flags=["auto-edit"], runner=r).run("hi")
-        self.assertEqual(r.calls[0][0], ["claude", "-p", "--permission-mode", "acceptEdits"])
+        self.assertEqual(r.calls[0][0], ["claude", "-p", "--permission-mode", "acceptEdits",
+                                         *CLAUDE_JSON])
 
     def test_cursor_auto_edit(self):
         r = FakeRunner()
         CursorClient(flags=["auto-edit"], runner=r).run("hi")
-        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--trust", "--force"])
+        self.assertEqual(r.calls[0][0], ["cursor-agent", "-p", "--trust", "--force",
+                                         *CURSOR_JSON])
 
     def test_unknown_flag(self):
         for cls in (ClaudeClient, CursorClient):
