@@ -158,6 +158,43 @@ class ResumeCommandTest(unittest.TestCase):
         self.assertEqual(exit_code, 0, self.errors)
         self.assertEqual(self.calls(), ["plan", "check", "plan", "check"])
 
+    def test_resume_by_the_name_of_the_log_folder(self):
+        failed_run_id = self.first_run(PLAN_THEN_CHECK)
+        self.fix()
+        folder_name = os.path.basename(runs.load(failed_run_id)["log"])
+        self.assertNotEqual(folder_name, failed_run_id)
+        exit_code, _ = self.execute("--resume", folder_name)
+        self.assertEqual(exit_code, 0, self.errors)
+        self.assertEqual(self.calls(), ["plan", "check", "check"])
+
+    def test_find_run_by_the_name_of_its_log_folder(self):
+        failed_run_id = self.first_run(PLAN_THEN_CHECK)
+        folder_name = os.path.basename(runs.load(failed_run_id)["log"])
+        # Among the registered runs, wherever its log folder is.
+        self.assertEqual(replay.find_run(folder_name)["id"], failed_run_id)
+        # In the log directory, even when the run is no longer registered.
+        runs.forget(failed_run_id)
+        with self.assertRaisesRegex(ValueError, "no run"):
+            replay.find_run(folder_name)
+        self.assertEqual(replay.find_run(folder_name, self.log_directory)["id"],
+                         failed_run_id)
+
+    def test_several_log_folders_of_the_same_name(self):
+        failed_run_id = self.first_run(PLAN_THEN_CHECK)
+        log_folder = runs.load(failed_run_id)["log"]
+        other_folder = os.path.join(self.folder, "elsewhere", os.path.basename(log_folder))
+        shutil.copytree(log_folder, other_folder)
+        other_run_id = failed_run_id + "-copy"
+        with open(os.path.join(other_folder, runs.RUN_FILE)) as run_file:
+            other_info = json.load(run_file)
+        other_info.update(id=other_run_id, log=other_folder)
+        with open(os.path.join(other_folder, runs.RUN_FILE), "w") as run_file:
+            json.dump(other_info, run_file)
+        with open(os.path.join(runs.registry(), other_run_id + ".json"), "w") as entry_file:
+            json.dump({"log": other_folder}, entry_file)
+        with self.assertRaisesRegex(ValueError, "several runs.*" + other_run_id):
+            replay.find_run(os.path.basename(log_folder))
+
     def test_a_resumed_run_can_be_resumed(self):
         failed_run_id = self.first_run(PLAN_THEN_CHECK)
         self.execute("--resume", failed_run_id)

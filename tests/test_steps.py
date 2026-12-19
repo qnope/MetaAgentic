@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from metaagentic.agent import Agent
-from metaagentic.clients import Client
+from metaagentic.clients import Client, ClientError
 from metaagentic.steps import (AgenticStep, FinalStep, InitialStep, ScriptStep, Step,
                                StepError, available_steps, create_step, register_step)
 from metaagentic.steps.script import CONTEXT_ENV
@@ -46,6 +46,14 @@ class StepsTest(unittest.TestCase):
         c.complete = lambda *a, **k: '```json\n{"score": 3}\n```'
         a = Agent("a", "sys", c, json_schema={"type": "object"})
         self.assertEqual(AgenticStep("s", a).run({}), {"score": 3})
+
+    def test_agentic_harness_failure_names_the_step(self):
+        def fail(*arguments, **options):
+            raise ClientError("echo: exit code 1: overloaded")
+        client = Echo()
+        client.complete = fail
+        with self.assertRaisesRegex(StepError, "agentic step 'review': echo: exit code 1"):
+            AgenticStep("review", Agent("a", "sys", client)).run({})
 
     def test_agentic_from_json(self):
         step = create_step({"kind": "agentic", "id": "s", "client": "claude",

@@ -4,6 +4,8 @@ answered in the run window (`ask_designer.py`)."""
 import base64
 import json
 import os
+import signal
+import sys
 import tempfile
 import threading
 import time
@@ -13,7 +15,7 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 
-from execute_workflow import main
+from execute_workflow import INTERRUPTED_TEXT, main
 from metaagentic import ask_designer, runs
 from metaagentic.ask_user import DESIGNER_MODE, Asker
 from metaagentic.ui.app import FileContent
@@ -264,6 +266,21 @@ class LaunchedRunTest(unittest.TestCase):
         self.assertEqual(status, 200)
         state = self.wait_until_ended(run_id)
         self.assertIn(state["run"]["status"], (runs.INTERRUPTED, runs.FAILED))
+
+    @unittest.skipIf(sys.platform == "win32", "Windows stops a run with taskkill")
+    def test_stop_interrupts_the_run_of_a_designer_ignoring_interrupts(self):
+        # A designer started in the background of a shell script ignores interrupts, and
+        # the processes it starts inherit that.
+        handler_before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGINT, handler_before)
+        self.save("import time\ntime.sleep(60)")
+        run_id = self.start()
+        self.app.handle("POST", f"/api/runs/{run_id}/stop", {})
+        run = self.wait_until_ended(run_id)["run"]
+        # The run wrote how it ended itself: it was not killed after the delay.
+        self.assertEqual(run["status"], runs.INTERRUPTED)
+        self.assertEqual(run.get("error"), INTERRUPTED_TEXT)
+        self.assertTrue(run.get("ended"))
 
     def test_resume_runs_again_with_the_same_settings(self):
         self.save("if not os.path.exists('fixed'): sys.exit('not fixed')\n"

@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 
 from ..agent import Agent
-from ..clients import create_client
+from ..clients import ClientError, create_client
 from ..schema import extract_json
 from .base import OUTPUT_KEY, Data, Step, StepError
 from .forced_client import with_forced_client
@@ -70,7 +70,10 @@ class AgenticStep(Step):
             input_as_json = json.dumps(input, indent=2, ensure_ascii=False)
             prompt = f"{prompt}\n\n{input_as_json}" if prompt else input_as_json
             files = template.attached_files(input)
-        answer = self.agent.run(prompt, files=files)
+        try:
+            answer = self.agent.run(prompt, files=files)
+        except ClientError as error:
+            raise StepError(f"agentic step {self.id!r}: {error}") from error
         json_object = self._json_object_of(answer)
         if json_object is not None:
             return json_object
