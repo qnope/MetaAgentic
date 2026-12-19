@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from typing import Callable, Sequence
 
+from ..working_directory import current_working_directory
 from .base import ClientError
 
 # A function running a command: (command, input=text for its stdin, timeout=seconds)
@@ -45,7 +46,11 @@ def run_command(command, input=None, timeout=None):
     process with what it printed.
 
     Harnesses speak UTF-8 on every system. Without an explicit encoding Python would use
-    the one of the system (cp1252 on Windows), which garbles accents."""
+    the one of the system (cp1252 on Windows), which garbles accents.
+
+    The harness starts in the working directory of the run (`working_directory.py`): the
+    worktree of its for-each element, if it has one."""
     return subprocess.run(
         resolve_command(command), input=input, capture_output=True, text=True,
-        encoding="utf-8", errors="replace", timeout=timeout)
+        encoding="utf-8", errors="replace", timeout=timeout,
+        cwd=current_working_directory())

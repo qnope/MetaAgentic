@@ -2,11 +2,15 @@
 
 python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]
                             [--log-dir DIR | --no-log] [--ask browser|terminal]
-                            [--client NAME] [--run-id ID]
+                            [--client NAME] [--run-id ID] [--worktree NAME]
 python execute_workflow.py --resume RUN [--from STEP] [workflow.json] [options]
 
 `--client` forces the client of every agentic step, sub-workflows included, whatever the
 workflow files say (`metaagentic/steps/forced_client.py`).
+
+`--worktree` runs the workflow in a git worktree of the repository of the directory
+(`metaagentic/worktrees.py`): an existing one (its path, folder name or branch), as it is,
+with what was already set up in it (builds...), else a new one on a new branch of that name.
 
 `--resume` runs again a run that failed (its id, its log folder or the name of that
 folder): the steps that gave an output in it give it back instead of running, so the run
@@ -34,7 +38,7 @@ import sys
 import threading
 import time
 
-from metaagentic import events, replay, runs
+from metaagentic import events, replay, runs, worktrees
 from metaagentic.clients import available_clients
 from metaagentic.clients.usage import Usage, metrics_text
 from metaagentic.ask_designer import QUESTIONS_ENV
@@ -210,6 +214,11 @@ def build_argument_parser() -> argparse.ArgumentParser:
                         help="directory the workflow runs in: agents and scripts use it as "
                              "their current directory (default: the current directory); "
                              "relative sub-workflow paths stay relative to the workflow file")
+    parser.add_argument("--worktree", metavar="NAME",
+                        help="run in a git worktree of the repository of the directory: an "
+                             "existing one, named by its path, folder name or branch, used "
+                             "as it is (builds already set up are kept); else a new one, on "
+                             "a new branch NAME, in <repository>.worktrees/NAME")
     parser.add_argument("--ask", choices=ASK_MODES,
                         help="where scripts ask the user (ask_user): in a browser page where "
                              "images can be pasted and files dropped, in the terminal "
@@ -263,6 +272,19 @@ def prepare_resume(arguments) -> tuple[replay.Recording | None, object]:
     return recording, resumed_run.get("input")
 
 
+def move_to_worktree(arguments) -> str | None:
+    """With `--worktree`: makes the run work in that worktree (found or created) instead
+    of its directory, at the same place in it (a subfolder of the repository stays that
+    subfolder), and returns the line telling it. Raises WorktreeError (a ValueError)."""
+    if arguments.worktree is None:
+        return None
+    directory = os.path.abspath(arguments.directory or ".")
+    worktree, created = worktrees.use_worktree(directory, arguments.worktree)
+    arguments.directory = worktrees.same_place_in(worktree, directory)
+    how = "created" if created else "existing"
+    return f"[worktree] {worktree.path} (branch {worktree.branch or 'detached'}, {how})"
+
+
 def run_workflow(arguments, reporter: RunReporter, recording: replay.Recording | None,
                  workflow_input):
     """Loads the workflow, starts its log files and runs it; returns its result. With a
@@ -270,6 +292,8 @@ def run_workflow(arguments, reporter: RunReporter, recording: replay.Recording |
     # The workflow file and the log folder are relative to the directory of the caller,
     # not to --directory: both are found before changing directory.
     workflow = Workflow.load(arguments.workflow)
+    # Before the log files, which tell the directory of the run: the worktree's.
+    worktree_line = move_to_worktree(arguments)
     if not arguments.no_log:
         log_directory = os.path.abspath(arguments.log_dir or DEFAULT_LOG_DIR)
         reporter.start_log_files(log_directory, arguments.workflow, workflow,
@@ -277,6 +301,8 @@ def run_workflow(arguments, reporter: RunReporter, recording: replay.Recording |
                                  arguments.client, arguments.resumed_run_id)
         # Questions asked in the designer window go through the log folder of the run.
         os.environ[QUESTIONS_ENV] = reporter.run_log.path
+    if worktree_line:
+        reporter.log(worktree_line)
     if arguments.directory is not None:
         os.chdir(arguments.directory)
     with replay.replaying(recording):
