@@ -154,8 +154,9 @@ class FakeLauncher:
     def __init__(self):
         self.started = []
 
-    def start(self, workflow_file, input_text, client, directory):
+    def start(self, workflow_file, input_text, client, directory, worktree=None):
         self.started.append((workflow_file, input_text, client, directory))
+        self.worktree = worktree
         return "run-1"
 
     def can_stop(self, run_id):
@@ -178,6 +179,11 @@ class LaunchApiTest(unittest.TestCase):
         ((workflow_file, input_text, client, directory),) = self.launcher.started
         self.assertEqual(Path(workflow_file).name, "demo.json")
         self.assertEqual((input_text, client, directory), ("hello", "cursor", "/work"))
+        self.assertIsNone(self.launcher.worktree)
+
+    def test_start_run_passes_the_worktree(self):
+        self.app.handle("POST", "/api/runs", {"workflow": "demo", "worktree": "feature"})
+        self.assertEqual(self.launcher.worktree, "feature")
 
     def test_start_run_of_an_unknown_workflow_fails(self):
         status, _ = self.app.handle("POST", "/api/runs", {"workflow": "missing"})

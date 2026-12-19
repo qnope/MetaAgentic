@@ -9,6 +9,7 @@ import tempfile
 from typing import Callable
 
 from ..ask_user import AskServer, Asker
+from ..working_directory import current_working_directory
 from .base import OUTPUT_KEY, Data, Step, StepError
 from .python_prelude import CONTEXT_ENV, PYTHON_PRELUDE
 from .registry import register_step
@@ -73,7 +74,8 @@ class ScriptStep(Step):
                 environment.update(ask_server.env)
                 process = self._run_command(
                     command, input=json.dumps(input), capture_output=True, text=True,
-                    timeout=self.timeout, env=environment)
+                    timeout=self.timeout, env=environment,
+                    cwd=current_working_directory())
         except FileNotFoundError as error:
             raise StepError(
                 f"script step {self.id!r}: interpreter not found: {command[0]}") from error

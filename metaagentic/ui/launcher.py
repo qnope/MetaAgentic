@@ -56,13 +56,15 @@ class RunLauncher:
         self._lock = threading.Lock()
 
     def start(self, workflow_file: str, input_text: str = "", client: str | None = None,
-              directory: str | None = None) -> str:
+              directory: str | None = None, worktree: str | None = None) -> str:
         """Starts a run of `workflow_file` and returns its id once it is registered (so
         that its window can follow it at once).
 
         `input_text`: the input, as on the command line (a JSON object, or text).
         `client`: forces the client of every agentic step. `directory`: the directory the
-        run works in (default: the directory of the designer)."""
+        run works in (default: the directory of the designer). `worktree`: a git worktree
+        of the repository of that directory to work in instead (`--worktree`: path, folder
+        name or branch of an existing one, else the branch of a new one)."""
         if directory:
             directory = os.path.abspath(os.path.expanduser(directory))
             if not os.path.isdir(directory):
@@ -73,6 +75,8 @@ class RunLauncher:
             arguments += ["--client", client]
         if directory:
             arguments += ["--directory", directory]
+        if worktree and worktree.strip():
+            arguments += ["--worktree", worktree.strip()]
         self._launch(run_id, arguments)
         return run_id
 

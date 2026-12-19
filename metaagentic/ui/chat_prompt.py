@@ -31,7 +31,12 @@ one of them or ask the user which workflow to run, never invent a file name). "b
 (a complete inline workflow object, with its own initial and final steps).
 "parallel_for_each": items (an expression like a condition giving a list, e.g. "plan.tasks"),
 the sub-workflow either inline (workflow, like a box; edit its steps with `path`: [step id])
-or as a file (path), optional max_parallel (runs at the same time, default 4); each run
+or as a file (path), optional max_parallel (runs at the same time, default 4), optional
+worktree (where the runs work: absent = all in the workflow's directory, so parallel agents
+editing files step on each other; "new" = each run in a new git worktree on its own branch,
+kept afterwards; a list of worktree folders or branches = a pool the user already set up,
+one run per worktree at a time, a missing one is created; the output then also has
+{{"worktrees": [{{"path", "branch"}} of each run]}}); each run
 gets one element of the list as input: a dict as is ({{{{input.title}}}}), another value as
 {{"output": element}} ({{{{input}}}} renders it); output {{"results": [output of
 each run, in list order]}}; the step fails if a run fails.
