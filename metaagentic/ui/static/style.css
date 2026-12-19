@@ -179,3 +179,26 @@ pre.json .j-key { color: #9cc0ff; } pre.json .j-str { color: #a8d8a0; } pre.json
 .jsondialog { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; width: min(1000px, 92vw); max-height: 88vh; display: flex; flex-direction: column; padding: 12px; gap: 8px; }
 .jsondialog .row0 { display: flex; align-items: center; gap: 6px; } .jsondialog h3 { margin: 0; word-break: break-all; }
 .jsondialog pre { flex: 1; min-height: 0; margin: 0; padding: 10px; overflow: auto; background: var(--bg); border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+/* Script editor: a transparent textarea over the highlighted code (react-simple-code-editor). */
+.code { max-height: 420px; overflow: auto; background: #23272f; border: 1px solid var(--line); border-radius: 6px; }
+.code:focus-within { border-color: var(--accent); }
+.code pre, .code .code-input { font: 12px/1.5 ui-monospace, monospace !important; }
+.code .code-input { outline: none; border: 0; background: transparent !important; border-radius: 0; color: var(--text); caret-color: var(--text); min-height: 90px; }
+.code pre.hljs { min-height: 90px; }
+/* Markdown preview of prompts. */
+.preview-toggle { float: right; display: inline-flex; }
+.preview-toggle button { padding: 0 6px; font-size: 11px; border-radius: 0; color: var(--dim); }
+.preview-toggle button:first-child { border-radius: 4px 0 0 4px; } .preview-toggle button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+.preview-toggle button.on { color: var(--text); background: #2a3550; border-color: var(--accent); }
+.preview { max-height: 420px; overflow: auto; padding: 6px 8px; background: #181b20; border: 1px solid var(--line); border-radius: 6px; cursor: text; }
+.preview .empty { color: var(--dim); font-style: italic; }
+/* Highlighted code (highlight.js classes), in the script editor and in Markdown code blocks. */
+.hljs-keyword, .hljs-built_in, .hljs-literal, .hljs-selector-tag { color: #c792ea; }
+.hljs-string, .hljs-regexp, .hljs-addition { color: #c3e88d; }
+.hljs-number, .hljs-symbol { color: #f78c6c; }
+.hljs-comment, .hljs-quote { color: #6b7385; font-style: italic; }
+.hljs-title, .hljs-title.function_, .hljs-section { color: #82aaff; }
+.hljs-title.class_, .hljs-type { color: #ffcb6b; }
+.hljs-variable, .hljs-template-variable, .hljs-params { color: #f07178; }
+.hljs-attr, .hljs-attribute, .hljs-property { color: #89ddff; }
+.hljs-meta, .hljs-subst { color: #89ddff; } .hljs-deletion { color: var(--err); }

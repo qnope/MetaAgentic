@@ -93,6 +93,10 @@ export const ENGLISH = {
   "Supprimer {name} ?": "Delete {name}?",
   "Choisis ou crée un workflow.": "Pick or create a workflow.",
   "Langue": "Language",
+  "Éditer": "Edit",
+  "Aperçu": "Preview",
+  "Double-clic pour éditer": "Double-click to edit",
+  "(vide)": "(empty)",
   // Chat
   "Modèle": "Model",
   "choisis d'abord un modèle": "pick a model first",
