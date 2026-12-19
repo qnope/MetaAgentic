@@ -8,6 +8,7 @@ import { arrangeAll, fillMissing, hasInner, stepSize, NODE_H, PAD, HEADER } from
 import { t, referenceInfo, language, LANGUAGES, setLanguage } from "./i18n.js";
 import { highlightCode, ScriptEditor } from "./code.js";
 import { api } from "./api.js";
+import { useSaveOnUnmount } from "./save_on_leave.js";
 import { LaunchDialog, QuestionPanel, openRunWindow, runWindowUrl } from "./launch.js";
 
 const html = htm.bind(React.createElement);
@@ -874,8 +875,11 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
   const caret = useRef(null);
   useEffect(() => setV(asText), [asText]);
   useEffect(() => { if (caret.current != null && el.current) { el.current.setSelectionRange(caret.current, caret.current); caret.current = null; } }, [v]);
+  const isEdited = useRef(false);  // typed in since the last save
+  const edit = (text) => { isEdited.current = true; setV(text); };
   const commit = () => {
     setMenu(null);
+    isEdited.current = false;
     if (v === asText) return;
     if (kind === "json") { try { onCommit(JSON.parse(v)); } catch { onCommit(undefined, t("JSON invalide")); } }
     else onCommit(v);
@@ -894,7 +898,7 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
     let ins = r.ref;
     if (refMode === "template" && !/^\s*\??\s*\}\}/.test(after)) ins += "}}";
     caret.current = menu.start + ins.length;
-    setV(v.slice(0, menu.start) + ins + after); setMenu(null);
+    edit(v.slice(0, menu.start) + ins + after); setMenu(null);
   };
   const onKey = (e) => {
     if (menu) {
@@ -905,9 +909,10 @@ function Field({ label, value, kind, onCommit, placeholder, refs, refMode = "tem
     }
     if (e.key === " " && e.ctrlKey && refs?.length) { e.preventDefault(); suggest(v, e.target.selectionStart, true); return; }
     if (kind) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); } }
-    else if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") setV(asText);
+    else if (e.key === "Enter") { e.preventDefault(); commit(); } else if (e.key === "Escape") { isEdited.current = false; setV(asText); }
   };
-  const onInput = (e) => { setV(e.target.value); suggest(e.target.value, e.target.selectionStart); };
+  const onInput = (e) => { edit(e.target.value); suggest(e.target.value, e.target.selectionStart); };
+  useSaveOnUnmount(() => { if (isEdited.current) commit(); });
   const common = { ref: el, value: v, onInput, onBlur: commit, onKeyDown: onKey,
     onClick: (e) => menu && suggest(v, e.target.selectionStart) };
   const mode = refs ? REF_MODES[refMode] : null;
@@ -1255,20 +1260,26 @@ function App() {
   const lvWf = wf && levelOf(wf, selLevel);
   useEffect(() => { if (wf && !lvWf) { setSelected(null); setEdgeSel(null); } }, [wf, lvWf]);
 
+  // The workflow shown. An answer about another one is dropped: an edit saved while switching
+  // workflows (the field lost the focus on that click) answers after the new workflow is shown.
+  const shownName = useRef(null);
   const apply = useCallback((s) => {
+    if (s.name !== shownName.current) return;
     setState(s);
     setPositions((old) => fillMissing(s.workflow, { ...s.positions, ...old }));
   }, []);
   const refresh = () => api("GET", "/workflows").then((r) => setNames(r.workflows));
   useEffect(() => { refresh(); api("GET", "/meta").then((m) => { setKinds(m.steps); setChatClients(m.chat_clients || []); setScriptLanguages(m.script_languages || []); setDefaultDirectory(m.directory || ""); }); }, []);
 
+  const show = (s) => { shownName.current = s.name; apply(s); };
   const select = async (n) => {
+    shownName.current = n;
     setError(""); setSelected(null); setEdgeSel(null); setPositions({});
     try { apply(await api("GET", workflowUrl(n))); } catch (e) { setError(e.message); }
   };
-  const create = async (name) => { try { setPositions({}); apply(await api("POST", "/workflows", { name })); refresh(); } catch (e) { setError(e.message); } };
+  const create = async (name) => { try { const s = await api("POST", "/workflows", { name }); setPositions({}); show(s); refresh(); } catch (e) { setError(e.message); } };
   const del = async (n) => { if (!confirm(t("Supprimer {name} ?", { name: n }))) return;
-    await api("DELETE", workflowUrl(n)); if (state?.name === n) setState(null); refresh(); };
+    await api("DELETE", workflowUrl(n)); if (state?.name === n) { shownName.current = null; setState(null); } refresh(); };
   const run = async (op, path = []) => { setError(""); try { const s = await api("POST", `${workflowUrl(state.name)}/ops`, { ...op, path }); apply(s); refresh(); }
     catch (e) { setError(e.message); throw e; } };
   const onChat = (s, edited) => { apply(s); refresh(); if (edited) setArrangeKey((k) => k + 1); };
@@ -1286,7 +1297,7 @@ function App() {
         <${Graph} state=${state} positions=${positions} setPositions=${setPositions} savePositions=${savePositions} selected=${selected}
           setSelected=${setSelected} edgeSel=${edgeSel} setEdgeSel=${setEdgeSel} run=${quiet} kinds=${kinds} arrangeKey=${arrangeKey}
           actions=${html`<button class="primary" onClick=${() => setIsLaunching(true)} title=${t("Lancer ce workflow et suivre son exécution")}>${t("▶ Exécuter")}</button>`} />
-        ${lvWf && html`<${Settings} state=${{ ...state, workflow: lvWf }} selected=${selId}
+        ${lvWf && html`<${Settings} key=${state.name} state=${{ ...state, workflow: lvWf }} selected=${selId}
           setSelected=${(id) => setSelected(id == null ? null : selLevel + id)}
           run=${(op) => quiet(op, pathOf(selLevel))} setError=${setError} kinds=${kinds}
           edgeSel=${edgeSel} setEdgeSel=${(e) => setEdgeSel(e && { ...e, prefix: selLevel })} refKey=${selId && selLevel + selId} clients=${chatClients} scriptLanguages=${scriptLanguages} />`}`
