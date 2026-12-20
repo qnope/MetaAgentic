@@ -220,8 +220,15 @@ pre.json .j-key { color: #9cc0ff; } pre.json .j-str { color: #a8d8a0; } pre.json
 /* Question of a script, answered in the run window (launch.js). */
 .question { flex: none; max-height: 60%; overflow: auto; margin: 8px; padding: 10px; border: 2px solid #e0a050; border-radius: 8px; background: #2a2418; display: flex; flex-direction: column; gap: 8px; }
 .question.dragging { border-style: dashed; border-color: var(--accent); }
-.question .qhead { font-weight: 600; color: #e0a050; }
-.question .qtext { white-space: pre-wrap; word-break: break-word; }
+.question .qhead { font-weight: 600; color: #e0a050; display: flex; align-items: center; gap: 6px; }
+.question .qhead .grow { overflow: visible; }
+/* A long question scrolls on its own, so the answer field stays in view; "agrandir" shows it whole. */
+.question .qtext { word-break: break-word; max-height: 40vh; overflow: auto; flex: none; }
+.question .md pre, .question .md code { background: #1c1812; }
+.qexpanded { width: min(1100px, 94vw); height: 92vh; display: flex; }
+.question.expanded { flex: 1; max-height: none; margin: 0; }
+.question.expanded .qtext { max-height: none; flex: none; }
+.question > textarea { flex: none; }
 .question .qfiles, .question .attached { display: flex; flex-wrap: wrap; gap: 6px; }
 .question .qfiles a { color: var(--accent); font-size: 12px; } .question .qfiles img { max-width: 220px; max-height: 160px; border-radius: 4px; border: 1px solid var(--line); }
 .question .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; background: #23272f; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; max-width: 220px; overflow: hidden; white-space: nowrap; }
@@ -232,7 +239,8 @@ pre.json .j-key { color: #9cc0ff; } pre.json .j-str { color: #a8d8a0; } pre.json
 .question.form { max-height: 80%; }
 .question .qform { display: flex; flex-direction: column; gap: 8px; }
 .question .qask { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #23272f; }
-.question .qasktext { font-weight: 600; white-space: pre-wrap; word-break: break-word; }
+.question .qasktext { font-weight: 600; word-break: break-word; display: flex; gap: 4px; }
+.question .qasktext .md { flex: 1; min-width: 0; }
 .question .qchoices { display: flex; flex-wrap: wrap; gap: 6px; }
 .question .qchoices button { border-radius: 14px; padding: 3px 12px; text-align: left; }
 .question .qchoices button.picked { border-color: var(--accent); background: #24406f; color: #fff; }
