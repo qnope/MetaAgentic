@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from metaagentic.agent import Agent
+from metaagentic.ai_tools.tools import WorkflowTools
 from metaagentic.clients import Client, ToolCall, create_client
 from metaagentic.ui.chat import chat, chat_agent
 from metaagentic.ui.scxml import to_scxml
@@ -37,7 +38,7 @@ class UiTest(unittest.TestCase):
         status, state = self.call("POST", "/api/workflows", {"name": "demo"})
         self.assertEqual(status, 200)
         self.assertIn('<transition event="next" target="end"', state["scxml"].replace("ns0:", ""))
-        self.assertEqual(self.call("GET", "/api/workflows")[1], {"workflows": ["demo"]})
+        self.assertEqual(self.call("GET", "/api/workflows")[1]["workflows"], ["demo"])
         self.assertEqual([e["ref"] for e in state["references"]["end"]["prompt"]], ["previous", "input"])
 
     def test_workflows_of_folders_are_listed_after_the_directory_ones(self):
@@ -53,8 +54,39 @@ class UiTest(unittest.TestCase):
         (root / ".hidden" / "w.json").write_text('{"steps": []}', encoding="utf-8")
         (root / "examples" / "deeper").mkdir()
         (root / "examples" / "deeper" / "w.json").write_text('{"steps": []}', encoding="utf-8")
-        self.assertEqual(self.call("GET", "/api/workflows")[1],
-                         {"workflows": ["top", "examples/demo"]})
+        self.assertEqual(self.call("GET", "/api/workflows")[1]["workflows"],
+                         ["top", "examples/demo"])
+
+    def test_another_folder_of_workflows_is_opened(self):
+        root = Path(self.tmp.name)
+        self.call("POST", "/api/workflows", {"name": "here"})
+        other = root / "other"
+        other.mkdir()
+        (other / "elsewhere.json").write_text(json.dumps(Workflow.from_dict({
+            "name": "elsewhere",
+            "steps": [{"kind": "initial", "id": "start", "transitions": ["next"]},
+                      {"kind": "final", "id": "end"}],
+            "transitions": {"start": {"next": "end"}}}).to_dict()), encoding="utf-8")
+        tools = WorkflowTools(directory=root)
+        self.app.mcp_tools = tools
+        status, answer = self.call("POST", "/api/folder", {"path": str(other)})
+        self.assertEqual(status, 200)
+        self.assertEqual(answer, {"workflows": ["elsewhere"], "folder": str(other.resolve())})
+        self.assertEqual(self.call("GET", "/api/workflows")[1], answer)
+        self.assertEqual(self.call("GET", "/api/meta")[1]["workflows_folder"], str(other.resolve()))
+        self.assertEqual(self.call("GET", "/api/workflows/elsewhere")[0], 200)
+        # The chat's MCP server now edits the workflows of that folder.
+        self.assertEqual(tools.directory, other.resolve())
+        # Opening a folder writes nothing in it.
+        self.assertEqual(sorted(path.name for path in other.iterdir()), ["elsewhere.json"])
+
+    def test_a_missing_folder_is_not_opened(self):
+        status, answer = self.call("POST", "/api/folder", {"path": str(Path(self.tmp.name) / "nope")})
+        self.assertEqual(status, 404)
+        self.assertIn("no folder", answer["error"])
+        self.assertEqual(self.call("POST", "/api/folder", {"path": " "})[0], 400)
+        self.assertEqual(self.call("GET", "/api/workflows")[1]["folder"],
+                         str(Path(self.tmp.name).resolve()))
 
     def test_workflow_of_a_folder_is_edited_through_its_encoded_name(self):
         root = Path(self.tmp.name)

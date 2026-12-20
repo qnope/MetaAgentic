@@ -10,6 +10,7 @@ import { highlightCode, ScriptEditor } from "./code.js";
 import { api } from "./api.js";
 import { useSaveOnUnmount } from "./save_on_leave.js";
 import { LaunchDialog, QuestionPanel, openRunWindow, runWindowUrl } from "./launch.js";
+import { FolderBar, OpenFolderDialog, rememberFolder } from "./folders.js";
 
 const html = htm.bind(React.createElement);
 
@@ -129,7 +130,7 @@ function WorkflowItem({ name, current, onSelect, onDelete, inFolder }) {
   </div>`;
 }
 
-function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
+function WorkflowList({ names, current, onSelect, onCreate, onDelete, folder, onOpenFolder }) {
   const [name, setName] = useState("");
   const [closed, toggleFolder] = useClosedFolders();
   const input = useRef(null);
@@ -138,6 +139,7 @@ function WorkflowList({ names, current, onSelect, onCreate, onDelete }) {
   const item = (n, inFolder) => html`<${WorkflowItem} key=${n} name=${n} current=${current} onSelect=${onSelect} onDelete=${onDelete} inFolder=${inFolder} />`;
   return html`<div class="pane">
     <h2 class="listhead">Workflows <${LanguageSelect} /></h2>
+    <${FolderBar} folder=${folder} onOpen=${onOpenFolder} />
     <form class="row" onSubmit=${(e) => { e.preventDefault(); if (name.trim()) { onCreate(name.trim()); setName(""); } }}>
       <input ref=${input} placeholder=${t("nouveau workflow")} title=${t("nom, ou dossier/nom pour le créer dans un dossier")} value=${name} onInput=${(e) => setName(e.target.value)} />
       <button>+</button>
@@ -1251,6 +1253,9 @@ function App() {
   const [arrangeKey, setArrangeKey] = useState(0);
   const [isLaunching, setIsLaunching] = useState(false);
   const [defaultDirectory, setDefaultDirectory] = useState("");
+  const [folder, setFolder] = useState("");
+  const [isOpeningFolder, setIsOpeningFolder] = useState(false);
+  const closeOpenFolder = useCallback(() => setIsOpeningFolder(false), []);
   const closeLaunch = useCallback(() => setIsLaunching(false), []);
   const savePositions = (p) => api("PUT", `${workflowUrl(state.name)}/positions`, { positions: p }).catch(() => {});
 
@@ -1268,7 +1273,15 @@ function App() {
     setState(s);
     setPositions((old) => fillMissing(s.workflow, { ...s.positions, ...old }));
   }, []);
-  const refresh = () => api("GET", "/workflows").then((r) => setNames(r.workflows));
+  const showList = (r) => { setNames(r.workflows); setFolder(r.folder); rememberFolder(r.folder); };
+  const refresh = () => api("GET", "/workflows").then(showList);
+  // Another folder of workflows: the workflow shown belonged to the previous one.
+  const openFolder = async (path) => {
+    const r = await api("POST", "/folder", { path });
+    shownName.current = null;
+    setState(null); setSelected(null); setEdgeSel(null); setPositions({}); setError("");
+    showList(r);
+  };
   useEffect(() => { refresh(); api("GET", "/meta").then((m) => { setKinds(m.steps); setChatClients(m.chat_clients || []); setScriptLanguages(m.script_languages || []); setDefaultDirectory(m.directory || ""); }); }, []);
 
   const show = (s) => { shownName.current = s.name; apply(s); };
@@ -1287,7 +1300,8 @@ function App() {
 
   const selId = selected && !edgeSel ? splitKey(selected).id : null;
   return html`<div class="app">
-    <${WorkflowList} names=${names} current=${state?.name} onSelect=${select} onCreate=${create} onDelete=${del} />
+    <${WorkflowList} names=${names} current=${state?.name} onSelect=${select} onCreate=${create} onDelete=${del}
+      folder=${folder} onOpenFolder=${() => setIsOpeningFolder(true)} />
     <div class="pane" style=${{ minHeight: 0 }}>
       <${Chat} state=${state} onUpdate=${onChat} setError=${setError} clients=${chatClients} />
       ${error && html`<div class="err">${error}</div>`}
@@ -1305,6 +1319,7 @@ function App() {
     </div>
     ${isLaunching && html`<${LaunchDialog} names=${names} current=${state?.name} clients=${chatClients}
       defaultDirectory=${defaultDirectory} onClose=${closeLaunch} />`}
+    ${isOpeningFolder && html`<${OpenFolderDialog} folder=${folder} onOpen=${openFolder} onClose=${closeOpenFolder} />`}
   </div>`;
 }
 

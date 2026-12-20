@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ..ai_tools.mcp_server import start_http
+from ..ai_tools.tools import WorkflowTools
 from .app import App, FileContent
 from .operations import apply_op
 from .store import ApiError, Store
@@ -98,11 +99,13 @@ def main(argv=None) -> int:
     mcp_port = arguments.port + 1 if arguments.mcp_port is None else arguments.mcp_port
     mcp_url = None
     stop_mcp_server = _do_nothing
+    # Kept by the app, which moves them to the folder of workflows the designer opens.
+    mcp_tools = WorkflowTools(directory=store.root)
     if mcp_port:
-        mcp_url, stop_mcp_server = start_http(store.root, mcp_port)
+        mcp_url, stop_mcp_server = start_http(store.root, mcp_port, workflow_tools=mcp_tools)
         print(f"ai_tools MCP server on {mcp_url}")
 
-    app = App(store, mcp_url=mcp_url)
+    app = App(store, mcp_url=mcp_url, mcp_tools=mcp_tools)
     web_server = ThreadingHTTPServer(("127.0.0.1", arguments.port), make_handler(app))
     url = f"http://127.0.0.1:{arguments.port}"
     print(f"MetaAgentic UI on {url} (workflows: {arguments.directory})")

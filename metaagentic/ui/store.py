@@ -29,7 +29,6 @@ class Store:
     def __init__(self, root: Path):
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
-        (self.root / SIDECAR_FOLDER_NAME).mkdir(exist_ok=True)
 
     def workflow_file(self, name: str) -> Path:
         if not is_valid_workflow_name(name):

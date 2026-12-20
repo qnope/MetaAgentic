@@ -55,9 +55,11 @@ def summarize_arguments(arguments: dict, longest: int = LONGEST_ARGUMENTS_SUMMAR
 
 
 def build_server(workflow: str | Path | None = None, directory: str | Path | None = None,
-                 log: Callable[[str], None] | None = None):
-    """Builds the MCP server exposing the tools of `WorkflowTools(workflow, directory)`.
-    `log`, if given, receives one line per tool call (name, arguments, outcome)."""
+                 log: Callable[[str], None] | None = None,
+                 workflow_tools: WorkflowTools | None = None):
+    """Builds the MCP server exposing the tools of `WorkflowTools(workflow, directory)`, or
+    of `workflow_tools` when given (the designer keeps them to move them to the folder it
+    opens). `log`, if given, receives one line per tool call (name, arguments, outcome)."""
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError
 
@@ -82,7 +84,7 @@ def build_server(workflow: str | Path | None = None, directory: str | Path | Non
                         f"({arguments_summary}) -> {outcome}")
         return call_tool
 
-    workflow_tools = WorkflowTools(workflow, directory)
+    workflow_tools = workflow_tools or WorkflowTools(workflow, directory)
     server = MCPServer(SERVER_NAME, instructions=INSTRUCTIONS)
     for tool_name in WorkflowTools.TOOLS:
         tool_function = getattr(workflow_tools, tool_name)
@@ -102,10 +104,12 @@ def command(workflow: str | Path | None = None) -> dict:
 
 
 def http_app(directory: str | Path, host: str = "127.0.0.1",
-             log: Callable[[str], None] | None = None):
+             log: Callable[[str], None] | None = None,
+             workflow_tools: WorkflowTools | None = None):
     """The web application (ASGI) serving the tools over streamable HTTP at `/mcp`, for
-    the workflows of `directory`."""
-    return build_server(directory=directory, log=log).streamable_http_app(host=host)
+    the workflows of `directory` (or those `workflow_tools` edit)."""
+    server = build_server(directory=directory, log=log, workflow_tools=workflow_tools)
+    return server.streamable_http_app(host=host)
 
 
 def _print_line(line: str) -> None:
@@ -117,7 +121,8 @@ def _do_nothing() -> None:
 
 
 def start_http(directory: str | Path, port: int, host: str = "127.0.0.1",
-               log: Callable[[str], None] | None = _print_line):
+               log: Callable[[str], None] | None = _print_line,
+               workflow_tools: WorkflowTools | None = None):
     """Serves the tools over HTTP in a background thread (used by the designer UI), giving
     each tool call to `log`. Returns `(url, stop)`: calling `stop()` shuts the server
     down."""
@@ -126,7 +131,7 @@ def start_http(directory: str | Path, port: int, host: str = "127.0.0.1",
     import uvicorn
 
     web_server = uvicorn.Server(uvicorn.Config(
-        http_app(directory, host, log), host=host, port=port, log_level="warning"))
+        http_app(directory, host, log, workflow_tools), host=host, port=port, log_level="warning"))
     # Signal handlers can only be installed from the main thread.
     web_server.install_signal_handlers = _do_nothing
     server_thread = threading.Thread(target=web_server.run, name="mcp-http", daemon=True)

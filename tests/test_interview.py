@@ -10,6 +10,8 @@ from metaagentic.steps import condition
 from metaagentic.workflow import Workflow
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "interview.json"
+REQUEST = "A todo app"
+ANSWER_LIMIT = 50
 DOCUMENT = "# Todo app\n\nThe document."
 DATABASE_QUESTION = {"question": "Which database?", "choices": ["SQLite", "PostgreSQL"]}
 USERS_QUESTION = {"question": "Who uses it?"}
@@ -48,15 +50,18 @@ def fake_user(typed_lines: list[str]):
 
 
 def interview(rounds: list[dict], typed_lines: list[str]):
-    """Runs the example with a fake agent giving `rounds` and a user typing `typed_lines`.
-    Returns (the result of the workflow, the fake agent, the prompts shown to the user)."""
+    """Runs the example with a fake agent giving `rounds` and a user typing `REQUEST` when
+    asked for the request (step `prompt`), then `typed_lines` to the questions. Returns (the
+    result of the workflow, the fake agent, the prompts of the questions shown to the
+    user)."""
     workflow = Workflow.load(str(EXAMPLE))
     agent = FakeAgent(rounds)
     for step_id in ("ask", "compile"):
         step = workflow.steps[step_id]
         step.agent = dataclasses.replace(step.agent, client=agent)
+    workflow.steps["prompt"].asker, _ = fake_user([REQUEST])
     workflow.steps["answer"].asker, shown_prompts = fake_user(typed_lines)
-    result = workflow.run({"output": "A todo app"})
+    result = workflow.run({})
     return result, agent, shown_prompts
 
 
@@ -72,7 +77,7 @@ class InterviewExampleTest(unittest.TestCase):
         self.assertEqual(len(shown_prompts), 3)
 
         first_prompt, second_prompt, third_prompt = agent.ask_prompts
-        self.assertIn("Request:\nA todo app", first_prompt)
+        self.assertIn(f"Request:\n{REQUEST}", first_prompt)
         self.assertNotIn("SQLite", first_prompt)
         # Each round gets the notes of the round before and the answers just given.
         self.assertIn("- a todo app", second_prompt)
@@ -84,6 +89,7 @@ class InterviewExampleTest(unittest.TestCase):
         (compile_prompt,) = agent.compile_prompts
         self.assertIn("- a todo app\n- SQLite, for me\n- offline", compile_prompt)
         self.assertIn("Only me", compile_prompt)
+        self.assertIn(f"Request:\n{REQUEST}", compile_prompt)
 
     def test_the_user_can_stop_the_questions(self):
         rounds = [{"known": "- a todo app", "questions": [DATABASE_QUESTION, USERS_QUESTION]}]
@@ -103,17 +109,15 @@ class InterviewExampleTest(unittest.TestCase):
         self.assertEqual(result, {"output": DOCUMENT})
         self.assertEqual(len(shown_prompts), 100)
 
-    def test_it_stops_after_thirty_rounds(self):
+    def test_it_stops_after_fifty_answers(self):
         is_done = Workflow.load(str(EXAMPLE)).steps["ask"].conditions["done"]
         still_asking = {"questions": [USERS_QUESTION]}
 
         def context_after(rounds_answered: int) -> dict:
             return {"ask": still_asking, "history": {"answer": [{}] * rounds_answered}}
 
-        self.assertFalse(condition.evaluate(is_done, context_after(29)))
-        self.assertTrue(condition.evaluate(is_done, context_after(30)))
-        # A round of questions is two steps (ask, answer): the limit of steps leaves room.
-        self.assertGreater(Workflow.load(str(EXAMPLE)).max_steps, 2 * 30 + 3)
+        self.assertFalse(condition.evaluate(is_done, context_after(ANSWER_LIMIT - 1)))
+        self.assertTrue(condition.evaluate(is_done, context_after(ANSWER_LIMIT)))
 
 
 if __name__ == "__main__":
