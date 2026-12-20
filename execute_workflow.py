@@ -1,6 +1,6 @@
 """Runs a workflow JSON file:
 
-python execute_workflow.py workflow.json [--input JSON|TEXT] [--directory DIR]
+python execute_workflow.py workflow.json [--directory DIR]
                             [--log-dir DIR | --no-log] [--ask browser|terminal]
                             [--client NAME] [--run-id ID] [--worktree NAME]
 python execute_workflow.py --resume RUN [--from STEP] [workflow.json] [options]
@@ -12,13 +12,15 @@ workflow files say (`metaagentic/steps/forced_client.py`).
 (`metaagentic/worktrees.py`): an existing one (its path, folder name or branch), as it is,
 with what was already set up in it (builds...), else a new one on a new branch of that name.
 
+The workflow starts with an empty input (`{}`): a workflow that needs something from the
+user asks it in a script step (`ask_user`).
+
 `--resume` runs again a run that failed (its id, its log folder or the name of that
 folder): the steps that gave an output in it give it back instead of running, so the run
 goes on from the step that failed without calling the agents before it again
-(`metaagentic/replay.py`). It takes the
-workflow file, the input, the directory and the forced client of that run, unless they are
-given (the input cannot be: the recorded outputs depend on it). `--from STEP` runs again
-that step and every step after it.
+(`metaagentic/replay.py`). It takes the workflow file, the directory and the forced client
+of that run, unless they are given, and its input. `--from STEP` runs again that step and
+every step after it.
 
 What happens is printed on the error output and, unless `--no-log` is given, written to
 files (`metaagentic/run_log.py`): one folder per run, in `.metaagentic/logs` of the
@@ -180,33 +182,17 @@ class RunReporter:
         self.live_run = None
 
 
-def parse_input(text: str) -> dict | str:
-    """The workflow input written on the command line: a JSON object gives that object, a
-    JSON string gives its text, anything else is taken as plain text."""
-    try:
-        json_value = json.loads(text)
-    except ValueError:
-        return text
-    if isinstance(json_value, (dict, str)):
-        return json_value
-    return text
-
-
 def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Execute a MetaAgentic workflow.")
     parser.add_argument("workflow", nargs="?",
                         help="path to the workflow JSON file (with --resume: default the "
                              "file of the resumed run)")
-    parser.add_argument("--input",
-                        help="initial input: a JSON object, or any other text, passed as a "
-                             "string ({{input}} renders it) (default: {}; with --resume: "
-                             "the input of the resumed run)")
     parser.add_argument("--resume", metavar="RUN",
                         help="run again a run that failed (its id, its log folder or the "
                              "name of that folder): the steps that gave an output in it "
                              "give it back instead of "
-                             "running; its workflow file, input, directory and client are "
-                             "taken unless given")
+                             "running; its workflow file, directory and client are taken "
+                             "unless given")
     parser.add_argument("--from", dest="from_step", metavar="STEP",
                         help="with --resume: run again this step (id as in the log, e.g. "
                              "box/step) and every step after it")
@@ -249,16 +235,13 @@ def build_argument_parser() -> argparse.ArgumentParser:
 def prepare_resume(arguments) -> tuple[replay.Recording | None, object]:
     """With `--resume`: fills in what the command line leaves out (workflow file,
     directory, client) from the resumed run, and returns (the recording of that run, its
-    input). Without: (None, the input of the command line). Raises ValueError."""
+    input). Without: (None, an empty input). Raises ValueError."""
     if arguments.resume is None:
         if arguments.workflow is None:
             raise ValueError("give the workflow file (or --resume RUN)")
         if arguments.from_step is not None:
             raise ValueError("--from needs --resume")
-        return None, parse_input(arguments.input if arguments.input is not None else "{}")
-    if arguments.input is not None:
-        raise ValueError("--input cannot be given with --resume: the run goes on with "
-                         "the input of the resumed run")
+        return None, {}
     log_directory = os.path.abspath(arguments.log_dir or DEFAULT_LOG_DIR)
     resumed_run = replay.find_run(arguments.resume, log_directory)
     recording = replay.recording_of(resumed_run, arguments.from_step)

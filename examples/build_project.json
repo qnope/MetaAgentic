@@ -11,12 +11,28 @@
     },
     {
       "kind": "script",
+      "id": "project",
+      "transitions": [
+        "next"
+      ],
+      "script": "print(ask_user(\"Name of the project:\").text.strip())"
+    },
+    {
+      "kind": "script",
       "id": "state",
       "transitions": [
         "resume",
         "new"
       ],
-      "script": "p = create_or_get_project(context['input']['project'])\nprint(json.dumps({'transition': 'resume' if p.spec_state == 'Approved' else 'new',\n                  'spec_state': p.spec_state, 'specification': p.specification or ''}))"
+      "script": "p = create_or_get_project(context['project']['output'])\nprint(json.dumps({'transition': 'resume' if p.spec_state == 'Approved' else 'new',\n                  'spec_state': p.spec_state, 'specification': p.specification or ''}))"
+    },
+    {
+      "kind": "script",
+      "id": "request",
+      "transitions": [
+        "next"
+      ],
+      "script": "a = ask_user(\"What should the project do?\")\nprint(json.dumps(a.to_dict()))"
     },
     {
       "kind": "agentic",
@@ -26,7 +42,7 @@
         "next"
       ],
       "system_prompt": "You write concise, precise software specifications in Markdown.",
-      "prompt": "Write the specification of this project: {{input.request}}\n\nPrevious drafts and the user's remarks on them, if any:\n{{history.review}}\n\nAnswer with the specification only."
+      "prompt": "Write the specification of this project: {{request}}\n\nPrevious drafts and the user's remarks on them, if any:\n{{history.review}}\n\nAnswer with the specification only."
     },
     {
       "kind": "script",
@@ -46,7 +62,7 @@
       "transitions": [
         "next"
       ],
-      "script": "p = create_or_get_project(context['input']['project'])\np.create_specification(context['write_spec']['output'])\np.approve_specification()\nprint(p.specification)"
+      "script": "p = create_or_get_project(context['project']['output'])\np.create_specification(context['write_spec']['output'])\np.approve_specification()\nprint(p.specification)"
     },
     {
       "kind": "agentic",
@@ -97,7 +113,7 @@
       "transitions": [
         "next"
       ],
-      "script": "p = create_or_get_project(context['input']['project'])\nfor t in context['plan']['tasks']:\n    p.create_task(t['content'], t['depends_on'], name=t['name'])\nprint('\\n'.join(f'{t.index}. {t.name}' for t in p.tasks))"
+      "script": "p = create_or_get_project(context['project']['output'])\nfor t in context['plan']['tasks']:\n    p.create_task(t['content'], t['depends_on'], name=t['name'])\nprint('\\n'.join(f'{t.index}. {t.name}' for t in p.tasks))"
     },
     {
       "kind": "script",
@@ -106,7 +122,7 @@
         "task",
         "done"
       ],
-      "script": "p = create_or_get_project(context['input']['project'])\navailable = p.available_tasks\nif not available:\n    print(json.dumps({'transition': 'done', 'output': 'all tasks are done'}))\nelse:\n    t = available[0]\n    print(json.dumps({'transition': 'task', 'index': t.index, 'name': t.name,\n                      'content': t.content}))"
+      "script": "p = create_or_get_project(context['project']['output'])\navailable = p.available_tasks\nif not available:\n    print(json.dumps({'transition': 'done', 'output': 'all tasks are done'}))\nelse:\n    t = available[0]\n    print(json.dumps({'transition': 'task', 'index': t.index, 'name': t.name,\n                      'content': t.content}))"
     },
     {
       "kind": "agentic",
@@ -129,7 +145,7 @@
       "transitions": [
         "next"
       ],
-      "script": "p = create_or_get_project(context['input']['project'])\ntask = p.tasks[context['pick']['index']]\ntask.mark_as_done()\nprint(f'{task.index}. {task.name}: Done')"
+      "script": "p = create_or_get_project(context['project']['output'])\ntask = p.tasks[context['pick']['index']]\ntask.mark_as_done()\nprint(f'{task.index}. {task.name}: Done')"
     },
     {
       "kind": "final",
@@ -138,11 +154,17 @@
   ],
   "transitions": {
     "start": {
+      "next": "project"
+    },
+    "project": {
       "next": "state"
     },
     "state": {
       "resume": "pick",
-      "new": "write_spec"
+      "new": "request"
+    },
+    "request": {
+      "next": "write_spec"
     },
     "write_spec": {
       "next": "review"

@@ -484,7 +484,7 @@ function RunView({ id }) {
         if (stop) return;
         // Always arranged, so the run is readable whatever the designer's own layout.
         if (r.workflow) setPositions(arrangeAll(r.workflow));
-        setData((d) => ({ ...d, ...(r.workflow ? { workflow: r.workflow, input: r.input } : {}), run: r.run }));
+        setData((d) => ({ ...d, ...(r.workflow ? { workflow: r.workflow } : {}), run: r.run }));
         offset.current = r.next;
         if (r.events.length) setEvents((es) => [...es, ...r.events]);
         setQuestions(r.questions || []);
@@ -559,7 +559,6 @@ function RunView({ id }) {
           : html`<div class="dim">${t("Pas encore de sortie.")}</div>`}
         </div>` : html`<div class="settings stepinfo">
           <div class="dim">${t("Clique sur une étape pour voir ses sorties.")}</div>
-          <details><summary>${t("Entrée")}</summary><${DataView} value=${data.input} title=${t("Entrée")} onOpen=${setOpened} /></details>
           ${run.status === "done" && html`<details open><summary>${t("Résultat")}</summary><${DataView} value=${run.result} title=${t("Résultat")} onOpen=${setOpened} /></details>`}
           ${run.error && html`<div class="err">${run.error}</div>`}
         </div>`}

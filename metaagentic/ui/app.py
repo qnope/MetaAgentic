@@ -133,7 +133,7 @@ class App:
         whether this designer can stop it (`can_stop`: it launched it).
 
         The first time (`since` is 0), the answer also holds the `workflow` as it was when
-        the run started and its `input`."""
+        the run started."""
         info = self._load_run(run_id)
         events, next_position = runs.read_events(info, since)
         is_running = info["status"] == runs.RUNNING
@@ -144,7 +144,6 @@ class App:
             state["run"]["result"] = info.get("result")
         if not since:
             state["workflow"] = info.get("definition") or EMPTY_DEFINITION
-            state["input"] = info.get("input")
         return state
 
     # ---- Requests
@@ -220,14 +219,12 @@ class App:
         return info
 
     def _start_run(self, body: dict) -> dict:
-        """Runs the workflow `body["workflow"]` (a name of the store) with the `input`
-        (text: a JSON object, or plain text), `client` (forced), `directory` and
-        `worktree` of `body`; returns the id of the run."""
+        """Runs the workflow `body["workflow"]` (a name of the store) with the `client`
+        (forced), `directory` and `worktree` of `body`; returns the id of the run."""
         workflow_file = self.store.workflow_file(body["workflow"])
         # Called for its check: an invalid workflow is refused before starting a process.
         self.store.load(body["workflow"])
-        run_id = self.launcher.start(workflow_file, str(body.get("input") or ""),
-                                     body.get("client") or None,
+        run_id = self.launcher.start(workflow_file, body.get("client") or None,
                                      body.get("directory") or None,
                                      body.get("worktree") or None)
         return {"id": run_id}

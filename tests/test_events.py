@@ -91,7 +91,7 @@ class SubWorkflowEventsTest(unittest.TestCase):
         self.assertEqual(seen[0], ("enter", "a", None, None))
 
     def test_execute_workflow_logs_sub_workflows(self):
-        doc = wrap({"kind": "parallel_for_each", "id": "each", "items": "input.list",
+        doc = wrap({"kind": "parallel_for_each", "id": "each", "items": "['x', 'y']",
                     "workflow": INNER})
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "w.json")
@@ -99,7 +99,7 @@ class SubWorkflowEventsTest(unittest.TestCase):
                 json.dump(doc, f)
             err = StringIO()
             with redirect_stdout(StringIO()), redirect_stderr(err):
-                self.assertEqual(main([path, "--input", '{"list": ["x", "y"]}', "--no-log"]), 0)
+                self.assertEqual(main([path, "--no-log"]), 0)
         lines = err.getvalue().splitlines()
         for i in range(2):
             self.assertIn(f"[step] each[{i}]/a", lines)
@@ -133,11 +133,11 @@ class RunLogFilesTest(unittest.TestCase):
             return [line.split(" ", 1)[1] for line in f.read().splitlines()]
 
     def test_one_folder_per_run_with_a_file_per_element(self):
-        middle = wrap({"kind": "parallel_for_each", "id": "inner", "items": "input.sub",
+        middle = wrap({"kind": "parallel_for_each", "id": "inner", "items": "[1, 2]",
                        "workflow": INNER})
-        doc = wrap({"kind": "parallel_for_each", "id": "each", "items": "input.list",
+        doc = wrap({"kind": "parallel_for_each", "id": "each", "items": "[1, 2]",
                     "workflow": middle})
-        code, d, err = self.run_cli(doc, "--input", '{"list": [{"sub": [1, 2]}, {"sub": [3]}]}')
+        code, d, err = self.run_cli(doc)
         self.assertEqual(code, 0)
         root = os.path.join(d, ".metaagentic", "logs")
         (run,) = os.listdir(root)
@@ -164,7 +164,7 @@ class RunLogFilesTest(unittest.TestCase):
                                   "[step] each[0]/inner[1]/z"])
         self.assertTrue(os.path.exists(os.path.join(run, "each[1]", "inner[0].log")))
         # A second run gets its own folder.
-        self.run_cli(doc, "--log-dir", root, "--input", '{"list": []}')
+        self.run_cli(doc, "--log-dir", root)
         self.assertEqual(len(os.listdir(root)), 2)
 
     def test_error_is_logged(self):
@@ -191,7 +191,7 @@ class RunLogFilesTest(unittest.TestCase):
     def test_json_is_indented_in_the_logs(self):
         doc = wrap({"kind": "script", "id": "s",
                     "script": "print(json.dumps({'debug': {'score': 7}}))"})
-        code, d, err = self.run_cli(doc, "--input", '{"request": "x"}')
+        code, d, err = self.run_cli(doc)
         self.assertEqual(code, 0)
         self.assertIn('[debug] s: {\n  "score": 7\n}\n', err)
         root = os.path.join(d, ".metaagentic", "logs")
@@ -199,7 +199,7 @@ class RunLogFilesTest(unittest.TestCase):
         with open(os.path.join(root, run, "run.log"), encoding="utf-8") as f:
             text = f.read()
         # The next lines of a JSON value are aligned under the first one, without the time.
-        self.assertRegex(text, r'\d\d:\d\d:\d\d \[input\] \{\n {9}  "request": "x"\n {9}\}\n')
+        self.assertRegex(text, r'\d\d:\d\d:\d\d \[result\] \{\n {9}  "debug": \{\n {9}    "score": 7\n')
         self.assertRegex(text, r'\d\d:\d\d:\d\d \[debug\] s: \{\n {9}  "score": 7\n {9}\}\n')
 
     def test_with_time(self):

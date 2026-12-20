@@ -81,7 +81,6 @@ export const ENGLISH = {
   "Sorties (la plus récente d'abord)": "Outputs (latest first)",
   "Pas encore de sortie.": "No output yet.",
   "Clique sur une étape pour voir ses sorties.": "Click a step to see its outputs.",
-  "Entrée": "Input",
   "Résultat": "Result",
   "Journal": "Log",
   "suivre": "follow",
@@ -204,10 +203,6 @@ export const ENGLISH = {
   "ses workflows et ceux de ses sous-dossiers": "its workflows and those of its subfolders",
   "Récents": "Recent",
   "Ouvrir": "Open",
-  "vide : l'entrée sera {}": "empty: the input will be {}",
-  "objet JSON": "JSON object",
-  "texte : {{input}} le rendra tel quel": "text: {{input}} renders it as is",
-  "{\"request\": \"...\"} ou du texte": "{\"request\": \"...\"} or text",
   "Les questions des scripts (ask_user) s'affichent dans la fenêtre de suivi du run.":
     "Questions of scripts (ask_user) show up in the window following the run.",
   "Annuler": "Cancel",

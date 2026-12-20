@@ -8,7 +8,7 @@ SCRIPT_HELP = """Python scripts get, without importing them: `json`, `sys`, `os`
 `ask_user_terminal`, `ask_questions`, the
 AgenticProject library (`agentic_project`, and its names directly: `create_or_get_project`,
 `Project`, `Task`, `DONE`, its errors) and `context`, a dict of what references read: `input`
-(workflow input), `previous` (this step's input, also on stdin as JSON), each step id (its latest
+(workflow input: empty for a run, a box's or sub-workflow's input inside it), `previous` (this step's input, also on stdin as JSON), each step id (its latest
 output) and `history` ({step id: [outputs]}). A script prints its output: a JSON object (which
 may set "transition") or plain text (becomes {"output": text}).
 Asking the user (there is no human step: a script does it): `a = ask_user(question,
@@ -43,6 +43,6 @@ AgenticProject (projects stored under AGENTIC_PROJECTS_PATH, default ~/AgenticPr
 `p.tasks`, `p.available_tasks` (not Done, dependencies Done); a task has `index`, `name`,
 `state`, `depends_on`, `content`, `is_done`, `change_state(state)` (not "Done"),
 `mark_as_done()`.
-Example: p = create_or_get_project(context["input"]["project"]); ts = p.available_tasks;
+Example: p = create_or_get_project(context["project"]["output"]); ts = p.available_tasks;
 print(json.dumps({"transition": "task", "index": ts[0].index, "content": ts[0].content}
 if ts else {"transition": "done"}))"""

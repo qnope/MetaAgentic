@@ -4,10 +4,16 @@
   "steps": [
     {"kind": "initial", "id": "start", "transitions": ["next"]},
     {
+      "kind": "script",
+      "id": "topics",
+      "transitions": ["next"],
+      "script": "a = ask_user(\"Topics to explain, one per line:\")\nprint(json.dumps({'topics': [line.strip() for line in a.text.splitlines() if line.strip()]}))"
+    },
+    {
       "kind": "parallel_for_each",
       "id": "explain",
       "transitions": ["next"],
-      "items": "input.topics",
+      "items": "topics.topics",
       "max_parallel": 3,
       "workflow": {
         "name": "explain one topic",
@@ -36,7 +42,8 @@
     {"kind": "final", "id": "end"}
   ],
   "transitions": {
-    "start": {"next": "explain"},
+    "start": {"next": "topics"},
+    "topics": {"next": "explain"},
     "explain": {"next": "gather"},
     "gather": {"next": "end"}
   }

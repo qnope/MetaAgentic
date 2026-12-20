@@ -53,13 +53,9 @@ class PersistenceTest(unittest.TestCase):
             open(path, "w").write(json.dumps(doc))
             out = StringIO()
             with redirect_stdout(out):
-                self.assertEqual(main([path, "--input", '{"a": 1}', "--no-log"]), 0)
-            self.assertEqual(json.loads(out.getvalue()), {"a": 1})
-            for text in ("write a haiku", '"write a haiku"'):
-                out = StringIO()
-                with redirect_stdout(out):
-                    self.assertEqual(main([path, "--input", text, "--no-log"]), 0)
-                self.assertEqual(json.loads(out.getvalue()), {"output": "write a haiku"})
+                self.assertEqual(main([path, "--no-log"]), 0)
+            # The run starts with an empty input: a workflow asks the user with ask_user.
+            self.assertEqual(json.loads(out.getvalue()), {})
             self.assertEqual(main([os.path.join(d, "nope.json")]), 1)
 
     def test_execute_workflow_directory(self):
