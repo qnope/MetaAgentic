@@ -52,6 +52,7 @@ body.dragging .drop { border-color: #5b8def; color: #cfe0ff; background: #1b2438
 .choice:hover { border-color: #5b8def; }
 .choice.picked { background: #24406f; border-color: #5b8def; }
 textarea.other { min-height: 0; }
+textarea.other.filled { background: #24406f; border-color: #5b8def; box-shadow: inset 3px 0 0 #5b8def; }
 #formhint { margin-bottom: 10px; }
 .stop { background: none; color: #e6e8ee; border: 1px solid #39404f; border-radius: 8px;
   padding: 9px 16px; font: inherit; cursor: pointer; }
@@ -139,7 +140,11 @@ function showQuestion(question, index) {
   });
   const other = document.createElement("textarea"); other.className = "other"; other.rows = 1;
   other.placeholder = labels.other;
-  other.oninput = () => { answer.text = other.value; };
+  other.oninput = () => {
+    answer.text = other.value;
+    // A typed answer is highlighted like a picked choice, so the user sees the question is answered.
+    other.classList.toggle("filled", other.value.trim() !== "");
+  };
   block.append(title, choices, other);
   $("questions").append(block);
 }
