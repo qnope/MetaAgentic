@@ -71,7 +71,12 @@ def read_json_events(stdout: str) -> list[dict]:
 
 
 def _content_of_message(json_event: dict):
-    return (json_event.get("message") or {}).get("content")
+    """The `content` of the event's `message`. Some events (a retry or an error the
+    harness reports) have a plain text `message` instead of an object: no content."""
+    message = json_event.get("message")
+    if not isinstance(message, dict):
+        return None
+    return message.get("content")
 
 
 def _text_of_tool_result(content) -> str:

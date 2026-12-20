@@ -59,6 +59,16 @@ class ParseTest(unittest.TestCase):
                                                  "structured_output": {"a": 1}}))
         self.assertEqual(json.loads(answer), {"a": 1})
 
+    def test_event_with_a_text_message(self):
+        # A retry or an error reported by the harness: its `message` is a text.
+        retry_event = {"type": "system", "subtype": "api_retry", "message": "Overloaded"}
+        result_event = {"type": "result", "result": "ok"}
+        answer, calls = parse_messages_stream(lines(retry_event, result_event))
+        self.assertEqual((answer, calls), ("ok", []))
+        answer, calls = parse_cursor_stream(lines(
+            {"type": "assistant", "message": "Overloaded"}, result_event))
+        self.assertEqual((answer, calls), ("ok", []))
+
     def test_not_a_stream(self):
         self.assertIsNone(parse_messages_stream("plain answer"))
         self.assertIsNone(parse_cursor_stream("plain answer"))
