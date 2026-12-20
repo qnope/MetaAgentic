@@ -50,7 +50,7 @@ function inputKind(input) {
 }
 
 // The folders of a folder of this computer, to pick the directory the run works in.
-function DirectoryBrowser({ path, onPick }) {
+export function DirectoryBrowser({ path, onPick }) {
   const [listing, setListing] = useState(null);
   const [error, setError] = useState("");
   useEffect(() => {

@@ -4,10 +4,12 @@ from __future__ import annotations
 import mimetypes
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .. import ask_designer, runs, worktrees
+from ..ai_tools.tools import WorkflowTools
 from ..clients import available_clients, client_class, create_client
 from ..steps import StepError, available_steps
 from ..steps.script import INTERPRETER_COMMANDS
@@ -37,14 +39,17 @@ class App:
     (HTTP status code, data to send back as JSON)."""
 
     def __init__(self, store: Store, chat_fn: Callable = chat, mcp_url: str | None = None,
-                 launcher: RunLauncher | None = None):
+                 launcher: RunLauncher | None = None, mcp_tools: WorkflowTools | None = None):
         """`chat_fn`: the function answering a chat message (`chat.chat`).
         `mcp_url`: the address of the ai_tools MCP server serving the directory of the
         store (see `server.main`). Without it, the chat lets the harness launch its own
-        server. `launcher`: starts the runs asked by the "Exécuter" button."""
+        server. `mcp_tools`: the tools that server exposes, moved to the folder the
+        designer opens (`open_folder`). `launcher`: starts the runs asked by the
+        "Exécuter" button."""
         self.store = store
         self.chat_fn = chat_fn
         self.mcp_url = mcp_url
+        self.mcp_tools = mcp_tools
         self.launcher = launcher or RunLauncher()
         self._listed_models_by_client: dict[str, list[str]] = {}
 
@@ -89,6 +94,26 @@ class App:
             if model not in names_holding_an_effort and model not in efforts_by_model:
                 offered_models.append(model)
         return {"models": offered_models, "efforts": efforts_by_model}
+
+    # ---- The folder of workflows shown
+
+    def workflows(self) -> dict:
+        """The workflows of the folder the designer shows, and that folder (absolute)."""
+        return {"workflows": self.store.names(), "folder": str(self.store.root.resolve())}
+
+    def open_folder(self, path: str) -> dict:
+        """Shows the workflows of another folder (`path`: absolute, `~/...`, or relative
+        to the designer's cwd) instead of those of the current one; returns them as
+        `workflows` does. The chat's MCP server then edits the workflows of that folder."""
+        if not str(path or "").strip():
+            raise ApiError("give the folder to open")
+        folder = Path(os.path.expanduser(str(path).strip())).resolve()
+        if not folder.is_dir():
+            raise ApiError(f"no folder {str(folder)!r}", 404)
+        self.store = Store(folder)
+        if self.mcp_tools is not None:
+            self.mcp_tools.directory = folder
+        return self.workflows()
 
     # ---- States sent to the browser
 
@@ -166,11 +191,13 @@ class App:
             return list_directories(body.get("path") or os.getcwd())
         if path_parts == ["worktrees"]:
             return list_worktrees_of(body.get("path") or os.getcwd())
+        if path_parts == ["folder"] and method == "POST":
+            return self.open_folder(body.get("path", ""))
         if path_parts == ["workflows"]:
             if method == "POST":
                 self.store.create(body.get("name", ""))
                 return self.state(body["name"])
-            return {"workflows": self.store.names()}
+            return self.workflows()
         if len(path_parts) >= 2 and path_parts[0] == "workflows":
             return self._route_workflow(method, path_parts[1], path_parts[2:], body)
         raise ApiError("not found", 404)
@@ -181,7 +208,8 @@ class App:
         return {"steps": available_steps(), "script_languages": sorted(INTERPRETER_COMMANDS),
                 "clients": client_names,
                 "chat_clients": [self.client_info(name) for name in client_names],
-                "mcp_url": self.mcp_url, "directory": os.getcwd()}
+                "mcp_url": self.mcp_url, "directory": os.getcwd(),
+                "workflows_folder": str(self.store.root.resolve())}
 
     # ---- Runs launched and followed by the designer
 

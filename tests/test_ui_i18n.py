@@ -23,7 +23,7 @@ def english_keys() -> set[str]:
 
 
 # Files of the front end whose texts go through `t(...)`.
-TRANSLATED_FILES = ["app.js", "launch.js"]
+TRANSLATED_FILES = ["app.js", "launch.js", "folders.js"]
 
 
 def translated_texts() -> set[str]:
