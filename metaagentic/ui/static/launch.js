@@ -230,7 +230,7 @@ function FormQuestions({ questions, answers, onChange, onKeyDown }) {
       ${question.choices.length > 0 && html`<div class="qchoices">${question.choices.map((choice) => html`
         <button type="button" key=${choice} class=${answerOf(index).choices.includes(choice) ? "picked" : ""}
           onClick=${() => togglePick(index, choice)}>${choice}</button>`)}</div>`}
-      <textarea rows="1" value=${answerOf(index).text} onKeyDown=${onKeyDown}
+      <textarea rows="1" class=${answerOf(index).text.trim() ? "filled" : ""} value=${answerOf(index).text} onKeyDown=${onKeyDown}
         onInput=${(event) => change(index, { text: event.target.value })}
         placeholder=${t("Autre réponse, ou précision…")} />
     </div>`)}

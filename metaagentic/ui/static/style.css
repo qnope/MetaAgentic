@@ -236,3 +236,5 @@ pre.json .j-key { color: #9cc0ff; } pre.json .j-str { color: #a8d8a0; } pre.json
 .question .qchoices { display: flex; flex-wrap: wrap; gap: 6px; }
 .question .qchoices button { border-radius: 14px; padding: 3px 12px; text-align: left; }
 .question .qchoices button.picked { border-color: var(--accent); background: #24406f; color: #fff; }
+/* A typed answer is highlighted like a picked choice, so the user sees the question is answered. */
+.question .qask textarea.filled { border-color: var(--accent); background: #24406f; color: #fff; box-shadow: inset 3px 0 0 var(--accent); }
