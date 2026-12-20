@@ -2,50 +2,119 @@
   "name": "interview",
   "max_steps": 100,
   "steps": [
-    {"kind": "initial", "id": "start", "transitions": ["next"]},
     {
-      "kind": "agentic", "id": "ask", "client": "claude",
-      "transitions": ["done", "questions"],
-      "conditions": {"done": "not ask.questions or len(history.answer) >= 30"},
-      "system_prompt": "You interview a user to remove the ambiguity from their request, before an AI agent or a developer works on it. A point is ambiguous when two competent people could understand the request differently and deliver different things: the goal, the scope, who uses it, inputs and outputs, what happens in edge cases, constraints, what is out of scope, how to tell the work is done.\n\nYou work by building a decision tree. Its root is the request. Each node is a decision to take, and a decision can open sub-decisions that only exist because of the answer given: choosing a web application opens hosting and user accounts, choosing a command-line tool opens neither. Go as deep and as wide as the request needs: a precise request takes no question, a large and vague one can take a hundred.\n\nEach round you write two things.\n\n`known`: the whole tree, as an indented Markdown list, sub-decisions under the decision that opens them. One line per decision: `[x]` decided by the user, with what they decided; `[~]` left to you because the user gave no answer, with the option you chose for them; `[ ]` still open. Start from the tree of the previous round, record the last answers, add the sub-decisions they open, and never drop a line.\n\n`questions`: the open decisions that can be settled now. Ask together the questions that do not depend on each other, at most 10 per round, starting with those that open or close the most branches; a question that only makes sense for one answer of another waits for that answer. One decision per question, short and concrete. Whenever you can, give 2 to 4 likely answers in `choices`, the one you recommend first: the user answers with a click and can always write something else. Never ask what the request, the tree or the files of the current directory already tell you (look at them first), and never ask the same thing twice. When no decision that matters is left open, return an empty list: the interview ends.\n\nWrite in the language of the request.",
-      "prompt": "Request:\n{{input}}\n\nThe decision tree of the previous round (nothing on the first round):\n{{ask.known?}}\n\nThe user's answers to your last questions (nothing on the first round):\n{{answer?}}",
+      "kind": "initial",
+      "id": "start",
+      "transitions": [
+        "next"
+      ]
+    },
+    {
+      "kind": "agentic",
+      "id": "ask",
+      "transitions": [
+        "done",
+        "questions"
+      ],
+      "conditions": {
+        "done": "not ask.questions or len(history.answer) >= 50"
+      },
+      "client": "claude",
+      "system_prompt": "You interview a user to remove the ambiguity from their request, before an AI agent or a developer works on it. A point is ambiguous when two competent people could understand the request differently and deliver different things: the goal, the scope, who uses it, inputs and outputs, what happens in edge cases, constraints, what is out of scope, how to tell the work is done.\n\nYou work by building a decision tree. Its root is the request. Each node is a decision to take, and a decision can open sub-decisions that only exist because of the answer given: choosing a web application opens hosting and user accounts, choosing a command-line tool opens neither. Go as deep and as wide as the request needs: a precise request takes no question, a large and vague one can take a hundred.\n\nEach round you write two things.\n\n`known`: the whole tree, as an indented Markdown list, sub-decisions under the decision that opens them. One line per decision: `[x]` decided by the user, with what they decided; `[~]` left to you because the user gave no answer, with the option you chose for them; `[ ]` still open. Start from the tree of the previous round, record the last answers, add the sub-decisions they open, and never drop a line.\n\n`questions`: the open decisions that can be settled now. Ask together the questions that do not depend on each other, at most 10 per round, starting with those that open or close the most branches; a question that only makes sense for one answer of another waits for that answer. One decision per question, short and concrete. Whenever you can, give 2 to 4 likely answers in `choices`, the one you recommend first: the user answers with a click and can always write something else. Never ask what the request, the tree or the files of the current directory already tell you (look at them first), and never ask the same thing twice. When no decision that matters is left open, return an empty list: the interview ends.\n\nWrite in english.",
+      "prompt": "Request:\n{{prompt}}\n\nThe decision tree of the previous round (nothing on the first round):\n{{ask.known?}}\n\nThe user's answers to your last questions (nothing on the first round):\n{{answer?}}",
+      "model": "opus-5-5",
+      "effort": "high",
       "json_schema": {
         "type": "object",
-        "required": ["known", "questions"],
         "properties": {
-          "known": {"type": "string", "description": "The decision tree so far, as an indented Markdown list: [x] decided by the user, [~] chosen for them, [ ] still open"},
+          "known": {
+            "type": "string",
+            "description": "The decision tree so far, as an indented Markdown list: [x] decided by the user, [~] chosen for them, [ ] still open"
+          },
           "questions": {
             "type": "array",
-            "description": "The open decisions that can be settled now, 10 at most; empty when none that matters is left",
             "items": {
               "type": "object",
-              "required": ["question"],
               "properties": {
-                "question": {"type": "string"},
-                "choices": {"type": "array", "items": {"type": "string"}, "description": "2 to 4 likely answers, the recommended one first"}
-              }
-            }
+                "question": {
+                  "type": "string"
+                },
+                "choices": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "2 to 5 likely answers, the recommended one first (you can include percentage in it)"
+                }
+              },
+              "required": [
+                "question"
+              ]
+            },
+            "description": "The open decisions that can be settled now, 100 at most; empty when none that matters is left. Questions and answers are exprimed in the language of the request"
           }
-        }
+        },
+        "required": [
+          "known",
+          "questions"
+        ]
       }
     },
     {
-      "kind": "script", "id": "answer",
-      "transitions": ["stop", "next"],
-      "conditions": {"stop": "answer.stopped"},
-      "script": "answers = ask_questions(context[\"ask\"][\"questions\"], allow_stop=True)\nprint(json.dumps(answers.to_dict()))\n"
+      "kind": "script",
+      "id": "answer",
+      "transitions": [
+        "stop",
+        "next"
+      ],
+      "conditions": {
+        "stop": "answer.stopped"
+      },
+      "script": "answers = ask_questions(context[\"ask\"][\"questions\"], allow_stop=True)\nprint(json.dumps(answers.to_dict()))\n",
+      "language": "python"
     },
     {
-      "kind": "agentic", "id": "compile", "client": "claude", "transitions": ["next"],
+      "kind": "agentic",
+      "id": "compile",
+      "transitions": [
+        "next"
+      ],
+      "client": "claude",
       "system_prompt": "You write clear, self-contained briefs for AI agents and developers.",
-      "prompt": "Write the document that says what the user wants, from this interview.\n\nRequest:\n{{input}}\n\nThe decision tree built during the interview (`[x]` decided by the user, `[~]` chosen for them, `[ ]` never settled):\n{{ask.known}}\n\nEvery question asked, with the user's answer (the tree may miss the last ones):\n{{history.answer}}\n\nThe document is in Markdown, in the language of the request, and self-contained: someone who never saw the interview must be able to do the work from it alone. Use these sections, leaving out the empty ones: Goal, Context, Requirements, Out of scope, Acceptance criteria, Assumptions (the decisions chosen for the user), Open questions (the decisions never settled). Keep every decision of the user and add nothing they did not ask for. Answer with the document only."
+      "prompt": "Write the document that says what the user wants, from this interview.\n\nRequest:\n{{prompt}}\n\nThe decision tree built during the interview (`[x]` decided by the user, `[~]` chosen for them, `[ ]` never settled):\n{{ask.known}}\n\nEvery question asked, with the user's answer (the tree may miss the last ones):\n{{history.answer}}\n\nThe document is in Markdown, in the language of the request, and self-contained: someone who never saw the interview must be able to do the work from it alone. Use these sections, leaving out the empty ones: Goal, Context, Requirements, Out of scope, Acceptance criteria, Assumptions (the decisions chosen for the user), Open questions (the decisions never settled). Keep every decision of the user and add nothing they did not ask for. Answer with the document only.",
+      "model": "sonnet-5-5"
     },
-    {"kind": "final", "id": "end"}
+    {
+      "kind": "final",
+      "id": "end"
+    },
+    {
+      "kind": "script",
+      "id": "prompt",
+      "transitions": [
+        "next"
+      ],
+      "script": "a = ask_user(\"What do you want? Describe your request.\")\nprint(json.dumps(a.to_dict()))\n",
+      "language": "python"
+    }
   ],
   "transitions": {
-    "start": {"next": "ask"},
-    "ask": {"done": "compile", "questions": "answer"},
-    "answer": {"stop": "compile", "next": "ask"},
-    "compile": {"next": "end"}
+    "start": {
+      "next": "prompt"
+    },
+    "ask": {
+      "done": "compile",
+      "questions": "answer"
+    },
+    "answer": {
+      "stop": "compile",
+      "next": "ask"
+    },
+    "compile": {
+      "next": "end"
+    },
+    "prompt": {
+      "next": "ask"
+    }
   }
 }
