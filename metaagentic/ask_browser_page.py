@@ -1,7 +1,10 @@
 """The HTML page in which an `ask_user` question is asked (see `ask_browser.py`).
 
 `{{QUESTION}}` is replaced by the question and `{{CONFIG}}` by a JSON object
-`{"files": [{"name", "path", "image"}], "answered": bool}`.
+`{"files": [{"name", "path", "image"}], "answered": bool, "form"}`. `form` is null for a
+single question, else `{"questions": [{"question", "choices"}], "allow_stop": bool}`: the
+page then shows each question with its choices as buttons and a field for another answer,
+and sends `answers` (one `{"choices": [picked], "text"}` per question) and `stopped`.
 """
 
 PAGE_TEMPLATE = """<!DOCTYPE html>
@@ -39,6 +42,21 @@ body.dragging .drop { border-color: #5b8def; color: #cfe0ff; background: #1b2438
 .file .name { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file .rm { position: absolute; top: 2px; right: 4px; background: #000a; border: none;
   color: #fff; border-radius: 50%; width: 22px; height: 22px; cursor: pointer; }
+.ask { background: #1e2129; border: 1px solid #2c303b; border-radius: 10px;
+  padding: 12px 14px; margin-bottom: 12px; }
+.asktext { white-space: pre-wrap; font-weight: 600; margin-bottom: 8px; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.choices:empty { display: none; }
+.choice { background: #0f1115; color: #e6e8ee; border: 1px solid #39404f; border-radius: 16px;
+  padding: 5px 14px; font: inherit; cursor: pointer; text-align: left; }
+.choice:hover { border-color: #5b8def; }
+.choice.picked { background: #24406f; border-color: #5b8def; }
+textarea.other { min-height: 0; }
+#formhint { margin-bottom: 10px; }
+.stop { background: none; color: #e6e8ee; border: 1px solid #39404f; border-radius: 8px;
+  padding: 9px 16px; font: inherit; cursor: pointer; }
+.stop:disabled { opacity: .5; cursor: default; }
+[hidden] { display: none !important; }
 .actions { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
 .send { background: #5b8def; color: #fff; border: none; border-radius: 8px;
   padding: 9px 20px; font: inherit; font-weight: 600; cursor: pointer; }
@@ -54,6 +72,8 @@ body.dragging .drop { border-color: #5b8def; color: #cfe0ff; background: #1b2438
   <div class="question">{{QUESTION}}</div>
   <div class="shown" id="shown"></div>
   <div id="form">
+    <div class="hint" id="formhint" data-text="formhint" hidden></div>
+    <div id="questions"></div>
     <textarea id="text" autofocus></textarea>
     <div class="drop"><span data-text="drop"></span>
       <button type="button" id="pick" data-text="pick"></button>
@@ -61,6 +81,7 @@ body.dragging .drop { border-color: #5b8def; color: #cfe0ff; background: #1b2438
     <div class="files" id="files"></div>
     <div class="actions">
       <button class="send" id="send" data-text="send"></button>
+      <button class="stop" id="stop" data-text="stop" hidden></button>
       <span class="hint" data-text="hint"></span>
       <span class="error" id="error"></span>
     </div>
@@ -75,10 +96,14 @@ const $ = (id) => document.getElementById(id);
 const TEXTS = {
   fr: { answer: "Ta réponse…", drop: "Colle une image (Ctrl+V / ⌘V), glisse des fichiers ici, ou",
         pick: "choisis des fichiers", send: "Envoyer", hint: "Ctrl+Entrée / ⌘+Entrée pour envoyer",
-        remove: "Retirer", sent: "Réponse envoyée. Tu peux fermer cet onglet." },
+        remove: "Retirer", sent: "Réponse envoyée. Tu peux fermer cet onglet.",
+        formhint: "Clique une ou plusieurs réponses, ou écris la tienne. Aucune réponse n'est obligatoire.",
+        other: "Autre réponse, ou précision…", stop: "Envoyer et arrêter les questions" },
   en: { answer: "Your answer…", drop: "Paste an image (Ctrl+V / ⌘V), drop files here, or",
         pick: "choose files", send: "Send", hint: "Ctrl+Enter / ⌘+Enter to send",
-        remove: "Remove", sent: "Answer sent. You can close this tab." },
+        remove: "Remove", sent: "Answer sent. You can close this tab.",
+        formhint: "Click one or several answers, or write your own. No answer is mandatory.",
+        other: "Another answer, or a detail…", stop: "Send and stop the questions" },
 };
 const language = (navigator.language || "").toLowerCase().startsWith("fr") ? "fr" : "en";
 const labels = TEXTS[language];
@@ -93,6 +118,39 @@ config.files.forEach((f, i) => {
   else link.textContent = f.name;
   $("shown").append(link);
 });
+
+// For a form: what the user answered to each question, {choices: [picked], text}.
+const formAnswers = [];
+function showQuestion(question, index) {
+  const answer = { choices: [], text: "" };
+  formAnswers.push(answer);
+  const block = document.createElement("div"); block.className = "ask";
+  const title = document.createElement("div"); title.className = "asktext";
+  title.textContent = `${index + 1}. ${question.question}`;
+  const choices = document.createElement("div"); choices.className = "choices";
+  question.choices.forEach((choice) => {
+    const button = document.createElement("button"); button.type = "button";
+    button.className = "choice"; button.textContent = choice;
+    button.onclick = () => {
+      const isPicked = button.classList.toggle("picked");
+      answer.choices = isPicked ? [...answer.choices, choice] : answer.choices.filter((picked) => picked !== choice);
+    };
+    choices.append(button);
+  });
+  const other = document.createElement("textarea"); other.className = "other"; other.rows = 1;
+  other.placeholder = labels.other;
+  other.oninput = () => { answer.text = other.value; };
+  block.append(title, choices, other);
+  $("questions").append(block);
+}
+function showForm(form) {
+  document.querySelector(".question").hidden = true;
+  $("text").hidden = true;
+  $("formhint").hidden = false;
+  $("stop").hidden = !form.allow_stop;
+  form.questions.forEach(showQuestion);
+  document.querySelector(".other")?.focus();
+}
 
 function render() {
   const box = $("files"); box.innerHTML = "";
@@ -132,10 +190,11 @@ document.addEventListener("drop", (e) => {
 });
 $("pick").onclick = () => $("input").click();
 $("input").onchange = (e) => { add([...e.target.files]); e.target.value = ""; };
-$("text").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); }
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(false); }
 });
-$("send").onclick = send;
+$("send").onclick = () => send(false);
+$("stop").onclick = () => send(true);
 
 const base64 = (file) => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -147,16 +206,21 @@ function sent() {
   const done = document.createElement("div"); done.className = "sent"; done.textContent = labels.sent;
   $("form").replaceChildren(done);
 }
-async function send() {
-  $("send").disabled = true; $("error").textContent = "";
+async function send(stopped) {
+  if ($("send").disabled) return;
+  $("send").disabled = true; $("stop").disabled = true; $("error").textContent = "";
   try {
     const files = await Promise.all(attached.map(async (f) => ({ name: f.name, data: await base64(f) })));
     const r = await fetch("answer", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: $("text").value, files }) });
+      body: JSON.stringify({ text: $("text").value, files, answers: formAnswers, stopped }) });
     if (!r.ok) throw new Error(await r.text());
     sent();
-  } catch (err) { $("error").textContent = String(err.message || err); $("send").disabled = false; }
+  } catch (err) {
+    $("error").textContent = String(err.message || err);
+    $("send").disabled = false; $("stop").disabled = false;
+  }
 }
+if (config.form) showForm(config.form);
 if (config.answered) sent();
 </script>
 </body></html>

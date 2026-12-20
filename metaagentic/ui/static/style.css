@@ -221,4 +221,13 @@ pre.json .j-key { color: #9cc0ff; } pre.json .j-str { color: #a8d8a0; } pre.json
 .question .qfiles a { color: var(--accent); font-size: 12px; } .question .qfiles img { max-width: 220px; max-height: 160px; border-radius: 4px; border: 1px solid var(--line); }
 .question .chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; background: #23272f; border: 1px solid var(--line); border-radius: 12px; font-size: 12px; max-width: 220px; overflow: hidden; white-space: nowrap; }
 .question .chip img { height: 20px; border-radius: 3px; } .question .chip .x { cursor: pointer; color: var(--dim); } .question .chip .x:hover { color: var(--err); }
-.question .qactions { display: flex; gap: 6px; align-items: center; }
+.question .qactions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; position: sticky; bottom: -10px; padding: 6px 0 10px; margin-bottom: -10px; background: #2a2418; }
+.question .qactions button { white-space: nowrap; }
+.question .qsend { display: flex; gap: 6px; margin-left: auto; }
+.question.form { max-height: 80%; }
+.question .qform { display: flex; flex-direction: column; gap: 8px; }
+.question .qask { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #23272f; }
+.question .qasktext { font-weight: 600; white-space: pre-wrap; word-break: break-word; }
+.question .qchoices { display: flex; flex-wrap: wrap; gap: 6px; }
+.question .qchoices button { border-radius: 14px; padding: 3px 12px; text-align: left; }
+.question .qchoices button.picked { border-color: var(--accent); background: #24406f; color: #fff; }

@@ -11,6 +11,10 @@ run, so questions and answers go through files of that folder:
   saved like those of the browser page, `ask_browser.save_uploaded_files`);
 - the run, which checks for that file, reads it and goes on.
 
+A form (`ask_questions`, see `ask_form.py`) goes the same way: its question file also has
+`"form": {"questions": [{"question", "choices"}], "allow_stop": bool}` and its answer file
+`"answers"` (one `{"choices": [picked], "text"}` per question) and `"stopped"`.
+
 The log folder of the run is named by the environment variable `METAAGENTIC_QUESTIONS`,
 set by `execute_workflow.py --ask designer`.
 
@@ -23,6 +27,7 @@ import secrets
 import sys
 import time
 
+from .ask_form import questions_as_text
 from .json_files import read_json_file, write_json_file
 
 # Environment variable naming the log folder of the run, where questions are written.
@@ -38,23 +43,47 @@ def ask_in_designer(question: str, files: list[str] = (),
                     run_folder: str | None = None) -> tuple[str, list[str]]:
     """Writes `question` (shown with the paths of `files`) for the designer window, waits
     for its answer and returns (text, paths of the attached files)."""
+    shown_files = [os.fspath(file) for file in files]
+    answer = _ask_and_wait({"question": question, "files": shown_files}, run_folder)
+    return str(answer.get(OUTPUT_KEY, "")), _attached_files_of(answer)
+
+
+def ask_form_in_designer(questions: list[dict], allow_stop: bool = False,
+                         run_folder: str | None = None) -> dict:
+    """Writes `questions` (`[{"question", "choices"}]`) for the designer window, which
+    shows them as one form, waits for the answers and returns the reply described in
+    `ask_form.py`: `{"answers": [{"choices", "text"}], "files": [paths], "stopped": bool}`."""
+    form = {"questions": questions, "allow_stop": bool(allow_stop)}
+    answer = _ask_and_wait(
+        {"question": questions_as_text(questions), "files": [], "form": form}, run_folder)
+    return {"answers": answer.get("answers", []), "files": _attached_files_of(answer),
+            "stopped": bool(answer.get("stopped"))}
+
+
+def _ask_and_wait(question: dict, run_folder: str | None) -> dict:
+    """Writes the file of `question` in the log folder of the run, waits for the file of
+    its answer and returns what that file holds."""
     run_folder = run_folder or os.environ.get(QUESTIONS_ENV)
     if not run_folder:
         raise RuntimeError(f"ask mode 'designer' needs ${QUESTIONS_ENV} (the log folder of "
                            "the run): launch the run from the designer")
     question_id = _new_question_id()
     os.makedirs(os.path.join(run_folder, QUESTIONS_FOLDER), exist_ok=True)
-    write_json_file(_question_path(run_folder, question_id), {
-        "id": question_id, "question": question, "files": [os.fspath(file) for file in files],
-        "asked": time.time()})
-    print(f"{question}\n(answer in the designer window)", file=sys.stderr, flush=True)
+    write_json_file(_question_path(run_folder, question_id),
+                    {"id": question_id, **question, "asked": time.time()})
+    print(f"{question['question']}\n(answer in the designer window)", file=sys.stderr,
+          flush=True)
     answer_path = _answer_path(run_folder, question_id)
     answer = read_json_file(answer_path)
     # Waiting a little at a time keeps Ctrl+C working on Windows.
     while answer is None:
         time.sleep(SECONDS_BETWEEN_CHECKS)
         answer = read_json_file(answer_path)
-    return str(answer.get(OUTPUT_KEY, "")), [str(file) for file in answer.get("files", [])]
+    return answer
+
+
+def _attached_files_of(answer: dict) -> list[str]:
+    return [str(file) for file in answer.get("files", [])]
 
 
 def pending_questions(run_folder: str) -> list[dict]:
@@ -84,10 +113,12 @@ def load_question(run_folder: str, question_id: str) -> dict | None:
 
 
 def answer_question(run_folder: str, question_id: str, text: str,
-                    uploaded_files: list) -> None:
+                    uploaded_files: list, form_answers: list | None = None,
+                    stopped: bool = False) -> None:
     """Writes the answer the designer window sent: `text` and `uploaded_files`
-    (`[{"name", "data": base64}]`, saved to a new folder). Raises `ValueError` if there is
-    no such question or if it already has an answer."""
+    (`[{"name", "data": base64}]`, saved to a new folder); for a form, `form_answers` (one
+    `{"choices", "text"}` per question) and `stopped` (the user wants no more questions).
+    Raises `ValueError` if there is no such question or if it already has an answer."""
     if load_question(run_folder, question_id) is None:
         raise ValueError(f"unknown question {question_id!r}")
     answer_path = _answer_path(run_folder, question_id)
@@ -97,7 +128,8 @@ def answer_question(run_folder: str, question_id: str, text: str,
     from .ask_browser import save_uploaded_files
     saved_paths = save_uploaded_files(uploaded_files or [])
     os.makedirs(os.path.dirname(answer_path), exist_ok=True)
-    write_json_file(answer_path, {OUTPUT_KEY: text, "files": saved_paths})
+    write_json_file(answer_path, {OUTPUT_KEY: text, "files": saved_paths,
+                                  "answers": form_answers or [], "stopped": bool(stopped)})
 
 
 def _new_question_id() -> str:

@@ -6,6 +6,8 @@ import socket
 import threading
 import urllib.error
 import urllib.request
+from contextlib import redirect_stderr
+from io import StringIO
 import subprocess
 import sys
 import tempfile
@@ -17,7 +19,8 @@ from metaagentic import ask_user as au
 from metaagentic.agent import Agent
 from metaagentic.clients import Client
 from metaagentic.clients.claude import ClaudeClient
-from metaagentic.ask_browser import ask_in_browser
+from metaagentic.ask_browser import ask_form_in_browser, ask_in_browser
+from metaagentic.ask_form import Answers, normalized_questions, typed_reply
 from metaagentic.ask_user import ASK_HELP, Answer, Asker, AskServer
 from metaagentic.steps import AgenticStep, ScriptStep, StepError, template
 
@@ -309,6 +312,130 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(asked, [])  # nothing asked in the terminal
         with self.assertRaisesRegex(ValueError, "unknown ask mode"):
             Asker(ask, mode="window").ask("?")
+
+
+DATABASE = {"question": "Which database?", "choices": ["SQLite", "PostgreSQL", "MySQL"]}
+FORM_SCRIPT = ("answers = ask_questions(json.load(sys.stdin)['questions'], allow_stop=True)\n"
+               "print(json.dumps(answers.to_dict()))")
+FORM_HELP = ("(answer with the letter of a choice, several letters, or your own answer; "
+             "empty for no answer; /stop for no more questions)")
+
+
+class AskQuestionsTest(unittest.TestCase):
+    """`ask_questions`: several questions at once, each with suggested answers."""
+
+    def test_questions_are_asked_one_after_the_other_in_the_terminal(self):
+        ask, asked = replies("b", "Only me", "", "a, c")
+        questions = [DATABASE, "Who uses it?", {"question": "Offline?", "choices": ["Yes", "No"]},
+                     DATABASE]
+        output = ScriptStep("s", FORM_SCRIPT, ask=ask).run({"questions": questions})
+        self.assertEqual(output["answers"], [
+            {"question": "Which database?", "answer": "PostgreSQL"},
+            {"question": "Who uses it?", "answer": "Only me"},
+            {"question": "Offline?", "answer": ""},
+            {"question": "Which database?", "answer": "SQLite, MySQL"}])
+        self.assertEqual(output["output"],
+                         "Which database?\nPostgreSQL\n\nWho uses it?\nOnly me\n\n"
+                         "Offline?\n(no answer)\n\nWhich database?\nSQLite, MySQL")
+        self.assertEqual((output["files"], output["stopped"]), ([], False))
+        self.assertEqual(asked, [
+            "(1/4) Which database?\n  a. SQLite\n  b. PostgreSQL\n  c. MySQL\n"
+            + FORM_HELP + "\n" + ASK_HELP + "\n> ",
+            "(2/4) Who uses it?\n> ",
+            "(3/4) Offline?\n  a. Yes\n  b. No\n> ",
+            "(4/4) Which database?\n  a. SQLite\n  b. PostgreSQL\n  c. MySQL\n> "])
+
+    def test_stop_ends_the_questions(self):
+        ask, asked = replies("a", "/stop")
+        output = ScriptStep("s", FORM_SCRIPT, ask=ask).run(
+            {"questions": [DATABASE, "Who uses it?", "Offline?"]})
+        self.assertTrue(output["stopped"])
+        self.assertEqual([entry["answer"] for entry in output["answers"]], ["SQLite", "", ""])
+        self.assertEqual(len(asked), 2)
+
+    def test_stop_is_an_answer_like_another_when_it_is_not_allowed(self):
+        ask, asked = replies("/stop")
+        answers = Asker(ask).ask_questions(["Command?"])
+        self.assertEqual(answers, Answers([{"question": "Command?", "answer": "/stop"}]))
+        self.assertNotIn("/stop", asked[0])
+
+    def test_attached_files_come_with_the_answers(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        image = Path(tmp.name) / "maquette.png"
+        image.write_bytes(b"PNG")
+        ask, asked = replies('"""', "Like this", f"@{image}", '"""')
+        answers = Asker(ask).ask_questions(["Layout?"])
+        self.assertEqual(answers.answers, [{"question": "Layout?", "answer": "Like this"}])
+        self.assertEqual(answers.files, [image])
+        # `{{step}}` renders the text and names the files, like an `ask_user` answer.
+        self.assertEqual(template.attached_files(answers.to_dict()), [str(image)])
+
+    def test_what_is_typed_names_choices_or_is_the_answer(self):
+        choices = ["SQLite", "PostgreSQL"]
+        self.assertEqual(typed_reply("B a b", choices),
+                         {"choices": ["PostgreSQL", "SQLite"], "text": ""})
+        self.assertEqual(typed_reply("a c", choices), {"choices": [], "text": "a c"})
+        self.assertEqual(typed_reply("ab", choices), {"choices": [], "text": "ab"})
+        self.assertEqual(typed_reply("a", []), {"choices": [], "text": "a"})
+        self.assertEqual(typed_reply("", choices), {"choices": [], "text": ""})
+
+    def test_questions_as_an_agent_writes_them(self):
+        self.assertEqual(normalized_questions("One?"), [{"question": "One?", "choices": []}])
+        self.assertEqual(normalized_questions(DATABASE), [DATABASE])
+        self.assertEqual(
+            normalized_questions([{"question": "Q?", "choices": ["x", "x", 3]}, {"question": "R?",
+                                  "choices": None}, 4]),
+            [{"question": "Q?", "choices": ["x", "3"]}, {"question": "R?", "choices": []},
+             {"question": "4", "choices": []}])
+        self.assertEqual(normalized_questions(None), [])
+
+    def test_no_question_asks_nothing(self):
+        ask, asked = replies()
+        self.assertEqual(Asker(ask).ask_questions([]), Answers())
+        self.assertEqual(asked, [])
+
+    def test_outside_a_step(self):
+        env = {k: v for k, v in os.environ.items() if k != au.ASK_ENV}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch("builtins.input", return_value="b"):
+            answers = au.ask_questions([DATABASE])
+        self.assertEqual(str(answers), "Which database?\nPostgreSQL")
+        self.assertEqual(Answers.from_dict(answers.to_dict()), answers)
+
+    def test_form_in_a_browser_page(self):
+        seen = {}
+
+        def opener(url):
+            def answer_the_form():
+                seen["page"] = LOCAL.open(url).read().decode("utf-8")
+                uploaded = {"name": "shot.png", "data": base64.b64encode(b"PNG").decode()}
+                payload = {"answers": [{"choices": ["PostgreSQL"], "text": " with pgvector "},
+                                       {"choices": [], "text": ""}],
+                           "files": [uploaded], "stopped": True}
+                request = urllib.request.Request(url + "answer", json.dumps(payload).encode(),
+                                                 {"Content-Type": "application/json"})
+                LOCAL.open(request).read()
+            threading.Thread(target=answer_the_form, daemon=True).start()
+
+        def form_in_browser(questions, allow_stop):
+            return ask_form_in_browser(questions, allow_stop, opener=opener,
+                                       announce=lambda line: None)
+
+        ask, asked = replies()
+        with mock.patch.object(Asker, "browser_form", staticmethod(form_in_browser)), \
+                redirect_stderr(StringIO()):
+            answers = Asker(ask, mode="browser").ask_questions(
+                [DATABASE, "Who uses <b>it</b>?"], allow_stop=True)
+        self.assertEqual(asked, [])  # nothing asked in the terminal
+        self.assertEqual(answers.answers, [
+            {"question": "Which database?", "answer": "PostgreSQL\nwith pgvector"},
+            {"question": "Who uses <b>it</b>?", "answer": ""}])
+        self.assertTrue(answers.stopped)
+        self.assertEqual([file.read_bytes() for file in answers.files], [b"PNG"])
+        self.assertIn('"choices": ["SQLite", "PostgreSQL", "MySQL"]', seen["page"])
+        self.assertIn('"allow_stop": true', seen["page"])
+        self.assertNotIn("<b>it</b>", seen["page"])  # cannot close the <script> tag
 
 
 class AskServerTest(unittest.TestCase):

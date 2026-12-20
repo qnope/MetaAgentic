@@ -214,6 +214,11 @@ export const ENGLISH = {
   "reprend {id}": "resumes {id}",
   "Arrête le run et les scripts ou agents qu'il exécute": "Stops the run and the scripts or agents it runs",
   "Le workflow te pose une question": "The workflow asks you a question",
+  "Le workflow te pose des questions": "The workflow asks you some questions",
+  "Clique une ou plusieurs réponses, ou écris la tienne. Aucune réponse n'est obligatoire.":
+    "Click one or several answers, or write your own. No answer is mandatory.",
+  "Autre réponse, ou précision…": "Another answer, or a detail…",
+  "Envoyer et arrêter les questions": "Send and stop the questions",
   "{count} en attente": "{count} waiting",
   "Ta réponse… Ctrl/⌘+Entrée pour envoyer. Colle une capture ou dépose des fichiers ici.":
     "Your answer… Ctrl/⌘+Enter to send. Paste a screenshot or drop files here.",

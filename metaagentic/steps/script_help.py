@@ -5,7 +5,7 @@ designer chat, in the instructions of the MCP server and returned by its `script
 """
 
 SCRIPT_HELP = """Python scripts get, without importing them: `json`, `sys`, `os`, `ask_user`,
-`ask_user_terminal`, the
+`ask_user_terminal`, `ask_questions`, the
 AgenticProject library (`agentic_project`, and its names directly: `create_or_get_project`,
 `Project`, `Task`, `DONE`, its errors) and `context`, a dict of what references read: `input`
 (workflow input), `previous` (this step's input, also on stdin as JSON), each step id (its latest
@@ -26,6 +26,16 @@ step: a = ask_user(context["write_spec"]["output"] + "\\n\\nApprove? ok or remar
 print(json.dumps({**a.to_dict(), "transition": "approved" if a.text == "ok" else "changes"}))
 Other languages: "$METAAGENTIC_PYTHON" -m metaagentic.ask_user "question" [--file F] [--open]
 [--terminal] prints that JSON.
+Several questions at once, each with suggested answers: `answers = ask_questions(questions,
+allow_stop=False)`. `questions` is a list of texts or of {"question": text, "choices": [suggested
+answers]} (an agent can write that list in its JSON output: give it as it is). The user sees one
+form (in the terminal, one question after the other), picks one or several choices, types
+another answer, or leaves a question without answer. It returns `Answers`: `answers.answers`
+([{"question", "answer"}], the answer is "" when there is none), `answers.files`,
+`answers.stopped` (with allow_stop=True the user can ask for no more questions),
+`str(answers)` (each question followed by its answer) and `answers.to_dict()` ({"output": that
+text, "answers", "files", "stopped"}). Typical step:
+print(json.dumps(ask_questions(context["ask"]["questions"], allow_stop=True).to_dict()))
 AgenticProject (projects stored under AGENTIC_PROJECTS_PATH, default ~/AgenticProjects):
 `p = create_or_get_project(name)`; `p.specification` (str or None), `p.spec_state`
 ("NotCreated", "Draft", "Approved"), `p.create_specification(markdown)` (fails if it exists),

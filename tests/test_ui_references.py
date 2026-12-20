@@ -36,7 +36,7 @@ class ReferencesTest(unittest.TestCase):
 
     def test_loop_offers_own_output(self):
         r = step_references(self.wf, "ask")
-        self.assertIn("ask.done", refs(r["prompt"]))
+        self.assertIn("ask.known", refs(r["prompt"]))
         self.assertIn("answer.output", refs(r["prompt"]))
         self.assertEqual(refs(step_references(self.wf, "start")["prompt"]), ["previous", "input"])
 

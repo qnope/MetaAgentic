@@ -1,7 +1,6 @@
 import unittest
 
 from metaagentic.agent import Agent
-from metaagentic.ask_user import ASK_HELP, Asker
 from metaagentic.steps import AgenticStep, FinalStep, InitialStep, StepError
 from metaagentic.steps.template import references, rename, render
 from metaagentic.workflow import Workflow, WorkflowError
@@ -120,17 +119,6 @@ class HistoryTest(unittest.TestCase):
         with self.assertRaisesRegex(WorkflowError, "reserved"):
             wf.rename_step("reply", "history")
 
-    def test_interview_example(self):
-        wf = Workflow.load("examples/interview.json")
-        self.assertIn("answer", wf.steps["compile"].references())
-        answer, asked, replies = wf.steps["answer"], [], iter(["A", "B"])
-        answer.asker = Asker(lambda m: asked.append(m) or next(replies))
-        out = answer.run({}, {"ask": {"questions": ["a?", "b?"]}})
-        self.assertEqual(asked, ["A few questions to clarify your request:\n\n(1/2) a?\n"
-                                 + ASK_HELP + "\n> ", "(2/2) b?\n> "])
-        self.assertEqual(out, {"answers": [{"question": "a?", "answer": "A", "files": []},
-                                           {"question": "b?", "answer": "B", "files": []}],
-                               "output": "a?\nA\n\nb?\nB"})
 
     def test_ticket_example_loads(self):
         wf = Workflow.load("examples/ticket.json")

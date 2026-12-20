@@ -217,7 +217,8 @@ class App:
         if rest_of_path == ["answer"] and method == "POST":
             info = self._load_run(run_id)
             ask_designer.answer_question(info["log"], str(body["question"]),
-                                         str(body.get("text") or ""), body.get("files") or [])
+                                         str(body.get("text") or ""), body.get("files") or [],
+                                         body.get("answers") or [], bool(body.get("stopped")))
             return OK
         if (len(rest_of_path) == 4 and rest_of_path[0] == "questions"
                 and rest_of_path[2] == "files"):
