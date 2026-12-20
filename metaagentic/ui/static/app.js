@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import htm from "htm";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
-import { markedHighlight } from "marked-highlight";
 import { arrangeAll, fillMissing, hasInner, stepSize, NODE_H, PAD, HEADER } from "./layout.js";
 import { t, referenceInfo, language, LANGUAGES, setLanguage } from "./i18n.js";
-import { highlightCode, ScriptEditor } from "./code.js";
+import { ScriptEditor } from "./code.js";
+import { Markdown } from "./markdown.js";
 import { api } from "./api.js";
 import { useSaveOnUnmount } from "./save_on_leave.js";
 import { LaunchDialog, QuestionPanel, openRunWindow, runWindowUrl } from "./launch.js";
@@ -208,21 +206,6 @@ function ChatSettings({ clients, cfg, setCfg, info, models, efforts }) {
         ${efforts.map((x) => html`<option key=${x} value=${x}>${x}</option>`)}
       </select></label>
   </div>`;
-}
-
-// Assistant replies are Markdown; the HTML marked produces is sanitized (no raw HTML,
-// scripts or event handlers from the reply reach the page).
-// Links open in a new tab, so that clicking one does not leave the designer.
-DOMPurify.addHook("afterSanitizeAttributes", (node) => {
-  if (node.tagName === "A" && node.hasAttribute("href")) {
-    node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer");
-  }
-});
-// Code blocks are highlighted in their language (```python ...).
-marked.use(markedHighlight({ emptyLangClass: "hljs", langPrefix: "hljs language-", highlight: highlightCode }));
-function Markdown({ text }) {
-  const __html = DOMPurify.sanitize(marked.parse(text || "", { gfm: true, breaks: true }));
-  return html`<div class="md" dangerouslySetInnerHTML=${{ __html }} />`;
 }
 
 // Tools the agent used for one reply: MCP ones (e.g. the metaagentic server) or built into the harness.

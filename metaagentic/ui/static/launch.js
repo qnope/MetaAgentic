@@ -2,10 +2,11 @@
 // directory, git worktree; no input: a workflow asks what it needs with `ask_user`), and,
 // in the window following the run, the panel answering the questions its scripts ask
 // (`ask_user`, `ask_user_terminal` too: `ask_designer.py`).
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
 import htm from "htm";
 import { t } from "./i18n.js";
 import { api } from "./api.js";
+import { Markdown } from "./markdown.js";
 
 const html = htm.bind(React.createElement);
 
@@ -206,7 +207,7 @@ function FormQuestions({ questions, answers, onChange, onKeyDown }) {
   return html`<div class="qform">
     <div class="dim">${t("Clique une ou plusieurs réponses, ou écris la tienne. Aucune réponse n'est obligatoire.")}</div>
     ${questions.map((question, index) => html`<div key=${index} class="qask">
-      <div class="qasktext">${index + 1}. ${question.question}</div>
+      <div class="qasktext"><span class="qnumber">${index + 1}.</span><${Markdown} text=${question.question} /></div>
       ${question.choices.length > 0 && html`<div class="qchoices">${question.choices.map((choice) => html`
         <button type="button" key=${choice} class=${answerOf(index).choices.includes(choice) ? "picked" : ""}
           onClick=${() => togglePick(index, choice)}>${choice}</button>`)}</div>`}
@@ -217,11 +218,43 @@ function FormQuestions({ questions, answers, onChange, onKeyDown }) {
   </div>`;
 }
 
-// The oldest question waiting for an answer: its text, the files shown with it (images
-// previewed), and the answer: text, pasted images, dropped or picked files. A form (several
-// questions asked at once) shows its questions instead of the text field.
+// Whether a question does not fit in its panel (a long text, a form of many questions):
+// "agrandir" is then offered. Measured after each render and when the window is resized.
+function useOverflows(elementRefs) {
+  const [overflows, setOverflows] = useState(false);
+  const measure = () => setOverflows(elementRefs.some(({ current }) =>
+    current && current.scrollHeight > current.clientHeight + 1));
+  useLayoutEffect(measure);
+  useEffect(() => {
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
+  return overflows;
+}
+
+// "agrandir" shows the question over the whole window, answer fields included; Escape or
+// "réduire" puts it back in the side pane.
+function useExpanded(questionId) {
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => setExpanded(false), [questionId]);
+  useEffect(() => {
+    if (!expanded) return undefined;
+    const reduceOnEscape = (event) => { if (event.key === "Escape") setExpanded(false); };
+    window.addEventListener("keydown", reduceOnEscape);
+    return () => window.removeEventListener("keydown", reduceOnEscape);
+  }, [expanded]);
+  return [expanded, setExpanded];
+}
+
+// The oldest question waiting for an answer: its text (Markdown), the files shown with it
+// (images previewed), and the answer: text, pasted images, dropped or picked files. A form
+// (several questions asked at once) shows its questions instead of the text field.
 export function QuestionPanel({ runId, questions, onAnswered }) {
   const question = questions[0];
+  const [expanded, setExpanded] = useExpanded(question?.id);
+  const panel = useRef();
+  const questionText = useRef();
+  const overflows = useOverflows([panel, questionText]);
   const [text, setText] = useState("");
   const [formAnswers, setFormAnswers] = useState([]);
   const [files, setFiles] = useState([]);
@@ -267,11 +300,16 @@ export function QuestionPanel({ runId, questions, onAnswered }) {
   const onDragOver = (event) => { event.preventDefault(); setIsDragging(true); };
   const onDrop = (event) => { event.preventDefault(); setIsDragging(false); addFiles(event.dataTransfer.files); };
 
-  return html`<div class=${"question" + (form ? " form" : "") + (isDragging ? " dragging" : "")}
+  const panelClass = "question" + (form ? " form" : "") + (isDragging ? " dragging" : "") + (expanded ? " expanded" : "");
+  const questionPanel = html`<div ref=${panel} class=${panelClass}
       onDragOver=${onDragOver} onDragLeave=${() => setIsDragging(false)} onDrop=${onDrop}>
     <div class="qhead">❓ ${t(form ? "Le workflow te pose des questions" : "Le workflow te pose une question")}
-      ${questions.length > 1 && html`<span class="dim"> · ${t("{count} en attente", { count: questions.length })}</span>`}</div>
-    ${!form && html`<div class="qtext">${question.question}</div>`}
+      ${questions.length > 1 && html`<span class="dim"> · ${t("{count} en attente", { count: questions.length })}</span>`}
+      <span class="grow"></span>
+      ${expanded
+        ? html`<button type="button" class="small" onClick=${() => setExpanded(false)} title=${t("remettre la question dans le panneau (Échap)")}>${t("réduire ⤡")}</button>`
+        : overflows && html`<button type="button" class="small" onClick=${() => setExpanded(true)} title=${t("afficher la question en grand")}>${t("agrandir ⤢")}</button>`}</div>
+    ${!form && html`<div ref=${questionText} class="qtext"><${Markdown} text=${question.question} /></div>`}
     ${question.files?.length > 0 && html`<div class="qfiles">${question.files.map((path, index) => html`
       <a key=${index} href=${shownFileUrl(index)} target="_blank" title=${path}>
         ${IMAGE_FILE.test(path) ? html`<img src=${shownFileUrl(index)} />` : html`📄 ${baseName(path)}`}</a>`)}</div>`}
@@ -295,5 +333,9 @@ export function QuestionPanel({ runId, questions, onAnswered }) {
       </span>
     </div>
     ${error && html`<div class="err">${error}</div>`}
+  </div>`;
+  if (!expanded) return questionPanel;
+  return html`<div class="overlay" onClick=${() => setExpanded(false)}>
+    <div class="qexpanded" onClick=${(event) => event.stopPropagation()}>${questionPanel}</div>
   </div>`;
 }

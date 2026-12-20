@@ -250,6 +250,7 @@ def build_page(question: str, shown_files: list[str], was_answered: bool,
     page_config = {
         "files": [{"name": os.path.basename(path), "path": path, "image": is_image(path)}
                   for path in shown_files],
+        "question": question,
         "answered": was_answered,
         "form": form,
     }

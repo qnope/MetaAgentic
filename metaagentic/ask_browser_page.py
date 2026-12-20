@@ -1,10 +1,14 @@
 """The HTML page in which an `ask_user` question is asked (see `ask_browser.py`).
 
 `{{QUESTION}}` is replaced by the question and `{{CONFIG}}` by a JSON object
-`{"files": [{"name", "path", "image"}], "answered": bool, "form"}`. `form` is null for a
+`{"files": [{"name", "path", "image"}], "question", "answered": bool, "form"}`. `form` is null for a
 single question, else `{"questions": [{"question", "choices"}], "allow_stop": bool}`: the
 page then shows each question with its choices as buttons and a field for another answer,
 and sends `answers` (one `{"choices": [picked], "text"}` per question) and `stopped`.
+
+Questions are Markdown: shown as plain text at first, then rendered once `marked` and
+`DOMPurify` are loaded from a CDN (sanitized: no raw HTML or script from the question runs).
+Without internet the plain text stays.
 """
 
 PAGE_TEMPLATE = """<!DOCTYPE html>
@@ -45,6 +49,19 @@ body.dragging .drop { border-color: #5b8def; color: #cfe0ff; background: #1b2438
 .ask { background: #1e2129; border: 1px solid #2c303b; border-radius: 10px;
   padding: 12px 14px; margin-bottom: 12px; }
 .asktext { white-space: pre-wrap; font-weight: 600; margin-bottom: 8px; }
+.rendered { white-space: normal; }
+.rendered > :first-child { margin-top: 0; } .rendered > :last-child { margin-bottom: 0; }
+.rendered p, .rendered ul, .rendered ol, .rendered pre, .rendered blockquote, .rendered table { margin: 8px 0; }
+.rendered h1, .rendered h2, .rendered h3, .rendered h4 { margin: 14px 0 6px; font-size: 1.1em;
+  text-transform: none; letter-spacing: normal; color: inherit; }
+.rendered code { font-family: ui-monospace, monospace; font-size: 13px; background: #0f1115;
+  padding: 1px 4px; border-radius: 4px; }
+.rendered pre { background: #0f1115; padding: 10px; border-radius: 6px; overflow: auto; }
+.rendered pre code { padding: 0; }
+.rendered a { color: #8ab4ff; }
+.rendered blockquote { border-left: 3px solid #39404f; padding-left: 10px; color: #8a90a0; }
+.rendered table { border-collapse: collapse; }
+.rendered th, .rendered td { border: 1px solid #39404f; padding: 4px 8px; }
 .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .choices:empty { display: none; }
 .choice { background: #0f1115; color: #e6e8ee; border: 1px solid #39404f; border-radius: 16px;
@@ -70,7 +87,7 @@ textarea.other.filled { background: #24406f; border-color: #5b8def; box-shadow: 
 <body>
 <main>
   <h1>MetaAgentic · question</h1>
-  <div class="question">{{QUESTION}}</div>
+  <div class="question" data-markdown>{{QUESTION}}</div>
   <div class="shown" id="shown"></div>
   <div id="form">
     <div class="hint" id="formhint" data-text="formhint" hidden></div>
@@ -109,6 +126,7 @@ const TEXTS = {
 const language = (navigator.language || "").toLowerCase().startsWith("fr") ? "fr" : "en";
 const labels = TEXTS[language];
 document.documentElement.lang = language;
+document.querySelector(".question").dataset.markdown = config.question;
 document.querySelectorAll("[data-text]").forEach((element) => { element.textContent = labels[element.dataset.text]; });
 $("text").placeholder = labels.answer;
 
@@ -128,6 +146,7 @@ function showQuestion(question, index) {
   const block = document.createElement("div"); block.className = "ask";
   const title = document.createElement("div"); title.className = "asktext";
   title.textContent = `${index + 1}. ${question.question}`;
+  title.dataset.markdown = `${index + 1}\\. ${question.question}`;
   const choices = document.createElement("div"); choices.className = "choices";
   question.choices.forEach((choice) => {
     const button = document.createElement("button"); button.type = "button";
@@ -227,6 +246,24 @@ async function send(stopped) {
 }
 if (config.form) showForm(config.form);
 if (config.answered) sent();
+</script>
+<script type="module">
+// The questions are Markdown: rendered once the libraries are loaded, else left as plain text.
+try {
+  const [{ marked }, { default: DOMPurify }] = await Promise.all([
+    import("https://esm.sh/marked@18.4.2"), import("https://esm.sh/dompurify@3.5.1")]);
+  DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    if (node.tagName === "A" && node.hasAttribute("href")) {
+      node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer");
+    }
+  });
+  document.querySelectorAll("[data-markdown]").forEach((element) => {
+    element.innerHTML = DOMPurify.sanitize(marked.parse(element.dataset.markdown, { gfm: true, breaks: true }));
+    element.classList.add("rendered");
+  });
+} catch (error) {
+  console.warn("Markdown not rendered:", error);
+}
 </script>
 </body></html>
 """
