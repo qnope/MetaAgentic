@@ -287,7 +287,7 @@ class LauncherWorktreeTest(unittest.TestCase):
             return FakeProcess()
 
         launcher = RunLauncher(popen=popen, seconds_to_start=0)
-        launcher.start("w.json", "", worktree=" feature ")
+        launcher.start("w.json", worktree=" feature ")
         self.assertIn(["--worktree", "feature"],
                       [commands[0][index:index + 2] for index in range(len(commands[0]))])
 

@@ -1,6 +1,7 @@
-// Running a workflow from the designer: the "Exécuter" dialog (workflow, input, client,
-// working directory, git worktree), and, in the window following the run, the panel answering the
-// questions its scripts ask (`ask_user`, `ask_user_terminal` too: `ask_designer.py`).
+// Running a workflow from the designer: the "Exécuter" dialog (workflow, client, working
+// directory, git worktree; no input: a workflow asks what it needs with `ask_user`), and,
+// in the window following the run, the panel answering the questions its scripts ask
+// (`ask_user`, `ask_user_terminal` too: `ask_designer.py`).
 import React, { useState, useEffect, useRef } from "react";
 import htm from "htm";
 import { t } from "./i18n.js";
@@ -12,8 +13,7 @@ export const RUN_WINDOW_FEATURES = "width=1300,height=820";
 export const runWindowUrl = (id) => `/?run=${encodeURIComponent(id)}`;
 export const openRunWindow = (id) => window.open(runWindowUrl(id), `run-${id}`, RUN_WINDOW_FEATURES);
 
-// Kept in the browser: the input last used for each workflow, the client, the directory and
-// the worktree.
+// Kept in the browser: the client, the directory and the worktree.
 const LAUNCH_SETTINGS_KEY = "launchSettings";
 
 function loadLaunchSettings() {
@@ -24,29 +24,14 @@ function loadLaunchSettings() {
   }
 }
 
-function saveLaunchSettings({ workflow, input, client, directory, worktreeChoice, newWorktree }) {
+function saveLaunchSettings({ client, directory, worktreeChoice, newWorktree }) {
   const settings = loadLaunchSettings();
-  settings.inputs = { ...settings.inputs, [workflow]: input };
+  delete settings.inputs; // Left by the versions that had an input field.
   settings.client = client;
   settings.directory = directory;
   settings.worktreeChoice = worktreeChoice;
   settings.newWorktree = newWorktree;
   localStorage.setItem(LAUNCH_SETTINGS_KEY, JSON.stringify(settings));
-}
-
-const savedInput = (workflow) => loadLaunchSettings().inputs?.[workflow] ?? "";
-
-// The input is sent as typed: a JSON object, or any other text ({{input}} renders it).
-function inputKind(input) {
-  const text = input.trim();
-  if (!text) return t("vide : l'entrée sera {}");
-  try {
-    const value = JSON.parse(text);
-    if (value && typeof value === "object" && !Array.isArray(value)) return t("objet JSON");
-  } catch {
-    // Not JSON: plain text.
-  }
-  return t("texte : {{input}} le rendra tel quel");
 }
 
 // The folders of a folder of this computer, to pick the directory the run works in.
@@ -125,7 +110,6 @@ const worktreeArgument = (choice, newName) => (choice === NEW_WORKTREE ? newName
 export function LaunchDialog({ names, current, clients, defaultDirectory, onClose }) {
   const saved = loadLaunchSettings();
   const [workflow, setWorkflow] = useState(current || names[0] || "");
-  const [input, setInput] = useState(savedInput(current));
   const [client, setClient] = useState(saved.client || "");
   const [directory, setDirectory] = useState(saved.directory || defaultDirectory || "");
   const [worktreeChoice, setWorktreeChoice] = useState(saved.worktreeChoice || "");
@@ -139,7 +123,6 @@ export function LaunchDialog({ names, current, clients, defaultDirectory, onClos
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
 
-  const pickWorkflow = (name) => { setWorkflow(name); setInput(savedInput(name)); };
   const launch = async (event) => {
     event.preventDefault();
     const runWindow = window.open("", "_blank", RUN_WINDOW_FEATURES);
@@ -148,8 +131,8 @@ export function LaunchDialog({ names, current, clients, defaultDirectory, onClos
     setError("");
     try {
       const worktree = worktreeArgument(worktreeChoice, newWorktree);
-      const { id } = await api("POST", "/runs", { workflow, input, client, directory, worktree });
-      saveLaunchSettings({ workflow, input, client, directory, worktreeChoice, newWorktree });
+      const { id } = await api("POST", "/runs", { workflow, client, directory, worktree });
+      saveLaunchSettings({ client, directory, worktreeChoice, newWorktree });
       if (runWindow) runWindow.location.href = runWindowUrl(id);
       else openRunWindow(id);
       onClose();
@@ -165,11 +148,8 @@ export function LaunchDialog({ names, current, clients, defaultDirectory, onClos
       <div class="row0"><h3>${t("Exécuter un workflow")}</h3><span class="grow"></span>
         <button type="button" onClick=${onClose} title=${t("fermer (Échap)")}>×</button></div>
       <label>${t("Workflow")}
-        <select value=${workflow} onChange=${(event) => pickWorkflow(event.target.value)}>
+        <select value=${workflow} onChange=${(event) => setWorkflow(event.target.value)}>
           ${names.map((name) => html`<option key=${name} value=${name}>${name}</option>`)}</select></label>
-      <label><span>${t("Entrée")} <span class="dim">· ${inputKind(input)}</span></span>
-        <textarea rows="5" value=${input} placeholder=${t("{\"request\": \"...\"} ou du texte")}
-          onInput=${(event) => setInput(event.target.value)} /></label>
       <label>${t("Client")}
         <select value=${client} onChange=${(event) => setClient(event.target.value)}>
           <option value="">${t("celui de chaque étape")}</option>

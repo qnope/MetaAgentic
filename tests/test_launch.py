@@ -181,8 +181,8 @@ class FakeLauncher:
     def __init__(self):
         self.started = []
 
-    def start(self, workflow_file, input_text, client, directory, worktree=None):
-        self.started.append((workflow_file, input_text, client, directory))
+    def start(self, workflow_file, client, directory, worktree=None):
+        self.started.append((workflow_file, client, directory))
         self.worktree = worktree
         return "run-1"
 
@@ -201,11 +201,11 @@ class LaunchApiTest(unittest.TestCase):
 
     def test_start_run_passes_the_settings_to_the_launcher(self):
         status, answer = self.app.handle("POST", "/api/runs", {
-            "workflow": "demo", "input": "hello", "client": "cursor", "directory": "/work"})
+            "workflow": "demo", "client": "cursor", "directory": "/work"})
         self.assertEqual((status, answer), (200, {"id": "run-1"}))
-        ((workflow_file, input_text, client, directory),) = self.launcher.started
+        ((workflow_file, client, directory),) = self.launcher.started
         self.assertEqual(Path(workflow_file).name, "demo.json")
-        self.assertEqual((input_text, client, directory), ("hello", "cursor", "/work"))
+        self.assertEqual((client, directory), ("cursor", "/work"))
         self.assertIsNone(self.launcher.worktree)
 
     def test_start_run_passes_the_worktree(self):
@@ -275,7 +275,7 @@ class LaunchedRunTest(unittest.TestCase):
                   "answer = ask_user('Which color?', [shown])\n"
                   "print(json.dumps({'color': answer.text, 'cwd': os.getcwd(), "
                   "'input': json.load(sys.stdin)}))")
-        run_id = self.start(input='{"n": 1}', directory=str(self.work))
+        run_id = self.start(directory=str(self.work))
         (question,) = wait_for(lambda: self.state(run_id)["questions"], "the question")
         self.assertTrue(self.state(run_id)["can_stop"])
         file_answer = self.app.handle(
@@ -289,7 +289,7 @@ class LaunchedRunTest(unittest.TestCase):
         result = state["run"]["result"]
         self.assertEqual(result["color"], "red")
         self.assertEqual(os.path.realpath(result["cwd"]), os.path.realpath(self.work))
-        self.assertEqual(result["input"], {"n": 1})
+        self.assertEqual(result["input"], {})
         self.assertFalse(state["can_stop"])
 
     def test_form_is_answered_through_the_api(self):
@@ -334,7 +334,7 @@ class LaunchedRunTest(unittest.TestCase):
     def test_resume_runs_again_with_the_same_settings(self):
         self.save("if not os.path.exists('fixed'): sys.exit('not fixed')\n"
                   "print(json.dumps({'input': json.load(sys.stdin)}))")
-        failed_run_id = self.start(input='{"n": 2}', directory=str(self.work))
+        failed_run_id = self.start(directory=str(self.work))
         self.assertEqual(self.wait_until_ended(failed_run_id)["run"]["status"], runs.FAILED)
         (self.work / "fixed").write_text("")
         status, answer = self.app.handle("POST", f"/api/runs/{failed_run_id}/resume", {})
@@ -342,7 +342,7 @@ class LaunchedRunTest(unittest.TestCase):
         state = self.wait_until_ended(answer["id"])
         self.assertEqual(state["run"]["status"], runs.DONE, state["run"].get("error"))
         self.assertEqual(state["run"]["resumed_from"], failed_run_id)
-        self.assertEqual(state["run"]["result"], {"input": {"n": 2}})
+        self.assertEqual(state["run"]["result"], {"input": {}})
         self.assertIn("reused", [event["event"] for event in state["events"]])
 
     def test_a_run_that_cannot_start_reports_why(self):

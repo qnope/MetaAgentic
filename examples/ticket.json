@@ -4,10 +4,14 @@
   "steps": [
     {"kind": "initial", "id": "start", "transitions": ["next"]},
     {
+      "kind": "script", "id": "ticket", "transitions": ["next"],
+      "script": "a = ask_user(\"Describe the ticket:\")\nprint(json.dumps(a.to_dict()))\n"
+    },
+    {
       "kind": "agentic", "id": "triage", "client": "claude",
       "transitions": ["bug", "feature", "question"],
       "system_prompt": "You triage incoming tickets of a software project.",
-      "prompt": "Ticket: {{input}}\n\nClassify it: set `transition` to bug, feature or question and summarize it in `summary`.",
+      "prompt": "Ticket: {{ticket}}\n\nClassify it: set `transition` to bug, feature or question and summarize it in `summary`.",
       "json_schema": {
         "type": "object",
         "required": ["transition", "summary"],
@@ -20,7 +24,7 @@
     {
       "kind": "agentic", "id": "reply", "client": "claude", "transitions": ["next"],
       "system_prompt": "You answer questions about the project, briefly.",
-      "prompt": "Answer this question: {{input}}"
+      "prompt": "Answer this question: {{ticket}}"
     },
     {
       "kind": "agentic", "id": "reproduce", "client": "claude",
@@ -152,12 +156,13 @@
     {
       "kind": "agentic", "id": "notify", "client": "claude", "transitions": ["next"],
       "system_prompt": "You write short, friendly status messages.",
-      "prompt": "Tell the reporter how their ticket was handled.\n\nTicket: {{input}}\nOutcome: {{previous}}"
+      "prompt": "Tell the reporter how their ticket was handled.\n\nTicket: {{ticket}}\nOutcome: {{previous}}"
     },
     {"kind": "final", "id": "end"}
   ],
   "transitions": {
-    "start": {"next": "triage"},
+    "start": {"next": "ticket"},
+    "ticket": {"next": "triage"},
     "triage": {"feature": "spec", "bug": "reproduce", "question": "reply"},
     "reply": {"next": "notify"},
     "reproduce": {"reproduced": "implement", "unclear": "details"},

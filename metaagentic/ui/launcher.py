@@ -55,12 +55,12 @@ class RunLauncher:
         self._processes_by_run_id: dict[str, subprocess.Popen] = {}
         self._lock = threading.Lock()
 
-    def start(self, workflow_file: str, input_text: str = "", client: str | None = None,
+    def start(self, workflow_file: str, client: str | None = None,
               directory: str | None = None, worktree: str | None = None) -> str:
         """Starts a run of `workflow_file` and returns its id once it is registered (so
         that its window can follow it at once).
 
-        `input_text`: the input, as on the command line (a JSON object, or text).
+        The run starts with an empty input: a workflow asks what it needs with `ask_user`.
         `client`: forces the client of every agentic step. `directory`: the directory the
         run works in (default: the directory of the designer). `worktree`: a git worktree
         of the repository of that directory to work in instead (`--worktree`: path, folder
@@ -70,7 +70,7 @@ class RunLauncher:
             if not os.path.isdir(directory):
                 raise ApiError(f"directory {directory!r} does not exist")
         run_id = _new_run_id(workflow_file)
-        arguments = [os.path.abspath(workflow_file), "--input", input_text.strip() or "{}"]
+        arguments = [os.path.abspath(workflow_file)]
         if client:
             arguments += ["--client", client]
         if directory:
@@ -83,7 +83,7 @@ class RunLauncher:
     def resume(self, run_id: str) -> str:
         """Starts a run resuming the run `run_id`, which failed or was stopped: the steps
         that gave an output in it give it back instead of running (`replay.py`). It runs
-        the same workflow file, with the same input, directory and forced client. Returns
+        the same workflow file, with the same directory and forced client. Returns
         the id of the new run once it is registered."""
         info = runs.load(run_id)
         if info is None:

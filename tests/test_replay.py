@@ -117,12 +117,11 @@ class ResumeCommandTest(unittest.TestCase):
         self.errors = errors.getvalue()
         return exit_code, output.getvalue()
 
-    def first_run(self, workflow_data, workflow_input='{"request": "r"}'):
+    def first_run(self, workflow_data):
         workflow_path = os.path.join(self.folder, "demo.json")
         with open(workflow_path, "w") as workflow_file:
             json.dump(workflow_data, workflow_file)
-        exit_code, _ = self.execute(workflow_path, "--input", workflow_input,
-                                    "-C", self.work_directory)
+        exit_code, _ = self.execute(workflow_path, "-C", self.work_directory)
         self.assertEqual(exit_code, 1)
         (failed_run,) = runs.list_runs()
         self.assertEqual(failed_run["status"], runs.FAILED)
@@ -142,9 +141,8 @@ class ResumeCommandTest(unittest.TestCase):
         exit_code, output = self.execute("--resume", failed_run_id)
         self.assertEqual(exit_code, 0, self.errors)
         self.assertEqual(self.calls(), ["plan", "check", "check"])
-        # The input and the output of `plan` come from the resumed run.
-        self.assertEqual(json.loads(output), {"ok": {"tasks": [1, 2],
-                                                     "request": {"request": "r"}}})
+        # The output of `plan` comes from the resumed run.
+        self.assertEqual(json.loads(output), {"ok": {"tasks": [1, 2], "request": {}}})
         self.assertIn("[reused] plan", self.errors)
         resumed_run = [run for run in runs.list_runs() if run["id"] != failed_run_id][0]
         self.assertEqual(resumed_run["resumed_from"], failed_run_id)
@@ -221,8 +219,6 @@ class ResumeCommandTest(unittest.TestCase):
 
     def test_wrong_uses(self):
         failed_run_id = self.first_run(PLAN_THEN_CHECK)
-        self.assertEqual(self.execute("--resume", failed_run_id, "--input", "{}")[0], 1)
-        self.assertIn("--input", self.errors)
         self.assertEqual(self.execute("--resume", failed_run_id, "--from", "nope")[0], 1)
         self.assertIn("nope", self.errors)
         self.assertEqual(self.execute("--resume", "no-such-run")[0], 1)

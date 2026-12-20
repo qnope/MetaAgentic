@@ -50,7 +50,7 @@ class RunsTest(unittest.TestCase):
                         seen.index(("output", "s", None, {"n": 3})))
 
     def test_execute_workflow_registers_the_run(self):
-        code, path = self.run_cli(DOC, "--input", '{"a": 1}')
+        code, path = self.run_cli(DOC)
         self.assertEqual(code, 0)
         (run,) = runs.list_runs()
         self.assertEqual(run["status"], runs.DONE)
@@ -59,7 +59,7 @@ class RunsTest(unittest.TestCase):
         self.assertNotIn("definition", run)
         info = runs.load(run["id"])
         self.assertEqual(info["definition"]["steps"][1]["id"], "s")
-        self.assertEqual(info["input"], {"a": 1})
+        self.assertEqual(info["input"], {})
         self.assertEqual(info["result"], {"n": 3})
         events, offset = runs.read_events(info)
         self.assertEqual([(e["event"], e["step"]) for e in events][:4],
